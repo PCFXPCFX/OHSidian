@@ -292,5 +292,7 @@ WebDAV：OSCA 官方文档以 S3 为主；若控制台"文件网关"另给 WebDA
 4. 成功日志：`mirror: s3 uploaded N file(s) under releases/<tag>/`，Release 顶部出现 TIP 区块
    （分享页 + 提取码 + `v<tag>/` 提示）。
 5. 失败不影响 GitHub Release；修好配置后手动重跑即可（区块幂等替换）。
+   重跑时 OSCA 上**已存在的同名对象会跳过**（write-once；不再用 `--immutable`，因为 S3 的 mtime 是上传时间，
+   必然与本地不一致），所以只补传新增/失败的文件。
 6. 本地预演：`MIRROR_DRY_RUN=1 python scripts/ci/mirror-release.py vX.Y.Z`（不联网、不写 Release）。
 7. GitHub 托管机访问国内网关受限时，可把工作流放到自托管 runner 运行。

@@ -128,13 +128,31 @@ def upload_assets(assets, prefix, s3_cfg, dav_cfg, dry_run, s3_acl=""):
                           "path-style (an anonymous request to this host returns 403 InvalidAccessKeyId).",
                           file=sys.stderr)
                     continue
+            existing = set()
+            try:
+                lsf = subprocess.run(
+                    ["rclone", "lsf", f"{remote}:{remote_dir.rstrip('/')}"],
+                    env=child_env, capture_output=True, text=True, timeout=120)
+                if lsf.returncode == 0:
+                    existing = {line.strip().rstrip("/") for line in lsf.stdout.splitlines()
+                                if line.strip()}
+            except subprocess.TimeoutExpired:
+                print("mirror: WARNING object pre-check timed out; uploading all files",
+                      file=sys.stderr, flush=True)
+            print(f"mirror: {len(existing)} object(s) already at "
+                  f"{remote}:{remote_dir.rstrip('/')}", flush=True)
+            skipped = 0
             good = True
             for idx, f in enumerate(files, 1):
                 size_mib = f.stat().st_size / 1048576
+                if f.name in existing:
+                    print(f"mirror: skip {f.name} (already uploaded)", flush=True)
+                    skipped += 1
+                    continue
                 print(f"mirror: uploading {f.name} ({idx}/{len(files)}, {size_mib:.1f} MiB) "
                       f"-> {remote}:{remote_dir}/", flush=True)
                 cmd = ["rclone", "copyto", str(f), f"{remote}:{remote_dir.rstrip('/')}/{f.name}",
-                       "--immutable", "--retries", "3", "--low-level-retries", "3",
+                       "--retries", "3", "--low-level-retries", "3",
                        "--stats", "15s", "--stats-one-line"]
                 if proto == "s3" and s3_acl:
                     cmd += ["--s3-acl", s3_acl]
@@ -157,7 +175,8 @@ def upload_assets(assets, prefix, s3_cfg, dav_cfg, dry_run, s3_acl=""):
                 ok.add(proto)
             elif good:
                 ok.add(proto)
-                print(f"mirror: {proto} uploaded {len(files)} file(s) under {remote_dir}/")
+                print(f"mirror: {proto} uploaded {len(files) - skipped} file(s), "
+                      f"skipped {skipped} existing, under {remote_dir}/", flush=True)
     return ok
 
 
