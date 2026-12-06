@@ -521,16 +521,34 @@ if(ipcMainMain&&!ipcMainMain.__ohsidianPandocService){
      packaged pandoc directory. IPC payloads are informational only now. */
   function __ohPandocResourceDir(){
     var p=require("path"),f=require("fs");
-    var roots=[];
-    try{roots.push(p.resolve(__dirname,"..","..","pandoc"));}catch(e0){}
+    var probes=[];
+    function pushDir(dir){
+      if(!dir)return;
+      try{
+        dir=p.resolve(dir);
+        probes.push(p.join(dir,"pandoc"));
+        probes.push(p.join(dir,"resfile","pandoc"));
+      }catch(eP){}
+    }
+    // Audit self-check: the main module lives inside <app>/obsidian.asar, so
+    // the packaged pandoc dir is an ancestor (depth is not fixed); walk up.
+    try{
+      var cur=__dirname;
+      for(var d=0;d<6;d++){
+        pushDir(cur);
+        var up=p.dirname(cur);
+        if(!up||up===cur)break;
+        cur=up;
+      }
+    }catch(e0){}
     try{
       var rp=process.resourcesPath;
-      if(rp){roots.push(p.join(rp,"resfile","pandoc"));roots.push(p.join(rp,"pandoc"));}
+      if(rp){pushDir(rp);pushDir(p.join(rp,".."));}
     }catch(e1){}
-    for(var i=0;i<roots.length;i++){
+    for(var i=0;i<probes.length;i++){
       try{
-        var dir=p.resolve(roots[i]);
-        if(f.existsSync(p.join(dir,"pandoc-service.cjs")))return dir;
+        if(f.existsSync(p.join(probes[i],"pandoc-service.cjs"))&&
+          f.existsSync(p.join(probes[i],"pandoc-host.cjs")))return probes[i];
       }catch(e2){}
     }
     return "";
@@ -628,11 +646,16 @@ if(ipcMainMain&&!ipcMainMain.__ohsidianPandocService){
     if(__ohPandocUtil.child){
       if(__ohPandocUtil.ready)return Promise.resolve();
       return new Promise(function(resolve,reject){
-        var timer=setTimeout(function(){reject(new Error("pandoc 工具进程启动超时"));},10000);
-        __ohPandocUtil.bootWaiters.push({
+        var waiter={
           resolve:function(){clearTimeout(timer);resolve();},
           reject:function(e){clearTimeout(timer);reject(e);}
-        });
+        };
+        var timer=setTimeout(function(){
+          var i=__ohPandocUtil.bootWaiters.indexOf(waiter);
+          if(i>=0)__ohPandocUtil.bootWaiters.splice(i,1);
+          reject(new Error("pandoc 工具进程启动超时"));
+        },10000);
+        __ohPandocUtil.bootWaiters.push(waiter);
       });
     }
     var pathMod=require("path"),fsMod=require("fs");

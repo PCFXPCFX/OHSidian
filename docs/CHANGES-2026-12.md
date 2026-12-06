@@ -234,3 +234,31 @@ verify-plugin-install / verify-release / verify-native-libs / verify-pandoc-wasm
 check-docs。HAP 136,706,501 B，sha256
 `4a0ccc98f6a03f4f4ce1b912c3ca13c4abee45384b9005ae2ae7d83f5254e962`；asar 内核 1.15.1、touch rev 220、
 ink rev 63、pandoc 链 rev 213；app.js `6bbeb81c…ecf9`、main.js `cb2c6963…3a8`。
+
+## 第 8 轮（2026-12-06）：自审计（对第 7 轮修复的复核）
+
+对第 7 轮改动做"修复是否真的生效/是否引入新问题"的自审计，发现并修正 2 个自引入问题：
+
+1. **F-6 资源目录深度错误（会让 pandoc 全链不可用）**：asar 内主模块的 `__dirname` 是
+   `<app>/obsidian.asar`，打包的 pandoc 位于 `resfile/pandoc`，即向上**三级**；第 7 轮的固定
+   `../../pandoc` 假设 `__dirname=<app>`，在真机上会找不到资源目录 → 所有 pandoc 调用报
+   "pandoc 资源目录未找到"。改为从 `__dirname` 逐级向上探测（最多 6 级，每级同时尝试 `pandoc/` 与
+   `resfile/pandoc/`）+ `process.resourcesPath`，保留 realpath 越界校验；用真实目录布局
+   （`resfile/resources/app/obsidian.asar` → `resfile/pandoc`）做了单元验证：
+   `walk result === expected`。
+2. **F-12 boot waiter 超时未移除**：10s 超时后 waiter 仍留在 `bootWaiters`，迟到的 boot 消息会
+   resolve 一个已 reject 的陈旧 waiter，且数组随超时增长。超时分支先 `splice` 再 reject。
+
+其余复核结论：
+- F-1：`this.mainWindow = mainWin`（:3267），注册对象与 `off` 对象同一实例，注销有效；
+- F-15：`started` 是 `fakeChildProcess` 闭包变量，引用存在；F-18 归一化位于 `ohsidianPopupOpenDate`
+  内、`DateParts` 之后、渲染之前；
+- F-9/F-10/F-2 ArkTS 改动经 hvigor 编译通过；F-11 复核维持"报告行尾结论为误报"；
+- HAP 内容复核：`pandoc-service.cjs` 含 `refusing unsafe media path` / `stdout exceeds` / `MAX_STDOUT`，
+  无 probe 残留，`module.json` = 2.3.0/2030000，asar touch rev 220 / ink rev 63。
+
+**新产物**：HAP 136,706,505 B，sha256
+`03fece9ae1fe85dbe817d00ca3b2486d9bc58fc59509c8d806952e90a683e41b`；asar 25,454,296 B，
+app.js `6bbeb81c…ecf9`、main.js `7d59871b…9a57`（F-6/F-12 修正后）。门禁全绿：verify-asar /
+verify-plugin-install / verify-release / verify-native-libs / verify-pandoc-wasm /
+build-pandoc-wasm --check / check-docs。
