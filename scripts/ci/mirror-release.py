@@ -239,6 +239,28 @@ def build_presign_block(pairs, expires_at, prefix):
     return "\n".join(lines)
 
 
+def build_combined_block(share_url, code, prefix, share_root, pairs, expires_at):
+    """Best of both: a stable browsable share page (long-term) plus direct
+    presigned links (refreshed by the weekly workflow)."""
+    shown = prefix
+    root = share_root.strip("/")
+    if root and prefix.startswith(root + "/"):
+        shown = prefix[len(root) + 1:]
+    lines = [
+        BEGIN,
+        "> [!TIP]",
+        "> **⚡ 国内加速下载（OSCA 联盟云）**",
+        ">",
+        f"> 稳定分享页：[打开 OSCA 分享页]({share_url})" + (f"　提取码：`{code}`" if code else ""),
+        f"> 进入 `{shown}/` 浏览全部文件。",
+        END,
+    ]
+    if pairs:
+        lines += ["", f"**直链**（有效期至 `{expires_at.strftime('%Y-%m-%d %H:%M')} UTC`，每周自动刷新）", ""]
+        lines += [f"- [{name}]({url})" for name, url in pairs]
+    return "\n".join(lines)
+
+
 def build_mirror_block(prefix, links, assets):
     """links: {'s3': public_base_or_empty, 'webdav': ...}; assets: filenames."""
     rows = []
@@ -311,6 +333,11 @@ def self_test():
     share_rooted = build_share_block("https://user-ocloud.ihep.ac.cn/share/abc",
                                      "releases/v9.9.9", "", "releases")
     assert "进入 `v9.9.9/`" in share_rooted, "share root must be stripped from the shown path"
+    combined = build_combined_block(
+        "https://user-ocloud.ihep.ac.cn/share/abc", "663699", "releases/v9.9.9", "releases",
+        [("a.hap", "https://x/a.hap")],
+        datetime.datetime(2026, 1, 1, 0, 0, tzinfo=datetime.timezone.utc))
+    assert "稳定分享页" in combined and "每周自动刷新" in combined and "a.hap" in combined
     presign = build_presign_block(
         [("a.hap", "https://x/a.hap")],
         datetime.datetime(2026, 1, 1, 0, 0, tzinfo=datetime.timezone.utc),
@@ -389,20 +416,19 @@ def main(argv):
         [n for n in assets if n.startswith(("SHA256SUMS", "MD5SUMS"))]
     share_url = env("OSCA_SHARE_URL")
     share_code = env("OSCA_SHARE_PASSWORD") or env("OSCA_SHARE_CODE")
+    share_root = env("OSCA_SHARE_ROOT", "releases")
     presign_raw = env("OSCA_PRESIGN_EXPIRES")
     presign_expires = int(presign_raw) if presign_raw.isdigit() else 0
-    if share_url and ok:
-        if not dry_run and env("OSCA_SKIP_PUBLIC_CHECK") != "1":
-            reachable, detail = public_reachable(share_url)
-            if not reachable:
-                print(f"mirror: WARNING share page not reachable ({detail}): {share_url}\n"
-                      "  -> re-copy the share URL from the OSCA console; body unchanged.",
-                      file=sys.stderr)
-                share_url = ""
-        if share_url:
-            block = build_share_block(share_url, prefix, share_code,
-                                      env("OSCA_SHARE_ROOT", "releases"))
-    elif presign_expires > 0 and "s3" in ok and s3_cfg:
+    if share_url and ok and not dry_run and env("OSCA_SKIP_PUBLIC_CHECK") != "1":
+        reachable, detail = public_reachable(share_url)
+        if not reachable:
+            print(f"mirror: WARNING share page not reachable ({detail}): {share_url}\n"
+                  "  -> re-copy the share URL from the OSCA console; body unchanged.",
+                  file=sys.stderr)
+            share_url = ""
+
+    presign_block = ""
+    if presign_expires > 0 and "s3" in ok and s3_cfg:
         if presign_expires > 604800:
             print("mirror: OSCA caps presigned URLs at 7 days (604800s); clamping", file=sys.stderr)
             presign_expires = 604800
@@ -414,7 +440,15 @@ def main(argv):
                 s3_cfg["endpoint"], s3_cfg["bucket"], f"{prefix}/{name}",
                 s3_cfg["access_key_id"], s3_cfg["secret_access_key"],
                 s3_cfg["region"], presign_expires)))
-        block = build_presign_block(pairs, expires_at, prefix)
+        presign_block = build_presign_block(pairs, expires_at, prefix)
+
+    if share_url and presign_block:
+        block = build_combined_block(share_url, share_code, prefix, share_root,
+                                     pairs, expires_at)
+    elif share_url:
+        block = build_share_block(share_url, prefix, share_code, share_root)
+    elif presign_block:
+        block = presign_block
 
     if not block:
         # Public URL candidates: explicit Variable wins, otherwise derive from the
