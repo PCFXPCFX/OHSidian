@@ -54,9 +54,14 @@ try {
       app.includes('.ohsidian-select-menu'),
     'app popup closes before modals (backLadder)':
       app.includes('if(ohsidianPopupMenu){ohsidianPopupClose();return true}'),
-    'app popup hand-revert switch present': app.includes('弹窗使用页面样式') &&
-      app.includes('关闭则恢复系统弹窗') &&
+    // rev219 semantics: the page-style layer is ON by default; this switch is
+    // the opt-out that restores the system widgets (label/desc must say so).
+    'app popup restore-switch present': app.includes('恢复系统默认弹窗控件') &&
+      app.includes('默认使用 Obsidian 样式') &&
       app.includes('selectPopup'),
+    'app popup default-on state':
+      app.includes('return (p&&p.selectPopup==="native")?"native":"custom"') &&
+      app.includes('selftest:"off(user)"'),
     // rev215 device-round fixes: hidden/programmatic colour inputs keep the
     // engine picker, the "系统取色器" escape re-dispatches through a bypass flag,
     // and date/datetime-local get the same calendar layer.
@@ -80,7 +85,7 @@ try {
     'app popup layer clamped to viewport': app.includes('var actualW=mw;') &&
       app.includes('vw-actualW-margin') &&
       app.includes('repeat(auto-fit,minmax(22px,1fr))'),
-    'app touch patch rev 218': app.includes('var OHSIDIAN_PATCH_REV="218";'),
+    'app touch patch rev 219': app.includes('var OHSIDIAN_PATCH_REV="219";'),
     // Ink layer (docs/STYLUS-PEN.md P1/P2). These markers prove the block was
     // injected, the sidecar store + pressure side-channel are wired, and the
     // shared loopback socket was extended for stylus/pen messages.

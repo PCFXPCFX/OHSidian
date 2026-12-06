@@ -3166,6 +3166,9 @@ hookVaultSelect();
      instead of silently breaking a control; ui-prefs selectPopup:"native"
      forces that from the settings row. */
 var ohsidianPopupMenu=null,ohsidianPopupFor=null,ohsidianPopupOpenedAt=0;
+/* Page-style popups are the DEFAULT (feature on, switch off). The settings
+   switch means "restore the previous system widgets": only an explicit
+   selectPopup:"native" turns the takeover off. */
 var ohsidianPopupMode=(function(){
   try{
     var p=ohsidianReadUiPrefs();
@@ -3733,8 +3736,28 @@ function ohsidianPopupInstall(){
       ohsidianPopupClose();
     }catch(eS){}
   },true);
-  try{ohsidianPopupSelfTest()}catch(e){ohsidianPopupFail(e)}
+  if(ohsidianPopupMode==="custom"){
+    try{ohsidianPopupSelfTest()}catch(e){ohsidianPopupFail(e)}
+  }else{
+    /* The user restored the system default widgets: no probe, dormant. */
+    try{window.__ohsidianPopupState={ok:true,mode:"native",selftest:"off(user)"}}catch(e0){}
+  }
   return true;
+}
+
+/* Enabling from settings runs the self-test on demand; a failure must leave
+   the user on the system default widgets (never a half-installed takeover). */
+function ohsidianPopupEnsure(){
+  try{ohsidianPopupInstall()}catch(eI){}
+  if(ohsidianPopupMode!=="custom")return false;
+  if(ohsidianPopupOk&&window.__ohsidianPopupSelftest==="ok")return true;
+  try{
+    ohsidianPopupSelfTest();
+    return true;
+  }catch(e){
+    ohsidianPopupFail(e);
+    return false;
+  }
 }
 try{ohsidianPopupInstall()}catch(ePopupInstall){
   try{console.warn("[OHSidian] popup install failed: "+String((ePopupInstall&&ePopupInstall.message)||ePopupInstall))}catch(eL){}
@@ -4778,18 +4801,50 @@ function ohsidianSettingsRows(root){
     /* Audit 2026-12: native <select>/color popups are replaced by an
        Obsidian-styled .menu layer (see the interceptor above). This switch is
        the hand-revert: turning it off restores the engine popup instantly. */
-    toggleEl(itemEl(basic,"弹窗使用页面样式",
-      "下拉、日期、颜色选择用 Obsidian 样式（跟随主题）；关闭则恢复系统弹窗。",true),
-      ohsidianPopupMode!=="native",
-      function(on){
-        ohsidianPopupMode=on?"custom":"native";
+    /* Feature is ON by default; this switch is the opt-OUT that restores the
+       previous system widgets (maintainer requirement). */
+    var popupCtl=itemEl(basic,"恢复系统默认弹窗控件",
+      "默认使用 Obsidian 样式（下拉、日期、颜色选择跟随主题）；开启则退回系统默认控件，立即生效。",true);
+    toggleEl(popupCtl,ohsidianPopupMode==="native",function(on){
+      if(on){
+        ohsidianPopupMode="native";
         try{
-          var prefs=ohsidianReadUiPrefs();
-          prefs.selectPopup=ohsidianPopupMode;
-          ohsidianWriteUiPrefs(prefs);
-        }catch(e){}
-        if(!on)try{ohsidianPopupClose()}catch(e2){}
-      });
+          var prefsOld=ohsidianReadUiPrefs();
+          prefsOld.selectPopup="native";
+          ohsidianWriteUiPrefs(prefsOld);
+        }catch(eOld){}
+        try{ohsidianPopupClose()}catch(eC){return}
+        return;
+      }
+      ohsidianPopupMode="custom";
+      var ok=false;
+      try{ok=ohsidianPopupEnsure()}catch(eOn){ok=false}
+      if(!ok){
+        ohsidianPopupMode="native";
+        try{
+          var prefsFail=ohsidianReadUiPrefs();
+          prefsFail.selectPopup="native";
+          ohsidianWriteUiPrefs(prefsFail);
+        }catch(eFail){}
+        /* Keep the visible switch honest: it must show "system widgets". */
+        try{
+          var cbEl=popupCtl.querySelector("input[type=checkbox]");
+          if(cbEl){
+            cbEl.checked=true;
+            if(cbEl.parentNode&&cbEl.parentNode.classList){
+              cbEl.parentNode.classList.add("is-enabled");
+            }
+          }
+        }catch(eUI){}
+        try{new Notice("页面弹窗不可用，已保留系统默认控件")}catch(eN){}
+        return;
+      }
+      try{
+        var prefsOn=ohsidianReadUiPrefs();
+        prefsOn.selectPopup="custom";
+        ohsidianWriteUiPrefs(prefsOn);
+      }catch(eOn2){}
+    });
     /* rev212: advanced sections (Pandoc / 诊断 / 日志) are hidden by default;
        normal users do not need them. The switch below reveals them and the
        choice is remembered in ui-prefs. */
@@ -6070,7 +6125,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="218";
+var OHSIDIAN_PATCH_REV="219";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

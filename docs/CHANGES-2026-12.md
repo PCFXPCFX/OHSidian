@@ -172,3 +172,22 @@ app.js 内容指纹 `56798a52…a8e3`。
 verify-native-libs / check-docs 全绿；HAP 136,702,431 B，sha256
 `4c89e4717e385b64a661e69f0a254268e49ee6aca1a37987f6722bf6d83c5cf4`；asar patch rev 218，
 app.js 内容指纹 `b4f0840b…d407`。
+
+## 第 6 轮（2026-12-06）：弹窗开关语义修正——功能默认开、开关=恢复旧控件（rev 219）
+
+用户澄清（此前理解反了）：页面样式弹窗应**默认开启**；设置里的开关**默认关闭**，
+而这个开关的语义是「恢复以前的系统默认控件」。按此实现：
+
+- `selectPopup` 只有显式 `"native"` 才关闭接管；**缺省（无该字段）即页面样式生效**。
+- 设置项：标题「恢复系统默认弹窗控件」，描述「默认使用 Obsidian 样式（下拉、日期、颜色选择
+  跟随主题）；开启则退回系统默认控件，立即生效。」开关默认关闭。
+- 交互：打开开关 = 立即退回系统控件（写 `selectPopup:"native"`、关闭现有弹层）；
+  关闭开关 = 重新启用页面样式并**当场跑一次自检**，失败则保留系统控件、开关自动回到「开启」
+  并提示「页面弹窗不可用，已保留系统默认控件」。
+- 启动自检只在页面样式生效时运行；退回系统控件状态下不跑探针（诊断显示 `off(user)`）。
+- verify-asar 更新 rev219 +「恢复开关 / 默认开启」断言。
+
+**验证**：`--repatch` 无 WARNING；verify-asar / verify-plugin-install / verify-release /
+verify-native-libs / check-docs 全绿；HAP 136,702,429 B，sha256
+`121d455e6c01e2c3e8e58d6007fb4ce183a647721a7ea536e2320e65ede139a7`；asar patch rev 219，
+app.js 内容指纹 `3ece6a32…8162`。
