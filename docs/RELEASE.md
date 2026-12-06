@@ -230,8 +230,8 @@ Get-FileHash .\OHSidian-v2.3.0-*-icon-unsigned.hap -Algorithm MD5
 ## 7. 国内镜像（OSCA 联盟云，可选）
 
 Release 发布后，`build-release` 的 `mirror` 作业会调用 `.github/workflows/mirror-release.yml`，
-把附件上传到 OSCA 联盟云，并在 Release 正文**顶部**插入「⚡ 国内加速下载」区块（只放 OSCA 分享页，
-不放直链）；未配置或不可用时不阻断发布。
+把附件上传到 OSCA 联盟云，并在 Release 正文**末尾（校验值之后）**插入「⚡ 国内加速下载」区块
+（只放 OSCA 分享页、新标签页打开，不放直链）；未配置或不可用时不阻断发布。
 
 ### 7.1 OSCA 网关参数（已内置默认值）
 

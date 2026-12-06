@@ -207,7 +207,8 @@ def build_share_block(share_url, prefix, code="", share_root=""):
         "> [!TIP]",
         "> **⚡ 国内加速下载（OSCA 联盟云）**",
         ">",
-        f"> [打开 OSCA 分享页]({share_url})",
+        f"> <a href=\"{share_url}\" target=\"_blank\" rel=\"noopener noreferrer\">",
+        "> 打开 OSCA 分享页（新标签页）</a>",
     ]
     if code:
         lines.append(f"> 提取码：`{code}`")
@@ -216,22 +217,24 @@ def build_share_block(share_url, prefix, code="", share_root=""):
     if root and prefix.startswith(root + "/"):
         shown = prefix[len(root) + 1:]
     lines += [
-        f"> 进入 `{shown}/` 下载对应文件，内容与下方 GitHub Release 完全一致。",
+        f"> 进入 `{shown}/` 下载对应文件，内容与上方 GitHub Release 完全一致。",
         END,
     ]
     return "\n".join(lines)
 
 
 def with_mirror_block(body, block):
-    """Insert or replace the mirror block at the top of the release body."""
-    if not block:
-        return body
+    """Put the mirror block at the END of the release body (after the checksum
+    section) and replace any previous copy wherever it was."""
     if BEGIN in body and END in body:
         head, _, rest = body.partition(BEGIN)
         _, _, tail = rest.partition(END)
-        return head + block + tail
-    body = body.lstrip("\n")
-    return block + "\n\n" + body
+        body = (head.rstrip() + "\n" + tail.lstrip("\n")).strip("\n")
+    if not block:
+        return body
+    if not body.strip():
+        return block
+    return body.rstrip() + "\n\n" + block
 
 
 def gh(*args, dry_run=False, capture=True):
@@ -254,9 +257,11 @@ def self_test():
     assert "提取码：`663699`" in block, "extraction code missing"
     assert "进入 `v9.9.9/`" in block, "share root must be stripped from the shown path"
     body1 = with_mirror_block("# v9\n\nhello\n", block)
-    assert body1.startswith(BEGIN), "block should be prepended"
+    assert body1.startswith("# v9"), "block must NOT be prepended"
+    assert body1.rstrip().endswith(END), "block must be appended at the end"
     body2 = with_mirror_block(body1, block)
     assert body2.count(BEGIN) == 1 and body2.count("⚡ 国内加速下载") == 1, "not idempotent"
+    assert BEGIN not in with_mirror_block(body1, ""), "empty block must remove the old one"
     assert with_mirror_block("# v9\n", "") == "# v9\n", "empty block must be a no-op"
     print("mirror-release self-test: OK")
 
