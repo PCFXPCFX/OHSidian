@@ -37,6 +37,9 @@ BEGIN = "<!-- OSCA-MIRROR-BEGIN -->"
 END = "<!-- OSCA-MIRROR-END -->"
 REMOTE_S3 = "osca"
 REMOTE_DAV = "oscadav"
+DEFAULT_S3_ENDPOINT = "https://fgws3-ocloud.ihep.ac.cn"
+DEFAULT_S3_BUCKET = "20927-ohsidian"
+DEFAULT_S3_REGION = "us-east-1"
 
 
 def env(name, default=""):
@@ -52,7 +55,7 @@ def join_url(base, prefix, name=""):
     return "/".join(parts) + ("/" if not name else "")
 
 
-def upload_assets(assets, prefix, s3_cfg, dav_cfg, dry_run):
+def upload_assets(assets, prefix, s3_cfg, dav_cfg, dry_run, s3_acl=""):
     """Upload every release asset to each configured remote. Returns the set of
     protocol names that completed successfully."""
     ok = set()
@@ -108,10 +111,26 @@ def upload_assets(assets, prefix, s3_cfg, dav_cfg, dry_run):
         child_env.pop("OSCA_WEBDAV_PASSWORD", None)
 
         for proto, remote, remote_dir in targets:
+            if proto == "s3":
+                probe = subprocess.run(
+                    ["rclone", "lsd", f"{remote}:{s3_cfg['bucket']}"],
+                    env=child_env, capture_output=True, text=True)
+                if probe.returncode != 0:
+                    hint = probe.stderr.strip()[-500:]
+                    print(f"mirror: PREFLIGHT FAILED for s3 ({remote}:{remote_dir}): {hint}\n"
+                          "  -> OSCA_S3_ACCESS_KEY_ID / OSCA_S3_SECRET_ACCESS_KEY are not accepted "
+                          "by the gateway; copy AccessKeyId/SecretKey from the OSCA console "
+                          "(密钥管理) and put them in repository Secrets.\n"
+                          "  -> Gateway default: https://fgws3-ocloud.ihep.ac.cn, region us-east-1, "
+                          "path-style (an anonymous request to this host returns 403 InvalidAccessKeyId).",
+                          file=sys.stderr)
+                    continue
             good = True
             for f in files:
                 cmd = ["rclone", "copyto", str(f), f"{remote}:{remote_dir.rstrip('/')}/{f.name}",
                        "--immutable", "--retries", "3", "--low-level-retries", "3"]
+                if proto == "s3" and s3_acl:
+                    cmd += ["--s3-acl", s3_acl]
                 proc = subprocess.run(cmd, env=child_env, capture_output=True, text=True)
                 if proc.returncode != 0:
                     good = False
@@ -124,6 +143,21 @@ def upload_assets(assets, prefix, s3_cfg, dav_cfg, dry_run):
                 ok.add(proto)
                 print(f"mirror: {proto} uploaded {len(files)} file(s) under {remote_dir}/")
     return ok
+
+
+def public_reachable(url, timeout=20):
+    """Anonymous GET (1 byte) - does a normal user actually get the file?"""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(url, method="GET", headers={"Range": "bytes=0-0",
+                                                            "User-Agent": "ohsidian-mirror/1"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return 200 <= resp.status < 300, f"HTTP {resp.status}"
+    except urllib.error.HTTPError as e:
+        return False, f"HTTP {e.code}"
+    except Exception as e:  # noqa: BLE001 - network errors are just detail text
+        return False, str(e)[:160]
 
 
 def build_mirror_block(prefix, links, assets):
@@ -213,13 +247,17 @@ def main(argv):
     prefix = f"{prefix_root}/{tag}"
     access = env("OSCA_ACCESS_KEY_ID")
     secret = env("OSCA_SECRET_ACCESS_KEY")
+    s3_endpoint = env("OSCA_S3_ENDPOINT", DEFAULT_S3_ENDPOINT)
+    s3_bucket = env("OSCA_S3_BUCKET", DEFAULT_S3_BUCKET)
+    s3_region = env("OSCA_S3_REGION", DEFAULT_S3_REGION)
+    s3_acl = env("OSCA_S3_ACL")
 
     s3_cfg = None
-    if env("OSCA_S3_ENDPOINT") and env("OSCA_S3_BUCKET") and access and secret:
+    if s3_endpoint and s3_bucket and access and secret:
         s3_cfg = {
-            "endpoint": env("OSCA_S3_ENDPOINT"),
-            "bucket": env("OSCA_S3_BUCKET"),
-            "region": env("OSCA_S3_REGION", "us-east-1"),
+            "endpoint": s3_endpoint,
+            "bucket": s3_bucket,
+            "region": s3_region,
             "access_key_id": access,
             "secret_access_key": secret,
         }
@@ -243,13 +281,43 @@ def main(argv):
         return 2
 
     assets = sorted(p.name for p in assets_dir.iterdir() if p.is_file()) if assets_dir.is_dir() else []
-    ok = upload_assets(assets_dir, prefix, s3_cfg, dav_cfg, dry_run) if assets_dir.is_dir() else set()
+    ok = upload_assets(assets_dir, prefix, s3_cfg, dav_cfg, dry_run, s3_acl) \
+        if assets_dir.is_dir() else set()
+
+    # Public URL candidates: explicit Variable wins, otherwise derive from the
+    # OSCA gateway (path-style: <endpoint>/<bucket>/...).
+    s3_public = env("OSCA_S3_PUBLIC_BASE")
+    if not s3_public and s3_cfg:
+        base = s3_cfg["endpoint"].rstrip("/")
+        if not base.startswith(("http://", "https://")):
+            base = "https://" + base
+        s3_public = f"{base}/{s3_cfg['bucket']}"
+    dav_public = env("OSCA_WEBDAV_PUBLIC_BASE")
+    if not dav_public and dav_cfg:
+        dav_public = dav_cfg["url"].rstrip("/")
 
     links = {}
-    if "s3" in ok and env("OSCA_S3_PUBLIC_BASE"):
-        links["s3"] = env("OSCA_S3_PUBLIC_BASE")
-    if "webdav" in ok and env("OSCA_WEBDAV_PUBLIC_BASE"):
-        links["webdav"] = env("OSCA_WEBDAV_PUBLIC_BASE")
+    advertised = {"s3": s3_public, "webdav": dav_public}
+    if dry_run or env("OSCA_SKIP_PUBLIC_CHECK") == "1":
+        for proto in ("s3", "webdav"):
+            if proto in ok and advertised.get(proto):
+                links[proto] = advertised[proto]
+    else:
+        probe_name = next((n for n in assets if n.endswith(".hap")), assets[0] if assets else "")
+        for proto in ("s3", "webdav"):
+            base = advertised.get(proto)
+            if proto not in ok or not base or not probe_name:
+                continue
+            url = join_url(base, prefix, probe_name)
+            reachable, detail = public_reachable(url)
+            if reachable:
+                links[proto] = base
+            else:
+                print(f"mirror: WARNING {proto} public URL not reachable anonymously "
+                      f"({detail}): {url}\n"
+                      "  -> make the bucket/objects publicly readable (bucket policy or "
+                      "OSCA_S3_ACL=public-read) and rerun; the release body is left unchanged.",
+                      file=sys.stderr)
     block = build_mirror_block(prefix, links, assets)
 
     if not block:

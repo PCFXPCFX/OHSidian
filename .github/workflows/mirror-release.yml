@@ -110,6 +110,7 @@ jobs:
           OSCA_S3_ENDPOINT: ${{ vars.OSCA_S3_ENDPOINT }}
           OSCA_S3_BUCKET: ${{ vars.OSCA_S3_BUCKET }}
           OSCA_S3_REGION: ${{ vars.OSCA_S3_REGION }}
+          OSCA_S3_ACL: ${{ vars.OSCA_S3_ACL }}
           OSCA_S3_PUBLIC_BASE: ${{ vars.OSCA_S3_PUBLIC_BASE }}
           OSCA_WEBDAV_URL: ${{ vars.OSCA_WEBDAV_URL }}
           OSCA_WEBDAV_PUBLIC_BASE: ${{ vars.OSCA_WEBDAV_PUBLIC_BASE }}
