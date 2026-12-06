@@ -5,6 +5,43 @@
 > [CHANGES-2026-11](CHANGES-2026-11.md) / [CHANGES-2026-12](CHANGES-2026-12.md)
 > （开发日志，不是发布说明）。
 
+## 2.3.0（弹窗接管 + 启动/窗口审计修复）
+
+`versionCode 2030000` · Obsidian 1.15.1 · 内核 `ink rev 63` / touch `rev 220` · pandoc rev 213
+
+---
+
+### 页面样式弹窗（默认开启）
+
+- `<select>`、`input[type=date|datetime-local]`、`input[type=color]` 统一改用 Obsidian 菜单层，
+  跟随主题、无白底子窗；默认开启，设置新增「恢复系统默认弹窗控件」开关（默认关闭，开启即退回引擎原生控件）。
+- 取色器：新增 native bypass（逃生项不再被自身 capture 拦截）与可见性门（隐藏/程序化颜色输入交还引擎 picker），
+  修复"系统取色器没反应/桌面模式选色不生效"。
+- 日期：新增月历层 + datetime 时/分步进，提交写 `YYYY-MM-DD` / `YYYY-MM-DDTHH:mm`；分钟显示与提交值一致。
+- 定位：按渲染宽度钳制左右边界（修复颜色板右缘越界）、visualViewport 上下翻转、按侧 max-height；
+  层内滚动独立（touch-action:pan-y），窗口滚动不再误关弹层；层开时吞掉 Enter/Space/方向键避免双弹层。
+
+### 启动与窗口
+
+- S-04：SurfaceReady 事件化（onSurfaceChanged 同尺寸事件×2 或事件+单次读取确认即启动），省掉 ≥150ms 固定下限；
+  轮询兜底与 5s 逃生保留，取消时释放监听（审计 F-2）。
+- S-01：documentsDir/pandocDir/字体/沙箱发布移到 loadContent 后首个宏任务，离开首帧关键路径。
+- W-01：窗口监听注销补齐 `windowTitleButtonRectChange`（审计 F-1）；S-03 字体指纹跳过；S-05 last-active 缓存；W-02 合并写。
+- F-9：`FLOATING` 从 TOUCH_FULL 保持 TOUCH_FULL（与规格一致，触摸态失守自愈恢复可达）。
+
+### 审计修复（增量审计 v2.0）
+
+- F-6：pandoc 主进程不再 require/fork 渲染层给的路径，改为自解析安装包内 pandoc 资源并做 realpath 越界校验；
+  诊断探针不再有 fork 副作用。
+- F-8：pandoc-wasm 锁缺失/损坏不再静默重写，必需条目缺失直接失败（仅 `--update-lock` 可重写）。
+- F-13/F-14：`--extract-media` 媒体路径做目录包含校验；无 `-o` 时 stdout 超过 8 MB 报错。
+- F-12/F-15：工具进程退出/错误/调用超时都会唤醒等待者（10s 启动 + 180s 调用看门狗）；`end()` 立即启动，
+  定时兜底 250ms→1200ms 并对迟到写入告警。
+- F-16：ink rev 63——"当前视图没有手写层/准备中"属受阻提示，不再被「减少提示」静音。
+- F-20：移除临时 toolbar 命中测试探针。
+- F-23/24/25/26：verify-release 泛化 probe 断言（BRAT 两个状态除外）、verify-asar 固定 ink rev、
+  release 模板不再把失败当成功（未捕获 rejection 直接失败）、删除对话框 trash-note 断言。
+- IME：键盘 detach 的 `12800009`（input method client detached）由 ERROR 降为 info。
 ## 2.2.1（退格吞字修复）
 
 `versionCode 2020001` · Obsidian 1.15.1 · 内核 `ink rev 62`

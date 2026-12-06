@@ -733,7 +733,7 @@ Bug1 四入口全部不再产生 `systemMode=touch` 日志 + V1-V15 核心行，
 | 第 1 层 DeviceProfile | `LayoutProfile { TABLET, PC2IN1, OTHER }` | 构造时按 `deviceInfo.deviceType` 锁定一次，`2in1` → PC2IN1、`tablet` → TABLET，其余 OTHER |
 | 第 2 层 WindowShape | `WindowShape` 8 态 + `onStatus()` | 只消费事件值 + 当前形状（转移起点语义，I2），**不读** `getWindowStatus()` |
 | 第 3 层 发布 | `PublishMode { KEEP, DESKTOP, TOUCH }` | `WebAbility.publishSystemMode()` 是 `systemMode` 的唯一写者（I4） |
-| E9 守卫表 | `allowMaximize/allowEnterImmersive/allowExitImmersive/allowMinimize/allowRestore/allowSetBounds` | `AppWindowAdapter` 的 6 个窗口命令桥改为问它 |
+| E9 守卫表 | `allowMaximize/allowEnterImmersive/allowExitImmersive/allowMinimize/allowRestore` | `AppWindowAdapter` 的 5 个窗口命令桥改为问它；`setBounds` 保留实时 `isTouchFullscreen()` 判据（多窗下更安全，审计 F-10） |
 
 ### 8.2 已接线的调用点
 

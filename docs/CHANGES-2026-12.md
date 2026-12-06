@@ -191,3 +191,46 @@ app.js 内容指纹 `b4f0840b…d407`。
 verify-native-libs / check-docs 全绿；HAP 136,702,429 B，sha256
 `121d455e6c01e2c3e8e58d6007fb4ce183a647721a7ea536e2320e65ede139a7`；asar patch rev 219，
 app.js 内容指纹 `3ece6a32…8162`。
+
+## 第 7 轮（2026-12-06）：增量审计 v2.0 修复落地 + 2.3.0
+
+对《增量代码审计报告 v2.0（e528275→3ef51c2）》逐条复核后落地如下；报告 31 条中发现的可复现项全部修复，
+两处结论按复核修正（F-11 行尾为误报、F-6 严重度在本项目信任模型下应降级为纵深加固）。
+
+**渲染层（touch rev 220 / ink rev 63）**
+- F-17：弹层打开时吞掉 Enter/Space/方向键/Tab，避免底层 input 再开一个引擎弹窗（双弹层）。
+- F-18：datetime 打开时把分钟归一到 5 的倍数，"确定"提交值与显示值一致（原显示 05 提交 09:03）。
+- F-22：颜色提交后 `input.focus()`，与 select/date 一致。
+- F-16：ink rev 62→63——"当前视图没有手写层/切换准备中"属受阻提示，改回 `inkStatus`，不被「减少提示」静音。
+- F-20：删除临时 toolbar 命中测试探针及其安装调用；verify-asar 改为反向断言。
+
+**ArkTS**
+- F-1：`detachWindowListeners` 补 `windowTitleButtonRectChange` off（注册/注销 9 vs 8 的唯一缺口）。
+- F-2：SurfaceReady 取消时释放 surface 监听与定时器，避免已取消窗口残留监听。
+- F-9：`FLOATING` 从 TOUCH_FULL 保持 TOUCH_FULL（与 docs/window-state-machine.md §6.3 一致），
+  `correctTouchFullscreen` 的 FLOATING 自愈分支恢复可达。
+- F-10：删除零调用的 `allowSetBounds()`；文档 E9 守卫表改为 5 个已接线命令 + setBounds 实时判据说明。
+- F-11（部分）：weak-sandbox 增加 module 级 build-profile fallback；复核确认 `module.json5` 实为 166 行全 CRLF
+  （报告"全 LF"为误报），根 `build-profile.json5` 是 .gitignore 的本机签名文件，干净检出缺失属预期。
+
+**pandoc 链**
+- F-6：主进程不再 require/fork 渲染层给的 `servicePath`，改自解析安装包内 `pandoc/` 并做 realpath 越界校验；
+  `ohs-pandoc-host` 诊断探针不再有 fork 副作用。
+- F-8：锁文件缺失/损坏不再静默重写；`outputs-wasm-raw/service/host` 缺条目直接失败（仅 `--update-lock` 可写）。
+- F-13：`--extract-media` 媒体名做目录包含校验，拒绝 `../` 越界。
+- F-14：无 `-o` 时 stdout 超过 8 MB 直接报错（IPC 内存上限）。
+- F-12：boot waiter 10s 超时、进程 exit/error 唤醒全部等待者、每次调用 180s 看门狗。
+- F-15：`end()` 立即启动；盲定时 250ms→1200ms 兜底，迟到写入打印告警而非静默丢弃。
+
+**门禁**：F-23 verify-release 泛化 `__ohsidian*Probe` 断言（BRAT 两个状态除外）；F-24 verify-asar 固定
+`ink rev 63`；F-25 verify-plugin-install 链尾 `.catch`（未捕获 rejection 不再 exit 0）；F-26 删除对话框
+trash-note 消费断言。
+
+**复核未改**：F-21（SurfaceReady 事件路径过渡 rect）按报告建议保持现状先真机取数；F-27/F-28/F-29 为
+诊断语义/提示项，记录不单改。
+
+**版本**：2.2.1/2020001 → **2.3.0 / 2030000**（`v2.3.0` tag 由维护者推送）。门禁全绿：verify-asar /
+verify-plugin-install / verify-release / verify-native-libs / verify-pandoc-wasm / build-pandoc-wasm --check /
+check-docs。HAP 136,706,501 B，sha256
+`4a0ccc98f6a03f4f4ce1b912c3ca13c4abee45384b9005ae2ae7d83f5254e962`；asar 内核 1.15.1、touch rev 220、
+ink rev 63、pandoc 链 rev 213；app.js `6bbeb81c…ecf9`、main.js `cb2c6963…3a8`。
