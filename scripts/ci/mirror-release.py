@@ -194,9 +194,13 @@ def presign_get_url(endpoint, bucket, key, access, secret, region, expires):
     return f"{u.scheme}://{host}{path}?{cq}&X-Amz-Signature={sig}"
 
 
-def build_share_block(share_url, prefix, code=""):
+def build_share_block(share_url, prefix, code="", share_root=""):
     """OSCA public share page (created once in the web console): the stable way
-    to expose files, because anonymous S3 reads are not supported."""
+    to expose files, because anonymous S3 reads are not supported.
+
+    `share_root` is the folder the share was created for (e.g. "releases"); the
+    block then shows the version folder RELATIVE to the share root, which is
+    what the user actually sees after entering the extraction code."""
     lines = [
         BEGIN,
         "> [!TIP]",
@@ -206,8 +210,12 @@ def build_share_block(share_url, prefix, code=""):
     ]
     if code:
         lines.append(f"> 提取码：`{code}`")
+    shown = prefix
+    root = share_root.strip("/")
+    if root and prefix.startswith(root + "/"):
+        shown = prefix[len(root) + 1:]
     lines += [
-        f"> 进入 `{prefix}/` 下载对应文件，内容与下方 GitHub Release 完全一致。",
+        f"> 进入 `{shown}/` 下载对应文件，内容与下方 GitHub Release 完全一致。",
         END,
     ]
     return "\n".join(lines)
@@ -300,6 +308,9 @@ def self_test():
     assert BEGIN in share and "OSCA 分享页" in share and "releases/v9.9.9" in share
     share_coded = build_share_block("https://user-ocloud.ihep.ac.cn/share/abc", "releases/v9.9.9", "663699")
     assert "提取码：`663699`" in share_coded
+    share_rooted = build_share_block("https://user-ocloud.ihep.ac.cn/share/abc",
+                                     "releases/v9.9.9", "", "releases")
+    assert "进入 `v9.9.9/`" in share_rooted, "share root must be stripped from the shown path"
     presign = build_presign_block(
         [("a.hap", "https://x/a.hap")],
         datetime.datetime(2026, 1, 1, 0, 0, tzinfo=datetime.timezone.utc),
@@ -389,7 +400,8 @@ def main(argv):
                       file=sys.stderr)
                 share_url = ""
         if share_url:
-            block = build_share_block(share_url, prefix, share_code)
+            block = build_share_block(share_url, prefix, share_code,
+                                      env("OSCA_SHARE_ROOT", "releases"))
     elif presign_expires > 0 and "s3" in ok and s3_cfg:
         if presign_expires > 604800:
             print("mirror: OSCA caps presigned URLs at 7 days (604800s); clamping", file=sys.stderr)

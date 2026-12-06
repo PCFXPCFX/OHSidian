@@ -241,6 +241,7 @@ Release 发布后，`build-release` 的 `mirror` 作业会调用 `.github/workfl
 | Region | `us-east-1` |
 | Bucket | `20927-ohsidian` |
 | 对象路径 | `releases/<tag>/<文件名>`（`OSCA_PATH_PREFIX` 可改） |
+| 分享页路径 | 分享建在 `releases` 目录时，分享页内直接看到 `vX.Y.Z/`（桶内完整路径是 `20927-ohsidian/releases/vX.Y.Z/`） |
 
 ### 7.2 仓库需要配置什么（Settings → Secrets and variables → Actions）
 
@@ -259,6 +260,7 @@ Release 发布后，`build-release` 的 `mirror` 作业会调用 `.github/workfl
 | --- | --- | --- |
 | `OSCA_SHARE_URL` | **推荐** | OSCA 控制台创建的公开分享页 URL（稳定、长期） |
 | `OSCA_SHARE_PASSWORD` | 可选 | 分享页提取码（公开显示在 Release 正文；无密码不填） |
+| `OSCA_SHARE_ROOT` | 否 | 分享页对应的目录，缺省 `releases`；用于把正文里的路径显示为 `vX.Y.Z/` |
 | `OSCA_PRESIGN_EXPIRES` | 可选 | 自动生成预签名直链的秒数（≤604800，即 7 天） |
 | `OSCA_S3_ENDPOINT` / `OSCA_S3_BUCKET` / `OSCA_S3_REGION` | 否 | 覆盖默认网关/桶/region |
 | `OSCA_WEBDAV_URL` | 可选 | 若控制台提供文件网关 WebDAV 地址才填（见 7.3） |
