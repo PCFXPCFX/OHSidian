@@ -20,6 +20,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: refresh-mirror
+  cancel-in-progress: false
+
 jobs:
   resolve:
     runs-on: ubuntu-latest

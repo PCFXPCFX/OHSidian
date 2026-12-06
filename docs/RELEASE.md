@@ -265,6 +265,9 @@ Release 发布后，`build-release` 的 `mirror` 作业会调用 `.github/workfl
 | `OSCA_S3_ENDPOINT` / `OSCA_S3_BUCKET` / `OSCA_S3_REGION` | 否 | 覆盖默认网关/桶/region |
 | `OSCA_WEBDAV_URL` | 可选 | 若控制台提供文件网关 WebDAV 地址才填（见 7.3） |
 | `OSCA_PATH_PREFIX` | 否 | 对象前缀，缺省 `releases` |
+| `OSCA_S3_ACL` | 否 | 其它 S3 服务商用的上传 ACL（OSCA 会忽略，别填） |
+| `OSCA_S3_PUBLIC_BASE` | 否 | 其它 S3 服务商的匿名读前缀（OSCA 不支持匿名读，别填） |
+| `OSCA_WEBDAV_PUBLIC_BASE` | 否 | WebDAV 对外前缀（仅填了 `OSCA_WEBDAV_URL` 时相关） |
 
 ### 7.3 公开可下载性（实测结论，重要）
 

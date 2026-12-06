@@ -419,7 +419,11 @@ def main(argv):
     share_root = env("OSCA_SHARE_ROOT", "releases")
     presign_raw = env("OSCA_PRESIGN_EXPIRES")
     presign_expires = int(presign_raw) if presign_raw.isdigit() else 0
-    if share_url and ok and not dry_run and env("OSCA_SKIP_PUBLIC_CHECK") != "1":
+    if share_url and "s3" not in ok:
+        print("mirror: WARNING share page skipped: the S3 upload did not succeed",
+              file=sys.stderr)
+        share_url = ""
+    elif share_url and not dry_run and env("OSCA_SKIP_PUBLIC_CHECK") != "1":
         reachable, detail = public_reachable(share_url)
         if not reachable:
             print(f"mirror: WARNING share page not reachable ({detail}): {share_url}\n"
