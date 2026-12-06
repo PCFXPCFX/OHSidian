@@ -2779,6 +2779,43 @@ export class WebAbility extends WebBaseAbility {
     }
   }
 
+  // Audit S-01 (2026-12): startup publishes that only the renderer consumes.
+  private deferredStartupPublishes(): void {
+    try {
+      this.publishDocumentsDir();
+    } catch (e1) {
+      LogUtil.warn(TAG, 'deferred documentsDir publish failed: ' + JSON.stringify(e1));
+    }
+    try {
+      this.publishPandocDir();
+    } catch (e2) {
+      LogUtil.warn(TAG, 'deferred pandocDir publish failed: ' + JSON.stringify(e2));
+    }
+    try {
+      this.publishSandboxField();
+    } catch (e3) {
+      LogUtil.warn(TAG, 'deferred sandbox publish failed: ' + JSON.stringify(e3));
+    }
+    if (WebAbility.bootPublishesDone) {
+      return;
+    }
+    WebAbility.bootPublishesDone = true;
+    this.publishSystemFonts();
+    // System style font: publish the initial fontId (Configuration.fontId)
+    // and the STYLISH family mapping, then keep both fresh via the API-24
+    // system-configuration listener (onFontIdUpdated etc.).
+    try {
+      const initialFontId = this.context.config.fontId;
+      if (typeof initialFontId === 'string' && initialFontId.length > 0) {
+        this.publishFontId(initialFontId);
+      }
+    } catch (exception) {
+      LogUtil.warn(TAG, 'read initial fontId failed: ' + JSON.stringify(exception));
+    }
+    this.publishStyleFonts();
+    this.publishThemeFontPath();
+  }
+
   onWindowStageCreate(windowStage: window.WindowStage) {
     super.onWindowStageCreate(windowStage);
     this.windowStageRef = windowStage;
@@ -2909,26 +2946,13 @@ export class WebAbility extends WebBaseAbility {
     // documents-dir publish stay OUTSIDE the once block - both have their own
     // guards, and if the first attempt throws, a later window must retry
     // instead of leaving the process without the listener until restart.
-    this.publishDocumentsDir();
-    this.publishPandocDir();
     this.registerSystemConfigListener();
-    if (!WebAbility.bootPublishesDone) {
-      WebAbility.bootPublishesDone = true;
-      this.publishSystemFonts();
-      // System style font: publish the initial fontId (Configuration.fontId)
-      // and the STYLISH family mapping, then keep both fresh via the API-24
-      // system-configuration listener (onFontIdUpdated etc.).
-      try {
-        const initialFontId = this.context.config.fontId;
-        if (typeof initialFontId === 'string' && initialFontId.length > 0) {
-          this.publishFontId(initialFontId);
-        }
-      } catch (exception) {
-        LogUtil.warn(TAG, 'read initial fontId failed: ' + JSON.stringify(exception));
-      }
-      this.publishStyleFonts();
-      this.publishThemeFontPath();
-    }
+    // Audit S-01 (2026-12): documentsDir / pandocDir / font / sandbox
+    // publishes are consumed by the RENDERER on boot, and the renderer cannot
+    // run before loadContent -> SurfaceReady -> runBrowser -> engine cold
+    // start. They now run in the first macrotask after loadContent (still
+    // hundreds of ms before the renderer's first mode-file poll) instead of
+    // on the pre-first-frame critical path.
     if (this.isMainAppWindow) {
       // Startup-time user_grant permissions (main window only). 0 ==
       // REQUEST_PERMISSION_SUCCESS (module-private constant there).
@@ -3046,7 +3070,6 @@ export class WebAbility extends WebBaseAbility {
     // tell a signature refusal (strong sandbox) from a weak-sandbox residual
     // EPERM (B-WS-6), and a profile that silently lost its ACL shows up as
     // sandbox=strong instead of being guessed (B-WS-5).
-    this.publishSandboxField();
 
     windowStage.getMainWindow((err, data) => {
       if (err.code) {
@@ -3233,6 +3256,12 @@ export class WebAbility extends WebBaseAbility {
         LogUtil.error(TAG, 'Failed to load the content: ' + JSON.stringify(err));
         return;
       }
+      // Audit S-01 (2026-12): renderer-only publishes, one macrotask later.
+      setTimeout(() => {
+        try { this.deferredStartupPublishes(); } catch (eDefer) {
+          LogUtil.warn(TAG, 'deferred startup publishes failed: ' + JSON.stringify(eDefer));
+        }
+      }, 0);
 
       let mainWin = windowStage.getMainWindowSync();
       this.mainWindow = mainWin;

@@ -77,3 +77,29 @@ pandoc 路径（`ohsidianPandocProbeLines` 与 pandoc 自检共用），是活�
 设置页/插件设置下拉与返回键三连（弹层先关、modal 后关、根目录退出）、Escape、弹层内滚动、
 颜色弹窗与「系统取色器…」逃生口、窗口重建/投射切换、多窗、冷启动与温启动；S-03 指纹命中日志；
 W-01 重建期无旧窗事件串扰；W-02 布局切换（override）不再被几何写入覆盖。
+
+## 第 2 轮（2026-12-06）：弹窗一期真机问题修复 + 启动事件化/延迟发布
+
+真机反馈 4 项，逐项根因与修复（patch rev 214 → 215）：
+
+1. **系统取色器没反应**：逃生项 input.click() 被自身的 document capture 再次拦截（没有 native bypass），
+   且 ink 调色板的隐藏 <input type=color> 是程序化点击，被接管后弹层定位到隐藏节点、看起来无反应。
+   修复：新增 ohsidianPopupBypass 计数（逃生项重派发期间所有 capture 直接放过）+ 颜色路径检查；
+   新增 ohsidianPopupVisible 门——隐藏/0 尺寸/aria-hidden/opacity 0 的颜色输入一律交给引擎原生 picker。
+2. **桌面模式选色不生效**：同一根因（隐藏/程序化颜色输入被错误接管）。恢复原生路径后，ink 长按色钮、
+   插件设置里的颜色输入都回到引擎 picker；可见颜色输入仍用主题色板，回写 value + input/change。
+3. **日期/日期时间选择器未接管**：新增日历弹层（月历 + 前后月导航 + 日期网格；datetime-local 追加
+   时/分步进与「确定」），提交写 YYYY-MM-DD / YYYY-MM-DDTHH:mm 并派发 input/change；
+   backLadder 首梯、Escape、外部点击关闭同样生效。
+4. **select 上下界限与触控滑动**：定位改用 visualViewport 边界 + 按选中侧的 max-height + 上下翻转；
+   .menu-scroll 独立滚动（	ouch-action:pan-y、overscroll-behavior:contain）；
+   窗口 scroll 关闭监听忽略层内滚动（旧实现把层内滚动当成关闭）。
+5. **启动没有明显变快**：按报告 S-04/S-01 落地——SurfaceReady 改为事件驱动
+   （onSurfaceChanged 同尺寸事件×2，或事件×1 + 50ms 后单次读取确认即启动；轮询兜底与 5s 逃生保留），
+   省掉 ≥150ms 固定下限；documentsDir / pandocDir / 字体 / 沙箱发布移到 loadContent 之后的首个宏任务。
+   引擎冷启动（4-6s 主体）不变，本轮只削 ArkTS 壳层，预计 0.1-0.2s 量级，需 HiTraceMeter 复测确认。
+
+**验证**：--repatch 无 WARNING；verify-asar（rev215 + 日期/绕过/滚动断言）SYNTAX OK；
+verify-plugin-install / verify-release / verify-native-libs / check-docs 全绿；HAP 136,702,589 B，
+sha256 3e9f0b45a65676a5d8adaae7282677a5b42519da5abc4bebd5f6bed1406ca4ae；
+modules.abc 含 setRectNotify / event + read / deferredStartupPublishes；asar patch rev 215。

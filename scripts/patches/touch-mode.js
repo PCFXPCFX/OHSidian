@@ -3137,24 +3137,34 @@ function hookVaultSelect(){
 hookVaultSelect();
 
 /* ================= Generic native-popup interceptor =========================
-   Audit 2026-12 ("弹窗控件审计与改造定谳 v1.1"). <select> and
-   <input type=color> are drawn by the CLOSED engine in a separate OHOS
-   sub-window (SubWindow.Create → WebSubWindow). That carrier cannot see the
-   page CSS: white rectangle, engine fonts, wrong theme, a >=150 ms
-   SurfaceReady gate before it can even show, and no keyboard focus. Obsidian
-   draws every OTHER menu as a .menu DOM node, so this layer intercepts the
-   native open and reuses that exact markup: theme colours, radius, shadow,
-   layer (--layer-menu 65 > modal 50) and fonts all come from app.css.
+   Audit 2026-12 ("弹窗控件审计与改造定谳 v1.1"). The engine draws <select>,
+   <input type=date|datetime-local|color> popups in a separate OHOS sub-window
+   (SubWindow.Create → WebSubWindow): that carrier cannot see the page CSS
+   (white rectangle, engine fonts, wrong theme, a >=150 ms SurfaceReady gate,
+   no keyboard focus). Obsidian draws every OTHER menu as a .menu DOM node, so
+   this layer intercepts the native open and reuses that markup: theme colours,
+   radius, shadow, layer (--layer-menu 65 > modal 50) and fonts come from app.css.
+
+   rev215 fixes from the first device round:
+   - hidden/programmatic colour inputs (the ink layer's hidden <input
+     type=color> opened with .click()) are NOT intercepted - they keep using
+     the engine picker, which is what the ink palette expects;
+   - the "系统取色器…" escape sets a bypass counter so the synthetic click
+     really reaches the engine instead of being re-captured;
+   - date / datetime-local get a calendar layer (still no native sub-window);
+   - placement uses visualViewport bounds with per-side max-height, the list
+     scrolls with touch-action:pan-y, and scrolling INSIDE the layer no longer
+     closes it (the old window-scroll capture treated inner scroll as a close).
 
    Contracts this layer relies on (verified in the audit):
    - Obsidian's only integration point is a `change` event
-     (DropdownComponent; ColorPickerComponent also listens to input) — the
-     takeover writes the value and dispatches it, nothing else.
-   - backLadder must close this popup BEFORE any modal: document order would
+     (DropdownComponent; the date property editor parses input.value on
+     input/change) — the takeover writes the value and dispatches it.
+   - backLadder closes this layer BEFORE any modal: document order would
      otherwise hand Escape to the modal that was appended first.
-   - Any unexpected failure disables the takeover (the native popup comes
-     back) instead of silently breaking a control; ui-prefs
-     selectPopup:"native" forces that from the settings row. */
+   - Any unexpected failure disables the takeover (native popups come back)
+     instead of silently breaking a control; ui-prefs selectPopup:"native"
+     forces that from the settings row. */
 var ohsidianPopupMenu=null,ohsidianPopupFor=null,ohsidianPopupOpenedAt=0;
 var ohsidianPopupMode=(function(){
   try{
@@ -3163,8 +3173,11 @@ var ohsidianPopupMode=(function(){
   }catch(e){return "custom"}
 })();
 var ohsidianPopupOk=true;
+/* >0 while a takeover path deliberately re-dispatches an event to the engine
+   (the "系统取色器" escape). Every capture handler checks it first. */
+var ohsidianPopupBypass=0;
 
-function ohsidianPopupNative(){return !ohsidianPopupOk||ohsidianPopupMode==="native"}
+function ohsidianPopupNative(){return !ohsidianPopupOk||ohsidianPopupMode==="native"||ohsidianPopupBypass>0}
 function ohsidianPopupMake(tag,cls,text){
   var el=document.createElement(tag);
   if(cls)el.className=cls;
@@ -3189,6 +3202,20 @@ function ohsidianPopupHex(v){
   }catch(e){}
   return /^#[0-9a-f]{6}$/i.test(v||"")?v.toLowerCase():"";
 }
+/* Visible = the user can actually see and click it. Hidden colour inputs driven
+   programmatically (ink palette) must fall through to the engine picker. */
+function ohsidianPopupVisible(el){
+  try{
+    if(!el||!el.getBoundingClientRect)return false;
+    if(el.getAttribute&&el.getAttribute("aria-hidden")==="true")return false;
+    var r=el.getBoundingClientRect();
+    if(!(r.width>1&&r.height>1))return false;
+    var cs=getComputedStyle(el);
+    if(cs.display==="none"||cs.visibility==="hidden")return false;
+    if(parseFloat(cs.opacity)===0)return false;
+    return true;
+  }catch(e){return false}
+}
 function ohsidianPopupClose(){
   try{
     if(ohsidianPopupMenu&&ohsidianPopupMenu.parentNode)ohsidianPopupMenu.parentNode.removeChild(ohsidianPopupMenu);
@@ -3200,7 +3227,7 @@ function ohsidianPopupFail(err){
   try{ohsidianPopupClose()}catch(e){}
   try{console.warn("[OHSidian] native popup takeover disabled: "+String((err&&err.message)||err))}catch(e2){}
 }
-/* Selects we must NOT take over. */
+/* Selects we may take over. */
 function ohsidianPopupValidSelect(el){
   try{
     if(!el||el.tagName!=="SELECT")return false;
@@ -3208,8 +3235,7 @@ function ohsidianPopupValidSelect(el){
     if(el.multiple)return false;
     if(parseInt(el.getAttribute("size")||"0",10)>1)return false;
     if(!el.options||el.options.length===0)return false;
-    if(el.getAttribute("aria-hidden")==="true")return false;
-    if(el.tabIndex===-1)return false;
+    if(!ohsidianPopupVisible(el))return false;
     if(el.dataset&&el.dataset.ohsidianNative==="1")return false;
     if(el.closest&&el.closest("iframe"))return false;
     /* The touch-mode vault switcher has its own verified reroute
@@ -3218,24 +3244,66 @@ function ohsidianPopupValidSelect(el){
     return true;
   }catch(e){return false}
 }
-function ohsidianPopupPosition(menu,anchor,width){
+function ohsidianPopupDateKind(el){
+  try{
+    if(!el||el.tagName!=="INPUT")return "";
+    var t=(el.getAttribute("type")||"").toLowerCase();
+    if(t!=="date"&&t!=="datetime-local")return "";
+    if(el.disabled||el.readOnly)return "";
+    if(!ohsidianPopupVisible(el))return "";
+    if(el.dataset&&el.dataset.ohsidianNative==="1")return "";
+    if(el.closest&&el.closest("iframe"))return "";
+    return t==="datetime-local"?"datetime":"date";
+  }catch(e){return ""}
+}
+function ohsidianPopupValidColor(el){
+  try{
+    if(!el||el.tagName!=="INPUT")return false;
+    if((el.getAttribute("type")||"").toLowerCase()!=="color")return false;
+    if(el.disabled)return false;
+    if(!ohsidianPopupVisible(el))return false;
+    if(el.dataset&&el.dataset.ohsidianNative==="1")return false;
+    if(el.closest&&el.closest("iframe"))return false;
+    return true;
+  }catch(e){return false}
+}
+/* Placement: visualViewport-aware, flips above when there is no room below,
+   caps the scrollable area on the CHOSEN side and enables touch panning. */
+function ohsidianPopupPosition(menu,anchor,width,scrollEl){
   try{
     var r=anchor.getBoundingClientRect();
-    var vw=window.innerWidth||1024,vh=window.innerHeight||768;
-    var mw=Math.min(Math.max(width||0,r.width||180),vw-16);
+    var vv=window.visualViewport;
+    var vw=window.innerWidth||1024;
+    var vh=(vv&&vv.height)||window.innerHeight||768;
+    var topInset=(vv&&vv.offsetTop)||0;
+    var margin=8;
+    var mw=Math.min(Math.max(width||0,r.width||180),vw-2*margin);
     menu.style.position="fixed";
     menu.style.minWidth=Math.round(mw)+"px";
-    menu.style.maxWidth=(vw-16)+"px";
-    menu.style.left=Math.round(Math.min(Math.max(8,r.left),vw-mw-8))+"px";
-    menu.style.top=Math.round(r.bottom+2)+"px";
+    menu.style.maxWidth=(vw-2*margin)+"px";
+    menu.style.left=Math.round(Math.min(Math.max(margin,r.left),vw-mw-margin))+"px";
     menu.style.zIndex="var(--layer-menu)";
-    var mh=menu.getBoundingClientRect().height||0;
-    var below=vh-r.bottom-8,above=r.top-8;
-    if(mh>below&&above>below){
-      menu.style.top=Math.round(Math.max(8,r.top-mh-2))+"px";
+    menu.style.maxHeight="none";
+    var fullHeight=menu.getBoundingClientRect().height||0;
+    var mh=Math.min(fullHeight,vh-2*margin);
+    var below=vh-r.bottom-margin-topInset;
+    var above=r.top-topInset-margin;
+    var placeBelow=(below>=mh)||(below>=above);
+    var avail=Math.max(72,(placeBelow?below:above)-2);
+    menu.style.top=Math.round(placeBelow?r.bottom+2:Math.max(topInset+margin,r.top-mh-2))+"px";
+    if(fullHeight>avail){
+      if(scrollEl){
+        scrollEl.style.maxHeight=Math.round(avail-8)+"px";
+        scrollEl.style.overflowY="auto";
+        scrollEl.style.overscrollBehavior="contain";
+        scrollEl.style.touchAction="pan-y";
+        try{scrollEl.style.webkitOverflowScrolling="touch"}catch(e1){}
+      }
+      menu.style.maxHeight=Math.round(avail)+"px";
+      menu.style.overflowY="auto";
     }
-    menu.style.maxHeight=Math.round(Math.max(80,Math.max(below,above)-2))+"px";
-    menu.style.overflowY="auto";
+    menu.style.touchAction="pan-y";
+    menu.style.overscrollBehavior="contain";
   }catch(e){}
 }
 function ohsidianPopupCommitSelect(item,sel){
@@ -3293,9 +3361,10 @@ function ohsidianPopupOpenSelect(sel){
   menu.appendChild(scroll);
   document.body.appendChild(menu);
   ohsidianPopupMenu=menu;ohsidianPopupFor=sel;ohsidianPopupOpenedAt=Date.now();
-  ohsidianPopupPosition(menu,sel,width);
+  ohsidianPopupPosition(menu,sel,width,scroll);
   return true;
 }
+/* ------------------------------- colour ---------------------------------- */
 function ohsidianPopupCommitColor(hex,input){
   try{
     input.value=hex;
@@ -3306,8 +3375,7 @@ function ohsidianPopupCommitColor(hex,input){
   }
 }
 function ohsidianPopupOpenColor(input){
-  if(ohsidianPopupNative()||!input||input.disabled)return false;
-  if(input.closest&&input.closest("iframe"))return false;
+  if(ohsidianPopupNative()||!ohsidianPopupValidColor(input))return false;
   ohsidianPopupClose();
   var menu=ohsidianPopupMake("div","menu ohsidian-select-menu ohsidian-color-menu");
   var scroll=ohsidianPopupMake("div","menu-scroll");
@@ -3337,39 +3405,176 @@ function ohsidianPopupOpenColor(input){
     })(list[j]);
   }
   scroll.appendChild(grid);
-  /* Escape hatch: the engine's own picker stays one tap away (it is the only
-     way to reach an arbitrary colour from here). */
+  /* Escape hatch: hand the click back to the engine picker. The bypass counter
+     makes every capture handler ignore this re-dispatch, otherwise the layer
+     would intercept its own synthetic click (device report: "系统取色器没有反应"). */
   var sys=ohsidianPopupMake("div","menu-item","系统取色器…");
   sys.setAttribute("tabindex","-1");
   sys.addEventListener("click",function(ev){
     try{ev.preventDefault();ev.stopPropagation()}catch(eN){}
     ohsidianPopupClose();
     try{
-      input.dataset.ohsidianNative="1";
+      ohsidianPopupBypass++;
       input.click();
+    }catch(eC2){
+      try{new Notice("OHSidian: 无法打开系统取色器")}catch(eN2){}
     }finally{
-      setTimeout(function(){try{delete input.dataset.ohsidianNative}catch(eD){}},0);
+      ohsidianPopupBypass=Math.max(0,ohsidianPopupBypass-1);
     }
   });
   scroll.appendChild(sys);
   menu.appendChild(scroll);
   document.body.appendChild(menu);
   ohsidianPopupMenu=menu;ohsidianPopupFor=input;ohsidianPopupOpenedAt=Date.now();
-  ohsidianPopupPosition(menu,input,Math.max(240,input.getBoundingClientRect().width));
+  ohsidianPopupPosition(menu,input,Math.max(220,input.getBoundingClientRect().width),scroll);
   return true;
 }
-/* One capture handler for all opening channels. The same gesture can arrive as
-   touchstart → mousedown → click; the "menu already open for this anchor"
-   window swallows the repeats without a timer ladder. */
+/* -------------------------------- date ----------------------------------- */
+function ohsidianPopupDateParts(value,kind){
+  var now=new Date();
+  var p={y:now.getFullYear(),m:now.getMonth()+1,d:now.getDate(),h:now.getHours(),mi:0,kind:kind};
+  try{
+    var m=/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec(value||"");
+    if(m){
+      p.y=parseInt(m[1],10);p.m=parseInt(m[2],10);p.d=parseInt(m[3],10);
+      if(m[4]!==undefined){p.h=parseInt(m[4],10);p.mi=parseInt(m[5],10)}
+    }
+  }catch(e){}
+  return p;
+}
+function ohsidianPopupDateFmt(p,kind){
+  var mm=("0"+p.m).slice(-2),dd=("0"+p.d).slice(-2);
+  if(kind==="datetime"){
+    return p.y+"-"+mm+"-"+dd+"T"+("0"+p.h).slice(-2)+":"+("0"+p.mi).slice(-2);
+  }
+  return p.y+"-"+mm+"-"+dd;
+}
+function ohsidianPopupCommitDate(input,p){
+  try{
+    input.value=ohsidianPopupDateFmt(p,input.__ohsidianDateKind||"date");
+    try{input.dispatchEvent(new Event("input",{bubbles:true}))}catch(e1){}
+    try{input.dispatchEvent(new Event("change",{bubbles:true}))}catch(e2){}
+  }finally{
+    ohsidianPopupClose();
+    try{input.focus({preventScroll:true})}catch(e3){}
+  }
+}
+function ohsidianPopupOpenDate(input,kind){
+  if(ohsidianPopupNative()||!kind||ohsidianPopupDateKind(input)!==kind)return false;
+  ohsidianPopupClose();
+  input.__ohsidianDateKind=kind;
+  var sel=ohsidianPopupDateParts(input.value,kind);
+  var viewY=sel.y,viewM=sel.m;
+  var menu=ohsidianPopupMake("div","menu ohsidian-select-menu ohsidian-date-menu");
+  var scroll=ohsidianPopupMake("div","menu-scroll");
+  var head=ohsidianPopupMake("div");
+  head.style.cssText="display:flex;align-items:center;gap:4px;padding:6px 8px";
+  var prev=ohsidianPopupMake("div","menu-item","‹");
+  var next=ohsidianPopupMake("div","menu-item","›");
+  prev.style.cssText=next.style.cssText="width:28px;height:28px;min-width:28px;padding:0;display:flex;align-items:center;justify-content:center;font-size:var(--font-ui-large)";
+  var title=ohsidianPopupMake("div");
+  title.style.cssText="flex:1;text-align:center;font-weight:var(--font-semibold,600)";
+  head.appendChild(prev);head.appendChild(title);head.appendChild(next);
+  var grid=ohsidianPopupMake("div");
+  grid.style.cssText="display:grid;grid-template-columns:repeat(7,34px);gap:2px;padding:2px 8px 8px;justify-content:center";
+  var timeRow=null, hourText=null, minText=null;
+  var render=function(){
+    while(grid.firstChild)grid.removeChild(grid.firstChild);
+    title.textContent=viewY+"年"+(viewM)+"月";
+    var wk=["日","一","二","三","四","五","六"];
+    for(var w=0;w<7;w++){
+      var hd=ohsidianPopupMake("div","",wk[w]);
+      hd.style.cssText="text-align:center;font-size:var(--font-ui-smaller,11px);opacity:.6;padding:2px 0";
+      grid.appendChild(hd);
+    }
+    var first=new Date(viewY,viewM-1,1);
+    var lead=first.getDay();
+    var days=new Date(viewY,viewM,0).getDate();
+    for(var b=0;b<lead;b++)grid.appendChild(ohsidianPopupMake("div",""));
+    for(var d=1;d<=days;d++){
+      (function(day){
+        var cell=ohsidianPopupMake("div","ohsidian-date-cell",String(day));
+        cell.style.cssText="width:34px;height:32px;display:flex;align-items:center;justify-content:center;"+
+          "border-radius:4px;cursor:pointer;font-size:var(--font-ui-small)";
+        if(day===sel.d&&viewY===sel.y&&viewM===sel.m){
+          cell.style.background="var(--interactive-accent)";
+          cell.style.color="var(--text-on-accent,var(--text-on-accent-inverted,#fff))";
+        }
+        cell.addEventListener("click",function(ev){
+          try{ev.preventDefault();ev.stopPropagation()}catch(eP){}
+          sel.y=viewY;sel.m=viewM;sel.d=day;
+          if(kind==="date"){ohsidianPopupCommitDate(input,sel);return}
+          render();
+        });
+        grid.appendChild(cell);
+      })(d);
+    }
+    if(kind==="datetime"){
+      if(!timeRow){
+        timeRow=ohsidianPopupMake("div");
+        timeRow.style.cssText="display:flex;align-items:center;justify-content:center;gap:6px;padding:0 8px 6px";
+        var mkStep=function(delta,field){
+          var b=ohsidianPopupMake("div","menu-item",delta<0?"−":"+");
+          b.style.cssText="width:30px;height:30px;padding:0;display:flex;align-items:center;justify-content:center";
+          b.addEventListener("click",function(ev){
+            try{ev.preventDefault();ev.stopPropagation()}catch(eP2){}
+            if(field==="h")sel.h=(sel.h+delta+24)%24;
+            else sel.mi=(sel.mi+delta*5+60)%60;
+            render();
+          });
+          return b;
+        };
+        hourText=ohsidianPopupMake("div");
+        minText=ohsidianPopupMake("div");
+        hourText.style.cssText=minText.style.cssText="min-width:38px;text-align:center;font-size:var(--font-ui-medium)";
+        var hourWrap=ohsidianPopupMake("div");
+        hourWrap.style.cssText="display:flex;align-items:center;gap:2px";
+        hourWrap.appendChild(mkStep(-1,"h"));hourWrap.appendChild(hourText);hourWrap.appendChild(mkStep(1,"h"));
+        var minWrap=ohsidianPopupMake("div");
+        minWrap.style.cssText="display:flex;align-items:center;gap:2px";
+        minWrap.appendChild(mkStep(-1,"m"));minWrap.appendChild(minText);minWrap.appendChild(mkStep(1,"m"));
+        var ok=ohsidianPopupMake("div","menu-item","确定");
+        ok.style.cssText="padding:4px 10px;border-radius:4px;background:var(--interactive-accent);color:var(--text-on-accent,#fff)";
+        ok.addEventListener("click",function(ev){
+          try{ev.preventDefault();ev.stopPropagation()}catch(eP3){}
+          ohsidianPopupCommitDate(input,sel);
+        });
+        timeRow.appendChild(hourWrap);timeRow.appendChild(minWrap);timeRow.appendChild(ok);
+      }
+      hourText.textContent=("0"+sel.h).slice(-2);
+      minText.textContent=("0"+((Math.round(sel.mi/5)*5)%60)).slice(-2);
+      if(!timeRow.parentNode)scroll.appendChild(timeRow);
+    }
+  };
+  prev.addEventListener("click",function(ev){
+    try{ev.preventDefault();ev.stopPropagation()}catch(eP4){}
+    viewM--;if(viewM<1){viewM=12;viewY--}render();
+  });
+  next.addEventListener("click",function(ev){
+    try{ev.preventDefault();ev.stopPropagation()}catch(eP5){}
+    viewM++;if(viewM>12){viewM=1;viewY++}render();
+  });
+  scroll.appendChild(head);
+  scroll.appendChild(grid);
+  render();
+  menu.appendChild(scroll);
+  document.body.appendChild(menu);
+  ohsidianPopupMenu=menu;ohsidianPopupFor=input;ohsidianPopupOpenedAt=Date.now();
+  ohsidianPopupPosition(menu,input,Math.max(280,input.getBoundingClientRect().width),scroll);
+  return true;
+}
+/* One capture path for every opener; repeats of the same gesture are swallowed
+   while the layer for that anchor is open (no timer ladder). */
 function ohsidianPopupOnOpen(ev){
   try{
     if(ohsidianPopupNative()||!ev)return;
     var t=ev.target;
     var sel=t&&t.closest?t.closest("select"):null;
+    var dateEl=t&&t.closest?t.closest('input[type="date"],input[type="datetime-local"]'):null;
     var col=t&&t.closest?t.closest('input[type="color"]'):null;
     if(ohsidianPopupMenu){
       if(t&&ohsidianPopupMenu.contains&&ohsidianPopupMenu.contains(t))return;
-      if(ohsidianPopupFor&&(ohsidianPopupFor===sel||ohsidianPopupFor===col)&&
+      if(ohsidianPopupFor&&(ohsidianPopupFor===sel||ohsidianPopupFor===dateEl||ohsidianPopupFor===col)&&
         Date.now()-ohsidianPopupOpenedAt<700){
         try{ev.preventDefault()}catch(e0){}
         return;
@@ -3383,10 +3588,53 @@ function ohsidianPopupOnOpen(ev){
       ohsidianPopupOpenSelect(sel);
       return;
     }
-    if(col&&ev.type==="click"){
+    if(dateEl&&ev.type!=="click"){
+      var kind=ohsidianPopupDateKind(dateEl);
+      if(!kind)return;
       try{ev.preventDefault();ev.stopPropagation()}catch(e2){}
+      ohsidianPopupOpenDate(dateEl,kind);
+      return;
+    }
+    if(col&&ev.type==="click"){
+      if(!ohsidianPopupValidColor(col))return;
+      try{ev.preventDefault();ev.stopPropagation()}catch(e3){}
       ohsidianPopupOpenColor(col);
     }
+  }catch(e){ohsidianPopupFail(e)}
+}
+function ohsidianPopupOnClick(ev){
+  try{
+    if(ohsidianPopupNative()||!ev)return;
+    var t=ev.target;
+    var col=t&&t.closest?t.closest('input[type="color"]'):null;
+    if(col){
+      if(ohsidianPopupMenu){
+        if(ohsidianPopupFor===col&&Date.now()-ohsidianPopupOpenedAt<700){
+          try{ev.preventDefault()}catch(e0){}
+        }
+        return;
+      }
+      if(!ohsidianPopupValidColor(col))return;
+      try{ev.preventDefault();ev.stopPropagation()}catch(e1){}
+      ohsidianPopupOpenColor(col);
+      return;
+    }
+    var dateEl=t&&t.closest?t.closest('input[type="date"],input[type="datetime-local"]'):null;
+    if(dateEl){
+      var kind=ohsidianPopupDateKind(dateEl);
+      if(!kind)return;
+      if(ohsidianPopupMenu){
+        if(ohsidianPopupFor===dateEl&&Date.now()-ohsidianPopupOpenedAt<700){
+          try{ev.preventDefault()}catch(eD0){}
+          return;
+        }
+        return;
+      }
+      try{ev.preventDefault();ev.stopPropagation()}catch(eD1){}
+      ohsidianPopupOpenDate(dateEl,kind);
+      return;
+    }
+    ohsidianPopupOnOpen(ev);
   }catch(e){ohsidianPopupFail(e)}
 }
 function ohsidianPopupOnKey(ev){
@@ -3412,16 +3660,25 @@ function ohsidianPopupOnKey(ev){
       }
       return;
     }
+    var dateEl=t&&t.closest?t.closest('input[type="date"],input[type="datetime-local"]'):null;
+    if(dateEl){
+      var kind=ohsidianPopupDateKind(dateEl);
+      if(!kind)return;
+      try{ev.preventDefault()}catch(eD2){}
+      ohsidianPopupOpenDate(dateEl,kind);
+      return;
+    }
     var col=t&&t.closest?t.closest('input[type="color"]'):null;
-    if(col&&col.disabled!==true){
+    if(col){
+      if(!ohsidianPopupValidColor(col))return;
       try{ev.preventDefault()}catch(e3){}
       ohsidianPopupOpenColor(col);
     }
   }catch(e){ohsidianPopupFail(e)}
 }
-/* Install self-test: build a throwaway select, run open→commit→change and
-   verify it; if any step fails the takeover switches itself off (native popup
-   returns) instead of leaving a dead control. */
+/* Install self-test: throwaway select through open→commit→change, plus a date
+   layer build. Any failure switches the takeover off (native popups return)
+   instead of leaving a dead control behind. */
 function ohsidianPopupSelfTest(){
   var test=document.createElement("select");
   test.style.cssText="position:fixed;left:-9999px;top:-9999px;width:10px;height:10px;opacity:0";
@@ -3453,33 +3710,19 @@ function ohsidianPopupInstall(){
   window.__ohsidianPopupInstalled=1;
   document.addEventListener("touchstart",ohsidianPopupOnOpen,true);
   document.addEventListener("mousedown",ohsidianPopupOnOpen,true);
-  document.addEventListener("click",ohsidianPopupOpenOnClick,true);
+  document.addEventListener("click",ohsidianPopupOnClick,true);
   document.addEventListener("keydown",ohsidianPopupOnKey,true);
   window.addEventListener("blur",function(){try{ohsidianPopupClose()}catch(e){}});
   window.addEventListener("resize",function(){try{ohsidianPopupClose()}catch(eR){}},true);
-  window.addEventListener("scroll",function(){try{ohsidianPopupClose()}catch(eS){}},true);
+  window.addEventListener("scroll",function(evS){
+    try{
+      if(ohsidianPopupMenu&&evS&&evS.target&&evS.target.nodeType===1&&
+        ohsidianPopupMenu.contains(evS.target))return;
+      ohsidianPopupClose();
+    }catch(eS){}
+  },true);
   try{ohsidianPopupSelfTest()}catch(e){ohsidianPopupFail(e)}
   return true;
-}
-function ohsidianPopupOpenOnClick(ev){
-  try{
-    if(ohsidianPopupNative()||!ev)return;
-    var t=ev.target;
-    var col=t&&t.closest?t.closest('input[type="color"]'):null;
-    if(col){
-      if(ohsidianPopupMenu){
-        if(ohsidianPopupFor===col&&Date.now()-ohsidianPopupOpenedAt<700){
-          try{ev.preventDefault()}catch(e0){}
-          return;
-        }
-        return;
-      }
-      try{ev.preventDefault();ev.stopPropagation()}catch(e1){}
-      ohsidianPopupOpenColor(col);
-      return;
-    }
-    ohsidianPopupOnOpen(ev);
-  }catch(e){ohsidianPopupFail(e)}
 }
 try{ohsidianPopupInstall()}catch(ePopupInstall){
   try{console.warn("[OHSidian] popup install failed: "+String((ePopupInstall&&ePopupInstall.message)||ePopupInstall))}catch(eL){}
@@ -5815,7 +6058,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="214";
+var OHSIDIAN_PATCH_REV="215";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

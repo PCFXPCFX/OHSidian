@@ -88,6 +88,8 @@ try {
   const abilitySrc = readSrc('web_engine/src/main/ets/ability/WebAbility.ets');
   const stageSrc = readSrc('web_engine/src/main/ets/application/WebAbilityStage.ets');
   const indexSrc = readSrc('electron/src/main/ets/pages/Index.ets');
+  const surfaceSrc = readSrc('web_engine/src/main/ets/utils/SurfaceReady.ets');
+  const windowSrc = readSrc('web_engine/src/main/ets/components/WebWindow.ets');
   const auditChecks = {
     // W-02: mode-file writers merge into a FRESH read (the renderer's
     // patchModeFile pattern) instead of writing a stale whole-file snapshot.
@@ -112,6 +114,18 @@ try {
     'S-05 last-active widget cache': abilitySrc.includes('static lastActiveWidgetId') &&
       abilitySrc.includes('lastActiveWidgetId = this.xcomponentId') &&
       stageSrc.includes('WebAbility.lastActiveWidgetId'),
+    // S-04: the surface readiness gate accepts two same-size onSurfaceChanged
+    // events (or one event + one read) instead of the fixed 3x50 ms poll floor.
+    'S-04 surface readiness is event-driven': surfaceSrc.includes('watchRect') &&
+      surfaceSrc.includes("'event x2'") &&
+      surfaceSrc.includes("'event + read'") &&
+      windowSrc.includes('setRectNotify'),
+    // S-01: renderer-only publishes run one macrotask after loadContent instead
+    // of on the pre-first-frame critical path.
+    'S-01 renderer-only publishes deferred':
+      abilitySrc.includes('private deferredStartupPublishes(') &&
+      abilitySrc.includes('deferred startup publishes failed') &&
+      abilitySrc.includes('renderer-only publishes, one macrotask later'),
   };
   const auditFail = Object.entries(auditChecks).filter(([, v]) => !v).map(([k]) => k);
   if (auditFail.length) {

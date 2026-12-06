@@ -56,7 +56,17 @@ try {
       app.includes('if(ohsidianPopupMenu){ohsidianPopupClose();return true}'),
     'app popup hand-revert switch present': app.includes('原生下拉框改用页面弹层') &&
       app.includes('selectPopup'),
-    'app touch patch rev 214': app.includes('var OHSIDIAN_PATCH_REV="214";'),
+    // rev215 device-round fixes: hidden/programmatic colour inputs keep the
+    // engine picker, the "系统取色器" escape re-dispatches through a bypass flag,
+    // and date/datetime-local get the same calendar layer.
+    'app popup date picker present': app.includes('function ohsidianPopupOpenDate(') &&
+      app.includes('ohsidianPopupDateFmt') && app.includes('ohsidian-date-cell'),
+    'app popup native bypass + hidden-input gate': app.includes('ohsidianPopupBypass') &&
+      app.includes('function ohsidianPopupVisible('),
+    'app popup touch scrolling inside layer':
+      app.includes('ohsidianPopupMenu.contains(evS.target)') &&
+      app.includes('scrollEl.style.touchAction="pan-y"'),
+    'app touch patch rev 215': app.includes('var OHSIDIAN_PATCH_REV="215";'),
     // Ink layer (docs/STYLUS-PEN.md P1/P2). These markers prove the block was
     // injected, the sidecar store + pressure side-channel are wired, and the
     // shared loopback socket was extended for stylus/pen messages.

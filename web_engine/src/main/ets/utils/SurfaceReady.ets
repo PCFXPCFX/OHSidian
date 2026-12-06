@@ -54,15 +54,93 @@ export class SurfaceReady {
   // window adapter flips the token when the window fails/destroys, so a
   // still-running poll never fires start() for a dead window (which would
   // contradict an earlier callback(false) and desync the engine's state).
+  // Audit S-04 (2026-12): the old gate required 3 consecutive 50 ms polls, a
+  // fixed >=150 ms tax before the engine could start. The XComponent
+  // controller already receives onSurfaceChanged(rect) on the UI thread with
+  // the SAME rect type the poll reads, so two same-size events (or one event
+  // confirmed by a single read) are enough. The poll stays as the fallback and
+  // the 5 s escape is unchanged; a transitional rect still cannot start the
+  // engine because a single event alone is never trusted.
   static whenReady(getRect: () => SurfaceRect, start: () => void,
-    isCancelled?: () => boolean): void {
+    isCancelled?: () => boolean,
+    watchRect?: (notify: (rect: SurfaceRect) => void) => (() => void)): void {
     let attempts: number = 0;
     let lastWidth: number = -1;
     let lastHeight: number = -1;
     let stablePolls: number = 0;
-    const poll = () => {
+    let finished: boolean = false;
+    let pollTimer: number = -1;
+    let unwatch: (() => void) | undefined = undefined;
+    let lastEventWidth: number = -1;
+    let lastEventHeight: number = -1;
+
+    const finish = (ready: boolean, size: string, note: string): void => {
+      if (finished) {
+        return;
+      }
+      finished = true;
+      if (pollTimer !== -1) {
+        clearTimeout(pollTimer);
+        pollTimer = -1;
+      }
+      if (unwatch !== undefined) {
+        try { unwatch(); } catch (e0) {}
+        unwatch = undefined;
+      }
+      if (isCancelled && isCancelled()) {
+        LogUtil.info(TAG, 'surface readiness finished after cancel');
+        return;
+      }
+      if (ready) {
+        LogUtil.info(TAG, 'surface ready (' + note + '): ' + size);
+      } else {
+        LogUtil.warn(TAG, 'surface size unknown/unstable after ' + attempts +
+          ' poll(s), starting anyway');
+      }
+      start();
+    };
+
+    // Event path: two same-size onSurfaceChanged events, or one event verified
+    // by a direct read 50 ms later (a lone transitional rect must not latch).
+    const onRectEvent = (rect: SurfaceRect): void => {
+      if (finished || !rect || rect.surfaceWidth <= 0 || rect.surfaceHeight <= 0) {
+        return;
+      }
+      const size: string = rect.surfaceWidth + 'x' + rect.surfaceHeight;
+      if (rect.surfaceWidth === lastEventWidth && rect.surfaceHeight === lastEventHeight) {
+        finish(true, size, 'event x2');
+        return;
+      }
+      lastEventWidth = rect.surfaceWidth;
+      lastEventHeight = rect.surfaceHeight;
+      setTimeout(() => {
+        if (finished) {
+          return;
+        }
+        try {
+          const nowRect: SurfaceRect = getRect();
+          if (nowRect.surfaceWidth > 0 && nowRect.surfaceWidth === rect.surfaceWidth &&
+            nowRect.surfaceHeight === rect.surfaceHeight) {
+            finish(true, size, 'event + read');
+          }
+        } catch (e1) {}
+      }, 50);
+    };
+    if (watchRect !== undefined) {
+      try {
+        unwatch = watchRect(onRectEvent);
+      } catch (e2) {
+        unwatch = undefined;
+      }
+    }
+
+    const poll = (): void => {
+      if (finished) {
+        return;
+      }
       if (isCancelled && isCancelled()) {
         LogUtil.info(TAG, 'surface readiness poll cancelled, not starting');
+        finished = true;
         return;
       }
       let ready: boolean = false;
@@ -84,30 +162,14 @@ export class SurfaceReady {
         }
       } catch (exception) {
         ready = false;
-        // A failed query breaks the consecutive-stability count; keep the
-        // old rect only as the next comparison baseline. Without the reset
-        // a size that re-appears after the error would be treated as
-        // already stable and start on a transitional viewport.
         stablePolls = 0;
       }
       attempts++;
       if (!ready && attempts < SurfaceReady.MAX_ATTEMPTS) {
-        setTimeout(poll, SurfaceReady.POLL_INTERVAL_MS);
+        pollTimer = setTimeout(poll, SurfaceReady.POLL_INTERVAL_MS);
         return;
       }
-      if (ready) {
-        LogUtil.info(TAG, 'surface ready after ' + attempts + ' poll(s): ' + size +
-          ' (stable for ' + stablePolls + ' polls)');
-      } else {
-        // Never block the browser indefinitely on a layout hiccup.
-        LogUtil.warn(TAG, 'surface size unknown/unstable after ' + attempts +
-          ' poll(s), starting anyway');
-      }
-      if (isCancelled && isCancelled()) {
-        LogUtil.info(TAG, 'surface readiness poll cancelled at start time');
-        return;
-      }
-      start();
+      finish(ready, size, ready ? 'poll x' + stablePolls : 'fallback');
     };
     poll();
   }

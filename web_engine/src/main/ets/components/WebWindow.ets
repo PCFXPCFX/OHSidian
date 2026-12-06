@@ -57,11 +57,28 @@ interface ComponentConfig {
 }
 
 class WindowXComponentController extends XComponentController {
+  // Audit S-04 (2026-12): SurfaceReady subscribes here instead of paying the
+  // fixed 3x50 ms poll floor. Returns an unwatch callback so a finished (or
+  // cancelled) readiness wait stops receiving rects.
+  private rectNotify: ((rect: SurfaceRect) => void) | undefined = undefined;
+
+  setRectNotify(notify: ((rect: SurfaceRect) => void) | undefined): () => void {
+    this.rectNotify = notify;
+    return () => {
+      if (this.rectNotify === notify) {
+        this.rectNotify = undefined;
+      }
+    };
+  }
+
   onSurfaceCreated(surfaceId: string): void {
     LogUtil.info(TAG, `onSurfaceCreated surfaceId: ${surfaceId}`);
   }
   onSurfaceChanged(surfaceId: string, rect: SurfaceRect): void {
     LogUtil.info(TAG, `onSurfaceChanged surfaceId: ${surfaceId}, rect: ${JSON.stringify(rect)}`);
+    if (this.rectNotify !== undefined) {
+      try { this.rectNotify(rect); } catch (e) {}
+    }
   }
   onSurfaceDestroyed(surfaceId: string): void {
     LogUtil.info(TAG, `onSurfaceDestroyed surfaceId: ${surfaceId}`);
@@ -69,7 +86,8 @@ class WindowXComponentController extends XComponentController {
 }
 
 class WindowNodeController extends NodeController {
-  private xComponentController: XComponentController = new WindowXComponentController();
+  private windowController: WindowXComponentController = new WindowXComponentController();
+  private xComponentController: XComponentController = this.windowController;
   private xComponent: TypedNode.XComponent | undefined = undefined;
   private config: ComponentConfig;
 
@@ -95,13 +113,13 @@ class WindowNodeController extends NodeController {
         // The engine reads the surface size once at browser start; starting
         // here directly races the first layout pass and latches 0x0 (see
         // SurfaceReady). Wait for a real surface, then start.
-        SurfaceReady.whenReady(() => this.xComponentController.getXComponentSurfaceRect(), () => {
+        SurfaceReady.whenReady(() => this.windowController.getXComponentSurfaceRect(), () => {
           this.setDefaultBounds();
           let vec_args = this.buildArgs();
           this.config.nativeContext.runBrowser(vec_args);
           if (this.config.uri)
             this.config.nativeContext.ExecuteCommand(CommandType.kNewWindow, { url: this.config.uri, is_sync: true });
-        });
+        }, undefined, (notify) => this.windowController.setRectNotify(notify));
       })
     node.appendChild(this.xComponent);
     return node;
