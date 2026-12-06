@@ -80,8 +80,47 @@ try {
     console.error('RELEASE VERIFY: FAIL - Issue #2 ArkTS accounting missing: ' + imeFail.join(', '));
     process.exit(1);
   }
+  /* Audit 2026-12 (startup/window report) fixes. These live in ArkTS source, so
+     the asar gates cannot see them; assert them here like the IME block. */
+  const readSrc = (rel) => {
+    try { return fs.readFileSync(path.join(__dirname, '..', rel), 'utf8'); } catch (e) { return ''; }
+  };
+  const abilitySrc = readSrc('web_engine/src/main/ets/ability/WebAbility.ets');
+  const stageSrc = readSrc('web_engine/src/main/ets/application/WebAbilityStage.ets');
+  const indexSrc = readSrc('electron/src/main/ets/pages/Index.ets');
+  const auditChecks = {
+    // W-02: mode-file writers merge into a FRESH read (the renderer's
+    // patchModeFile pattern) instead of writing a stale whole-file snapshot.
+    'W-02 merge-write helper present': abilitySrc.includes('private updateModeFileAtomic(') &&
+      abilitySrc.includes('mutate(cfg) === true'),
+    'W-02 hot writers use merge-write': abilitySrc.includes('private writeInsetsToFile(') &&
+      abilitySrc.includes('private publishFocusedWindow(') &&
+      abilitySrc.includes('private removeWindowGeometryEntry(') &&
+      (abilitySrc.match(/this\.updateModeFileAtomic\(/g) || []).length >= 4,
+    // W-01: window/stage listeners are explicitly removed on destroy.
+    'W-01 window listeners detached': abilitySrc.includes('private detachWindowListeners(') &&
+      abilitySrc.includes("win.off('windowStatusChange')") &&
+      abilitySrc.includes("this.windowStageRef.off('windowStageClose')") &&
+      abilitySrc.includes('this.detachWindowListeners();'),
+    'W-01 page listener detached': indexSrc.includes("this.nativeWin.off('keyboardHeightChange')"),
+    // S-03: cross-boot fingerprint skips the 154-lookup font mapping pass.
+    'S-03 font fingerprint skip present':
+      abilitySrc.includes('private fontListFingerprint(') &&
+      abilitySrc.includes('systemFontsFingerprint') &&
+      abilitySrc.includes('fingerprint unchanged, skipping'),
+    // S-05: onAcceptWant answers from the process-local last-active cache.
+    'S-05 last-active widget cache': abilitySrc.includes('static lastActiveWidgetId') &&
+      abilitySrc.includes('lastActiveWidgetId = this.xcomponentId') &&
+      stageSrc.includes('WebAbility.lastActiveWidgetId'),
+  };
+  const auditFail = Object.entries(auditChecks).filter(([, v]) => !v).map(([k]) => k);
+  if (auditFail.length) {
+    console.error('RELEASE VERIFY: FAIL - 2026-12 audit fixes missing: ' + auditFail.join(', '));
+    process.exit(1);
+  }
   console.log('RELEASE VERIFY: OK - no device-agent probe in app.js');
   console.log('RELEASE VERIFY: OK - Issue #2 ArkTS candidate-segment accounting present');
+  console.log('RELEASE VERIFY: OK - 2026-12 startup/window fixes present (W-01/W-02/S-03/S-05)');
 } catch (e) {
   console.error('RELEASE VERIFY: ERROR ' + e.message);
   process.exit(1);

@@ -437,6 +437,15 @@ struct Index {
     // Never leave the system status bar hidden if the page dies mid-fullscreen.
     this.applySystemBars(false);
     this.stopNativeIpc();
+    // Audit W-01 (2026-12): the page's window listener must not outlive it.
+    // A rebuilt window used to keep this page's keyboardHeightChange closure
+    // alive, forwarding the dying window's events into a disposed page.
+    try {
+      if (this.nativeWin !== null) {
+        this.nativeWin.off('keyboardHeightChange');
+      }
+    } catch (eWin) {
+    }
     try {
       StylusAdapter.unregister(this.xcomponentId);
     } catch (e) {

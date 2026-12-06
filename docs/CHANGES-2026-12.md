@@ -1,0 +1,79 @@
+# OHSidian 变更记录（2026-12）
+
+承接 `docs/CHANGES-2026-11.md`：格式、真机取证习惯（hilog / 模式文件 / 探针）、
+六维审计标准（必要性/正确性/安全性/代码质量/架构/耗电性）不变。
+
+## 第 1 轮（2026-12-06）：启动/窗口与弹窗两份审计的核验与落地
+
+### 审计核验结论
+
+| 报告 | 核验结论 |
+|---|---|
+| 《启动与窗口管理审计与改进 合并定稿 v3.0》 | S/W 22 项方向绝大多数成立且证据链可复核；**一处结论性错误**见下。其余按报告自身 §7 的"度量先行 / 禁新增定时器梯子 / 引擎推送永不去重 / 每个缓存必须带失效源"纪律筛选落地。 |
+| 《弹窗控件审计与改造定谳 合并版 v1.1》 | 机制链、11 成员 4 载体、六病灶、方案 A（渲染层 DOM 弹层化）与代码一致，采信。唯一系统性偏差：正文行号取自 touch-mode.js **rev191**，仓库实际为 **rev213**（本轮后 214），行号整体后移，按内容而非行号核对。 |
+
+**报告一 S-01.3 的错误**："`pandocDir` 字段全仓 grep 无任何消费者、可移出启动路径" 不成立。
+渲染器 `ohsidianBuiltinPandocDir()`（`scripts/patches/touch-mode.js`）仍读 `mode.pandocDir` 作为内置
+pandoc 路径（`ohsidianPandocProbeLines` 与 pandoc 自检共用），是活跃消费者。**因此未删除
+`publishPandocDir`**；该函数仍应随 S-02 的启动段合并发布一起优化，而不是移除。
+
+### 落地项
+
+1. **弹窗接管（报告二方案 A 一期）**：`touch-mode.js` 新增通用原生弹窗拦截层。
+   - `<select>` 下拉与 `<input type=color>` 不再走引擎子窗（白底矩形、引擎字体、错主题、≥150ms
+     SurfaceReady 门、无键盘焦点），改为 Obsidian 自己的 `.menu` DOM 弹层：主题色/圆角/阴影/
+     `--layer-menu:65`/字体全部继承 app.css。
+   - 合法性门：disabled / multiple / size>1 / 0 option / aria-hidden / tabIndex=-1 / iframe /
+     含 `manage-vaults`（hookVaultSelect 既有绕行）/ `data-ohsidianNative=1` 一律放过。
+   - 交互合同：touchstart/mousedown/click/keydown 四通道 + 同一手势 700ms 去重；选中回写
+     `select.selectedIndex` 后派发 `change`（Obsidian DropdownComponent 唯一合同）；颜色回写
+     `value` + `input`/`change`。
+   - 关闭路径：backLadder **新增首梯**（先于 modal，避免文档序把 Escape 交给 modal）、Escape、
+     外部点击、resize/scroll/blur；body 定位 + 视口翻转 + max-height 滚动。
+   - 失败安全：安装时自检（离屏 select 走 open→commit→change 全链），失败即自动关闭接管、
+     回退引擎原生弹窗；ui-prefs `selectPopup:"native"` 手动回退；设置页新增「原生下拉框改用页面弹层」。
+   - `OHSIDIAN_PATCH_REV` 213 → **214**；`verify-asar` 新增 8 条断言（接管安装/select+color 路径/
+     backLadder 首梯/手动回退开关/rev214）。
+2. **W-01（监听器注销）**：`WebAbility.onWindowStageDestroy` 现在显式 `off` 7 个窗口监听 +
+   `windowStageClose`；`Index.aboutToDisappear` 注销页级 `keyboardHeightChange`。每项独立
+   try/catch（1300002 是常态），避免窗口重建期旧窗事件串扰。
+3. **W-02（热路径丢更新）**：新增 `updateModeFileAtomic`（重读 → 仅改自有字段 → 原子写，
+   与渲染器 `patchModeFile` 同构）；`writeInsetsToFile` / `removeWindowGeometryEntry` /
+   `publishFocusedWindow` / `publishSystemFontsInner` 改为合并写，不再用陈旧快照整文件覆盖
+   `override` / `fontScaleOverride` / `backAck`。启动期一次性发布点仍为整文件写，与 S-02 合并
+   发布一起做（先量化）。
+4. **S-03（字体发布跨 boot 跳过）**：启动时先用一次 `getSystemFontList()` 计算指纹
+   （家族数 + FNV-1a 名单哈希 + sdkApiVersion），与 mode 文件 `systemFontsFingerprint` 相同且
+   `systemFonts`/`fontFiles` 在位时**跳过 154 次 `getFontByName` 与两轮描述符扫描**；命中日志
+   `publishSystemFonts: fingerprint unchanged, skipping N family lookups`。写点改合并写并持久化指纹。
+5. **S-05（onAcceptWant 同步往返）**：`WebAbility` 在 WINDOW_ACTIVE 记录 `lastActiveWidgetId`
+   （xcomponentId），窗口离开 liveInstances 时清理；`WebAbilityStage.onAcceptWant` 优先返回该缓存，
+   miss 才回落原同步 `kGetLastActiveWidget`（3s 级阻塞路径保留为兜底）。
+6. **门禁**：`verify-release` 新增 6 条源码断言（W-02 helper+4 处调用、W-01 两文件注销、
+   S-03 指纹、S-05 缓存），防止这些改动被静默回退。
+
+### 未落地（及原因）
+
+- **S-01 / S-02**（启动段整体后移、模式文件单次发布）：报告要求先落 HiTraceMeter 分段实测，
+  且改动面在首帧门之前，按报告自身纪律留待拿真机数字后做。
+- **S-04 SurfaceReady 事件化 / S-06 kGetWidget 预分配 / S-07 轮询事件化与集中化 / S-08 分享提前派发**：
+  涉及渲染器-引擎时序与 taskpool/worker 探针，报告标注"度量先行/探针先行"，下一轮处理。
+- **W-03 settings 缓存 / W-04·W-08 超时与父亡对账 / W-05·W-06**：正确性改进但改动面较大，
+  与多窗回归一起排期。
+- 报告二**二期**（移除 hookVaultSelect、date/datetime 日历自绘）：按报告要求待一期真机稳定
+  一个版本后再做；datalist/tooltip 按 P3 记录不动。
+
+### 验证（当次实际输出）
+
+- `update-obsidian.mjs --repatch`：WARNING=0，`FRESH-PROCESS VERIFY: SYNTAX OK | all markers present`；
+- `verify-plugin-install`：OK；`verify-release`：OK（IME 13 项 + 本轮 6 项）；`verify-native-libs`：OK；
+  `build-pandoc-wasm --check`：`licenses present`；`check-docs`：0 断链；
+- HAP 重建 **136,682,762 B**，sha256 `2e72d5fb3b58ecc0912a851a0955c2891bdd61e4ceb8c50f7537ec91461c3797`；
+  `module.json` 2.2.1/2020001（本轮未改版本号）；`ets/modules.abc` 含 `updateModeFileAtomic` /
+  `detachWindowListeners` / `fontListFingerprint` / `lastActiveWidgetId`；asar 内核 1.15.1、patch rev 214。
+
+### 待真机
+
+设置页/插件设置下拉与返回键三连（弹层先关、modal 后关、根目录退出）、Escape、弹层内滚动、
+颜色弹窗与「系统取色器…」逃生口、窗口重建/投射切换、多窗、冷启动与温启动；S-03 指纹命中日志；
+W-01 重建期无旧窗事件串扰；W-02 布局切换（override）不再被几何写入覆盖。

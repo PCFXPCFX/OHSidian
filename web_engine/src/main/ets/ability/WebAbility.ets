@@ -119,6 +119,13 @@ export class WebAbility extends WebBaseAbility {
   // WINDOW_ACTIVE, cleared on WINDOW_INACTIVE/destroy; null means "no focus
   // information" and the publisher falls back to the main window.
   private static focusedInstance: WebAbility | null = null;
+  // Audit S-05 (2026-12): process-local cache of the last ACTIVE widget id.
+  // onAcceptWant must answer synchronously; the kGetLastActiveWidget
+  // round-trip can block the launcher main thread for its full engine wait
+  // while the engine is busy (XClosure "MainThread:AcceptWant 3007ms" was
+  // observed on teardown). Set on WINDOW_ACTIVE (xcomponentId is
+  // WINDOW_PREFIX + widgetId), cleared when that window leaves the registry.
+  static lastActiveWidgetId: string = '';
   private static pcmodeObserverRegistered: boolean = false;
   private static pcmodeObserverContext: Context | undefined = undefined;
   // Round 106: process-wide once guards for side effects that write the SHARED
@@ -191,6 +198,9 @@ export class WebAbility extends WebBaseAbility {
   // publishSystemFonts retry counter for the early-startup empty-list race.
   private systemFontRetries: number = 0;
   private mainWindow: window.Window | undefined = undefined;
+  // Audit W-01 (2026-12): kept so onWindowStageDestroy can remove the
+  // windowStageClose listener (window listeners hang off mainWindow).
+  private windowStageRef: window.WindowStage | undefined = undefined;
   // This ability's OHOS window id, captured once when the window stage is
   // created (round 99). onWindowStageDestroy used to call
   // mainWindow.getWindowProperties() to delete its mode-file entry - by then
@@ -419,6 +429,39 @@ export class WebAbility extends WebBaseAbility {
         // temp file left behind - harmless, overwritten next publish
       }
     }
+  }
+
+  // Audit W-02 (2026-12): read-modify-write on the SHARED mode file loses the
+  // other writer's recent fields when our snapshot is stale. The renderer
+  // already solves this with patchModeFile (re-read + merge own fields +
+  // atomic write); this is the same pattern for the ArkTS side. Re-read the
+  // file, let the caller mutate the FRESH object in place (own fields only),
+  // then write once. A mutate returning false skips the write (the callers'
+  // unchanged short-circuits stay intact).
+  private updateModeFileAtomic(filePath: string,
+    mutate: (cfg: Record<string, Object>) => boolean): void {
+    let cfg: Record<string, Object> = {};
+    try {
+      if (fileIo.accessSync(filePath)) {
+        cfg = JSON.parse(fileIo.readTextSync(filePath)) as Record<string, Object>;
+        if (!cfg) {
+          cfg = {};
+        }
+      }
+    } catch (readException) {
+      cfg = {};
+    }
+    let changed: boolean = false;
+    try {
+      changed = mutate(cfg) === true;
+    } catch (mutateException) {
+      LogUtil.warn(TAG, 'mode-file mutation failed: ' + JSON.stringify(mutateException));
+      return;
+    }
+    if (!changed) {
+      return;
+    }
+    this.publishModeFileAtomic(filePath, cfg);
   }
 
   // Fire-and-forget available-area refresh, rate-limited to one request
@@ -1013,8 +1056,9 @@ export class WebAbility extends WebBaseAbility {
       } else {
         this.lastGeomWriteMs = 0;
       }
+      let entryForWrite: Record<string, Object> | undefined = undefined;
       if (winId >= 0) {
-        const entry: Record<string, Object> = {
+        entryForWrite = {
           'l': rectLeft,
           't': rectTop,
           'w': rectWidth,
@@ -1029,16 +1073,28 @@ export class WebAbility extends WebBaseAbility {
           // the request can carry both and never migrate between windows.
           'xcomponentId': this.xcomponentId,
         };
-        windows['' + winId] = entry;
-        cfg['windows'] = windows;
       }
-      if (isMain) {
-        cfg['insets'] = insets;
-        cfg['windowDecor'] = decor;
-        cfg['keyboard'] = keyboardCss;
-        cfg['viewportAvoidsBars'] = false;
-      }
-      this.publishModeFileAtomic(filePath, cfg);
+      // Audit W-02 (2026-12): geometry events fire per frame and the renderer
+      // writes its own fields at arbitrary times; merge our entry into a FRESH
+      // snapshot so a stale copy cannot roll back override/fontScaleOverride/
+      // backAck. Ownership here = windows[<id>] (+ the main-window mirror).
+      this.updateModeFileAtomic(filePath, (fresh: Record<string, Object>): boolean => {
+        if (entryForWrite !== undefined) {
+          const freshWindowsRaw = fresh['windows'];
+          const freshWindows: Record<string, Object> =
+            (freshWindowsRaw !== undefined && freshWindowsRaw !== null)
+              ? freshWindowsRaw as Record<string, Object> : {};
+          freshWindows['' + winId] = entryForWrite;
+          fresh['windows'] = freshWindows;
+        }
+        if (isMain) {
+          fresh['insets'] = insets;
+          fresh['windowDecor'] = decor;
+          fresh['keyboard'] = keyboardCss;
+          fresh['viewportAvoidsBars'] = false;
+        }
+        return true;
+      });
       LogUtil.info(TAG, 'safe-area insets updated: win=' + winId +
         ', top=' + topCss + ', bottom=' + bottomCss + ', decor=' + decor);
     } catch (err) {
@@ -1094,23 +1150,35 @@ export class WebAbility extends WebBaseAbility {
       if (windows[key] === undefined) {
         return;
       }
-      const next: Record<string, Object> = {};
-      const keys: Array<string> = Object.keys(windows);
-      for (const k of keys) {
-        if (k !== key) {
-          next[k] = windows[k];
+      // Audit W-02 (2026-12): merge the removal into a fresh snapshot.
+      this.updateModeFileAtomic(filePath, (fresh: Record<string, Object>): boolean => {
+        const freshRaw = fresh['windows'];
+        if (freshRaw === undefined || freshRaw === null) {
+          return false;
         }
-      }
-      cfg['windows'] = next;
-      // Drop the focus marker too when it points at this (dead) window. The
-      // value is stringified defensively: a marker written as a number would
-      // never compare equal to the string key.
-      const focusedRaw: Object | undefined = cfg['focusedWindow'];
-      const focused: string = (focusedRaw === undefined || focusedRaw === null) ? '' : ('' + focusedRaw);
-      if (focused === key) {
-        cfg['focusedWindow'] = '';
-      }
-      this.publishModeFileAtomic(filePath, cfg);
+        const freshWindows = freshRaw as Record<string, Object>;
+        if (freshWindows[key] === undefined) {
+          return false;
+        }
+        const kept: Record<string, Object> = {};
+        const freshKeys: Array<string> = Object.keys(freshWindows);
+        for (const k of freshKeys) {
+          if (k !== key) {
+            kept[k] = freshWindows[k];
+          }
+        }
+        fresh['windows'] = kept;
+        // Drop the focus marker too when it points at this (dead) window. The
+        // value is stringified defensively: a marker written as a number would
+        // never compare equal to the string key.
+        const focusedRaw2: Object | undefined = fresh['focusedWindow'];
+        const focused2: string =
+          (focusedRaw2 === undefined || focusedRaw2 === null) ? '' : ('' + focusedRaw2);
+        if (focused2 === key) {
+          fresh['focusedWindow'] = '';
+        }
+        return true;
+      });
       LogUtil.info(TAG, 'window geometry entry removed: ' + key);
     } catch (err) {
       LogUtil.warn(TAG, 'failed to remove window geometry entry: ' + JSON.stringify(err));
@@ -1133,36 +1201,30 @@ export class WebAbility extends WebBaseAbility {
       }
       const filesDir: string = this.context.getApplicationContext().filesDir;
       const filePath: string = filesDir + '/ohsidian-mode.json';
-      let cfg: Record<string, Object> = {};
-      try {
-        if (fileIo.accessSync(filePath)) {
-          cfg = JSON.parse(fileIo.readTextSync(filePath)) as Record<string, Object>;
-          if (!cfg) {
-            cfg = {};
+      // Audit W-02 (2026-12): focus flips are frequent and the renderer writes
+      // its own fields at arbitrary times; merge against a fresh read so a
+      // stale snapshot cannot roll back override/fontScaleOverride/backAck.
+      this.updateModeFileAtomic(filePath, (fresh: Record<string, Object>): boolean => {
+        const key: string = '' + winId;
+        const prevRaw: Object | undefined = fresh['focusedWindow'];
+        const prev: string = (prevRaw === undefined || prevRaw === null) ? '' : ('' + prevRaw);
+        // Losing focus must not steal the marker from a sibling that already
+        // claimed it (INACTIVE of the old window can arrive after ACTIVE of the
+        // new one).
+        if (focused) {
+          if (prev === key) {
+            return false;
           }
+          fresh['focusedWindow'] = key;
+        } else {
+          if (prev !== key) {
+            return false;
+          }
+          fresh['focusedWindow'] = '';
         }
-      } catch (e) {
-        cfg = {};
-      }
-      const key: string = '' + winId;
-      const prev: string = cfg['focusedWindow'] === undefined ? '' :
-        (cfg['focusedWindow'] as string);
-      // Losing focus must not steal the marker from a sibling that already
-      // claimed it (INACTIVE of the old window can arrive after ACTIVE of the
-      // new one).
-      if (focused) {
-        if (prev === key) {
-          return;
-        }
-        cfg['focusedWindow'] = key;
-      } else {
-        if (prev !== key) {
-          return;
-        }
-        cfg['focusedWindow'] = '';
-      }
-      this.publishModeFileAtomic(filePath, cfg);
-      LogUtil.info(TAG, 'focused window: ' + (focused ? key : 'none'));
+        return true;
+      });
+      LogUtil.info(TAG, 'focused window: ' + (focused ? ('' + winId) : 'none'));
     } catch (err) {
       LogUtil.warn(TAG, 'failed to publish focused window: ' + JSON.stringify(err));
     }
@@ -1815,6 +1877,19 @@ export class WebAbility extends WebBaseAbility {
   // DEFAULT style, whose font is an empty stub (even Ace cannot load it).
   private manifestFontIsStub: boolean = false;
 
+  // FNV-1a (31x, 32-bit safe) over the family list + sdkApiVersion. A system
+  // upgrade that keeps the same family names but replaces the files is covered
+  // by sdkApiVersion; a same-SDK file swap is an accepted residual (the
+  // renderer's canvas probe still warns for unresolvable families).
+  private fontListFingerprint(families: Array<string>): string {
+    let h: number = 2166136261;
+    const seed: string = families.join('|') + '|sdk' + deviceInfo.sdkApiVersion;
+    for (let i = 0; i < seed.length; i++) {
+      h = ((h * 31) + seed.charCodeAt(i)) >>> 0;
+    }
+    return families.length + ':' + h.toString(16);
+  }
+
   private async publishSystemFonts(): Promise<void> {
     if (WebAbility.systemFontsPublished) {
       // One successful publish per process: the system font list cannot
@@ -1882,6 +1957,34 @@ export class WebAbility extends WebBaseAbility {
     }
     this.systemFontRetries = 0;
     LogUtil.info(TAG, 'publishSystemFonts: begin, families=' + families.length);
+    // Audit S-03 (2026-12): the expensive part is the 154 getFontByName
+    // lookups + two descriptor scans, paid on EVERY cold start even though
+    // the family list is unchanged. The mode file survives boots and already
+    // carries the mapping, so fingerprint the (cheap) system list and skip
+    // the whole mapping pass when nothing changed.
+    const fingerprint: string = this.fontListFingerprint(families);
+    try {
+      const bootFilePath: string =
+        this.context.getApplicationContext().filesDir + '/ohsidian-mode.json';
+      let bootCfg: Record<string, Object> = {};
+      if (fileIo.accessSync(bootFilePath)) {
+        bootCfg = JSON.parse(fileIo.readTextSync(bootFilePath)) as Record<string, Object>;
+      }
+      const prevList = bootCfg['systemFonts'] as string | undefined;
+      const prevMap = bootCfg['fontFiles'] as string | undefined;
+      if (bootCfg['systemFontsFingerprint'] === fingerprint &&
+        prevList !== undefined && prevList.length > 2 &&
+        prevMap !== undefined && prevMap.length > 2) {
+        WebAbility.systemFontsPublished = true;
+        WebAbility.publishedFontFamilyCount = families.length;
+        LogUtil.info(TAG, 'publishSystemFonts: fingerprint unchanged, skipping ' +
+          families.length + ' family lookups');
+        return;
+      }
+    } catch (fingerprintException) {
+      LogUtil.warn(TAG, 'font fingerprint check failed, publishing: ' +
+        JSON.stringify(fingerprintException));
+    }
     // Family-name -> file-path map so the renderer can FontFace-load the
     // families the web engine's Skia manager cannot resolve (the names come
     // from the ArkTS/TexGine side; /sys_prod and custom fonts are invisible
@@ -1933,32 +2036,21 @@ export class WebAbility extends WebBaseAbility {
     try {
       const filesDir: string = this.context.getApplicationContext().filesDir;
       const filePath: string = filesDir + '/ohsidian-mode.json';
-      let cfg: Record<string, Object> = {};
-      try {
-        if (fileIo.accessSync(filePath)) {
-          cfg = JSON.parse(fileIo.readTextSync(filePath)) as Record<string, Object>;
-          if (!cfg) {
-            cfg = {};
-          }
-        }
-      } catch (e) {
-        cfg = {};
-      }
-      const prevFonts = cfg['systemFonts'] as string | undefined;
-      const prevFiles = cfg['fontFiles'] as string | undefined;
       const nextFontsJson: string = JSON.stringify(families);
       const nextFilesJson: string = JSON.stringify(fontFiles);
-      // Compare BOTH keys: the list is static while the path map improves
-      // (first run of a build with a better resolver must still publish).
-      if (prevFonts !== undefined && prevFonts === nextFontsJson &&
-        prevFiles !== undefined && prevFiles === nextFilesJson) {
-        WebAbility.systemFontsPublished = true;
-        WebAbility.publishedFontFamilyCount = families.length;
-        return;
-      }
-      cfg['systemFonts'] = nextFontsJson;
-      cfg['fontFiles'] = nextFilesJson;
-      this.publishModeFileAtomic(filePath, cfg);
+      // Audit W-02: merge our three keys into a fresh snapshot; the rest of
+      // the file belongs to the renderer / sibling windows.
+      this.updateModeFileAtomic(filePath, (cfg: Record<string, Object>): boolean => {
+        if (cfg['systemFonts'] === nextFontsJson &&
+          cfg['fontFiles'] === nextFilesJson &&
+          cfg['systemFontsFingerprint'] === fingerprint) {
+          return false;
+        }
+        cfg['systemFonts'] = nextFontsJson;
+        cfg['fontFiles'] = nextFilesJson;
+        cfg['systemFontsFingerprint'] = fingerprint;
+        return true;
+      });
       WebAbility.systemFontsPublished = true;
       WebAbility.publishedFontFamilyCount = families.length;
       LogUtil.info(TAG, 'system fonts published: ' + families.length + ' families, ' +
@@ -2533,6 +2625,10 @@ export class WebAbility extends WebBaseAbility {
     if (idx >= 0) {
       WebAbility.liveInstances.splice(idx, 1);
     }
+    // Audit S-05: a dead window id must never be routed to by onAcceptWant.
+    if (WebAbility.lastActiveWidgetId === inst.xcomponentId) {
+      WebAbility.lastActiveWidgetId = '';
+    }
     // Audit P2-4: if the boot publisher died before the (async) font/theme
     // pass completed, let the next window stage redo it - the old per-window
     // behaviour self-healed here and the process-wide once must not lose that.
@@ -2685,6 +2781,7 @@ export class WebAbility extends WebBaseAbility {
 
   onWindowStageCreate(windowStage: window.WindowStage) {
     super.onWindowStageCreate(windowStage);
+    this.windowStageRef = windowStage;
 
     // Round 102 (docs/window-state-machine.md §2): the FORM FACTOR must be
     // resolved before ANY geometry / layout action of this window. The field
@@ -3064,7 +3161,7 @@ export class WebAbility extends WebBaseAbility {
             // is what makes "whoever the user is looking at, wins" true without
             // the background window ever writing the file (G-3).
             WebAbility.focusedInstance = this;
-            WindowShapeMachine.bind(this.shapeMachine);
+            WebAbility.lastActiveWidgetId = this.xcomponentId;            WindowShapeMachine.bind(this.shapeMachine);
             if (this.shouldPublishLayout()) {
               this.applyShapePublish(this.shapeMachine.publishValue());
             }
@@ -3321,8 +3418,32 @@ export class WebAbility extends WebBaseAbility {
     super.onDestroy();
   }
 
+  // Audit W-01 (2026-12): remove every listener registered on the main window
+  // and the stage. A rebuilt window (display/projection switch goes through
+  // onWindowStageDestroy -> onWindowStageCreate on the SAME ability) otherwise
+  // keeps the old window's listeners alive during teardown, and their
+  // closures forward the dying window's events as if they were this one's.
+  // 1300002 ("window state abnormal") on a dying window is normal, so every
+  // call gets its own try/catch (removeWindowGeometryEntry pattern).
+  private detachWindowListeners(): void {
+    const win: window.Window | undefined = this.mainWindow;
+    if (win !== undefined) {
+      try { win.off('windowStatusChange'); } catch (e1) {}
+      try { win.off('windowSizeChange'); } catch (e2) {}
+      try { win.off('windowRectChange'); } catch (e3) {}
+      try { win.off('avoidAreaChange'); } catch (e4) {}
+      try { win.off('windowEvent'); } catch (e5) {}
+      try { win.off('windowVisibilityChange'); } catch (e6) {}
+      try { win.off('keyboardHeightChange'); } catch (e7) {}
+    }
+    if (this.windowStageRef !== undefined) {
+      try { this.windowStageRef.off('windowStageClose'); } catch (e8) {}
+      this.windowStageRef = undefined;
+    }
+  }
+
   onWindowStageDestroy() {
-    // Round 106: the settings observer is PROCESS-global now (registered once,
+    this.detachWindowListeners();    // Round 106: the settings observer is PROCESS-global now (registered once,
     // broadcasts to every live window). A closing window only leaves the
     // registry; the observer itself is unregistered when the LAST window of
     // the process goes away. The old per-window unregister killed the observer

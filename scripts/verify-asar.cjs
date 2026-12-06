@@ -43,6 +43,20 @@ try {
   }
   const checks = {
     'app touch patch marker': /__ohsidianTouchPatch==="\d+"/.test(app),
+    // Audit 2026-12 (popup report): the engine's native <select> / color popup
+    // is a white OHOS sub-window that cannot see the page CSS. The renderer
+    // takeover draws an Obsidian .menu layer instead (change-event contract,
+    // backLadder first rung, one-time install self-test, ui-prefs hand-revert).
+    'app popup takeover installed': app.includes('ohsidianPopupInstall') &&
+      app.includes('ohsidianPopupSelfTest') && app.includes('ohsidianPopupFail'),
+    'app popup select + color paths': app.includes('function ohsidianPopupOpenSelect(') &&
+      app.includes('function ohsidianPopupOpenColor(') &&
+      app.includes('.ohsidian-select-menu'),
+    'app popup closes before modals (backLadder)':
+      app.includes('if(ohsidianPopupMenu){ohsidianPopupClose();return true}'),
+    'app popup hand-revert switch present': app.includes('原生下拉框改用页面弹层') &&
+      app.includes('selectPopup'),
+    'app touch patch rev 214': app.includes('var OHSIDIAN_PATCH_REV="214";'),
     // Ink layer (docs/STYLUS-PEN.md P1/P2). These markers prove the block was
     // injected, the sidecar store + pressure side-channel are wired, and the
     // shared loopback socket was extended for stylus/pen messages.

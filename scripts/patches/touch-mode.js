@@ -2243,6 +2243,10 @@ function ackBackPress(seq,handled){
 }
 /* One pass of the ladder; returns true when the app consumed the gesture. */
 function backLadder(touch){
+  /* Audit 2026-12: an open select/color layer must close before the modal it
+     was opened from - document order would hand Escape to the modal that was
+     appended first and leave the layer behind. */
+  if(ohsidianPopupMenu){ohsidianPopupClose();return true}
   /* .lightbox = the image/media viewer (lightbox-bg/-content/-media are its
      children); it pushes a handler on the same mobile back stack as a modal,
      so it belongs in the overlay rung. Leaving it out both skipped the close
@@ -3131,6 +3135,355 @@ function hookVaultSelect(){
   }catch(e){}
 }
 hookVaultSelect();
+
+/* ================= Generic native-popup interceptor =========================
+   Audit 2026-12 ("弹窗控件审计与改造定谳 v1.1"). <select> and
+   <input type=color> are drawn by the CLOSED engine in a separate OHOS
+   sub-window (SubWindow.Create → WebSubWindow). That carrier cannot see the
+   page CSS: white rectangle, engine fonts, wrong theme, a >=150 ms
+   SurfaceReady gate before it can even show, and no keyboard focus. Obsidian
+   draws every OTHER menu as a .menu DOM node, so this layer intercepts the
+   native open and reuses that exact markup: theme colours, radius, shadow,
+   layer (--layer-menu 65 > modal 50) and fonts all come from app.css.
+
+   Contracts this layer relies on (verified in the audit):
+   - Obsidian's only integration point is a `change` event
+     (DropdownComponent; ColorPickerComponent also listens to input) — the
+     takeover writes the value and dispatches it, nothing else.
+   - backLadder must close this popup BEFORE any modal: document order would
+     otherwise hand Escape to the modal that was appended first.
+   - Any unexpected failure disables the takeover (the native popup comes
+     back) instead of silently breaking a control; ui-prefs
+     selectPopup:"native" forces that from the settings row. */
+var ohsidianPopupMenu=null,ohsidianPopupFor=null,ohsidianPopupOpenedAt=0;
+var ohsidianPopupMode=(function(){
+  try{
+    var p=ohsidianReadUiPrefs();
+    return (p&&p.selectPopup==="native")?"native":"custom";
+  }catch(e){return "custom"}
+})();
+var ohsidianPopupOk=true;
+
+function ohsidianPopupNative(){return !ohsidianPopupOk||ohsidianPopupMode==="native"}
+function ohsidianPopupMake(tag,cls,text){
+  var el=document.createElement(tag);
+  if(cls)el.className=cls;
+  if(text!==undefined&&text!==null)el.textContent=String(text);
+  return el;
+}
+function ohsidianPopupCssVar(name){
+  try{
+    var v=getComputedStyle(document.body).getPropertyValue(name);
+    if(v)return v.trim();
+  }catch(e){}
+  return "";
+}
+function ohsidianPopupHex(v){
+  try{
+    var m=/rgba?\((\d+)\s*,\s*(\d+)\s*,\s*(\d+)/.exec(v||"");
+    if(m){
+      var out="#";
+      for(var i=1;i<=3;i++){var h=parseInt(m[i],10).toString(16);out+=h.length<2?"0"+h:h}
+      return out;
+    }
+  }catch(e){}
+  return /^#[0-9a-f]{6}$/i.test(v||"")?v.toLowerCase():"";
+}
+function ohsidianPopupClose(){
+  try{
+    if(ohsidianPopupMenu&&ohsidianPopupMenu.parentNode)ohsidianPopupMenu.parentNode.removeChild(ohsidianPopupMenu);
+  }catch(e){}
+  ohsidianPopupMenu=null;ohsidianPopupFor=null;ohsidianPopupOpenedAt=0;
+}
+function ohsidianPopupFail(err){
+  ohsidianPopupOk=false;
+  try{ohsidianPopupClose()}catch(e){}
+  try{console.warn("[OHSidian] native popup takeover disabled: "+String((err&&err.message)||err))}catch(e2){}
+}
+/* Selects we must NOT take over. */
+function ohsidianPopupValidSelect(el){
+  try{
+    if(!el||el.tagName!=="SELECT")return false;
+    if(el.disabled)return false;
+    if(el.multiple)return false;
+    if(parseInt(el.getAttribute("size")||"0",10)>1)return false;
+    if(!el.options||el.options.length===0)return false;
+    if(el.getAttribute("aria-hidden")==="true")return false;
+    if(el.tabIndex===-1)return false;
+    if(el.dataset&&el.dataset.ohsidianNative==="1")return false;
+    if(el.closest&&el.closest("iframe"))return false;
+    /* The touch-mode vault switcher has its own verified reroute
+       (hookVaultSelect); taking it over here would open a duplicate layer. */
+    if(el.querySelector&&el.querySelector('option[value="manage-vaults"]'))return false;
+    return true;
+  }catch(e){return false}
+}
+function ohsidianPopupPosition(menu,anchor,width){
+  try{
+    var r=anchor.getBoundingClientRect();
+    var vw=window.innerWidth||1024,vh=window.innerHeight||768;
+    var mw=Math.min(Math.max(width||0,r.width||180),vw-16);
+    menu.style.position="fixed";
+    menu.style.minWidth=Math.round(mw)+"px";
+    menu.style.maxWidth=(vw-16)+"px";
+    menu.style.left=Math.round(Math.min(Math.max(8,r.left),vw-mw-8))+"px";
+    menu.style.top=Math.round(r.bottom+2)+"px";
+    menu.style.zIndex="var(--layer-menu)";
+    var mh=menu.getBoundingClientRect().height||0;
+    var below=vh-r.bottom-8,above=r.top-8;
+    if(mh>below&&above>below){
+      menu.style.top=Math.round(Math.max(8,r.top-mh-2))+"px";
+    }
+    menu.style.maxHeight=Math.round(Math.max(80,Math.max(below,above)-2))+"px";
+    menu.style.overflowY="auto";
+  }catch(e){}
+}
+function ohsidianPopupCommitSelect(item,sel){
+  try{
+    if(!sel||!sel.isConnected){ohsidianPopupClose();return}
+    var idx=parseInt(item.getAttribute("data-idx")||"-1",10);
+    if(!(idx>=0)||!sel.options[idx]||sel.options[idx].disabled)return;
+    sel.selectedIndex=idx;
+    try{sel.dispatchEvent(new Event("change",{bubbles:true}))}catch(e1){}
+  }finally{
+    ohsidianPopupClose();
+    try{sel.focus({preventScroll:true})}catch(e2){}
+  }
+}
+function ohsidianPopupOpenSelect(sel){
+  if(ohsidianPopupNative()||!ohsidianPopupValidSelect(sel))return false;
+  ohsidianPopupClose();
+  var menu=ohsidianPopupMake("div","menu ohsidian-select-menu");
+  menu.setAttribute("role","listbox");
+  var width=0;
+  try{width=parseFloat(getComputedStyle(sel).getPropertyValue("--dropdown-fitted-width"))||0}catch(eW){}
+  var cs=null;
+  try{cs=getComputedStyle(sel)}catch(eC){}
+  if(!(width>0)&&cs){
+    var pad=(parseFloat(cs.paddingLeft)||0)+(parseFloat(cs.paddingRight)||0);
+    width=sel.getBoundingClientRect().width;
+    try{
+      var cv=document.createElement("canvas"),ctx=cv.getContext("2d");
+      if(ctx&&cs.fontFamily){
+        ctx.font=(cs.fontSize||"14px")+" "+cs.fontFamily;
+        for(var m=0;m<sel.options.length;m++){
+          var tw=ctx.measureText(sel.options[m].text||"").width+pad+16;
+          if(tw>width)width=tw;
+        }
+      }
+    }catch(eM){}
+  }
+  var scroll=ohsidianPopupMake("div","menu-scroll");
+  for(var i=0;i<sel.options.length;i++){
+    (function(idx){
+      var opt=sel.options[idx];
+      var item=ohsidianPopupMake("div","menu-item");
+      item.setAttribute("data-idx",String(idx));
+      item.setAttribute("tabindex","-1");
+      if(idx===sel.selectedIndex)item.classList.add("selected");
+      if(opt.disabled)item.classList.add("is-disabled");
+      item.textContent=opt.text||"";
+      item.addEventListener("click",function(ev){
+        try{ev.preventDefault();ev.stopPropagation()}catch(eP){}
+        ohsidianPopupCommitSelect(item,sel);
+      });
+      scroll.appendChild(item);
+    })(i);
+  }
+  menu.appendChild(scroll);
+  document.body.appendChild(menu);
+  ohsidianPopupMenu=menu;ohsidianPopupFor=sel;ohsidianPopupOpenedAt=Date.now();
+  ohsidianPopupPosition(menu,sel,width);
+  return true;
+}
+function ohsidianPopupCommitColor(hex,input){
+  try{
+    input.value=hex;
+    try{input.dispatchEvent(new Event("input",{bubbles:true}))}catch(e1){}
+    try{input.dispatchEvent(new Event("change",{bubbles:true}))}catch(e2){}
+  }finally{
+    ohsidianPopupClose();
+  }
+}
+function ohsidianPopupOpenColor(input){
+  if(ohsidianPopupNative()||!input||input.disabled)return false;
+  if(input.closest&&input.closest("iframe"))return false;
+  ohsidianPopupClose();
+  var menu=ohsidianPopupMake("div","menu ohsidian-select-menu ohsidian-color-menu");
+  var scroll=ohsidianPopupMake("div","menu-scroll");
+  var grid=ohsidianPopupMake("div");
+  grid.style.cssText="display:grid;grid-template-columns:repeat(8,22px);gap:6px;padding:8px;justify-content:center";
+  var vars=["--color-red","--color-orange","--color-yellow","--color-green",
+    "--color-cyan","--color-blue","--color-purple","--color-pink"];
+  var seen={},list=[];
+  for(var i=0;i<vars.length;i++){
+    var hex=ohsidianPopupHex(ohsidianPopupCssVar(vars[i]));
+    if(hex&&!seen[hex]){seen[hex]=1;list.push(hex)}
+  }
+  if(!list.length)list=["#e93147","#ec7500","#e0ac00","#08b94e","#00bfbc","#086ddd","#7852ee","#ec4899"];
+  list.push("#000000","#ffffff","#7f7f7f");
+  for(var j=0;j<list.length;j++){
+    (function(hex2){
+      var sw=ohsidianPopupMake("button","ohsidian-popup-swatch");
+      sw.type="button";
+      sw.setAttribute("aria-label",hex2);
+      sw.style.cssText="width:22px;height:22px;border-radius:4px;border:1px solid var(--background-modifier-border);"+
+        "background:"+hex2+";padding:0;cursor:pointer";
+      sw.addEventListener("click",function(ev){
+        try{ev.preventDefault();ev.stopPropagation()}catch(eS){}
+        ohsidianPopupCommitColor(hex2,input);
+      });
+      grid.appendChild(sw);
+    })(list[j]);
+  }
+  scroll.appendChild(grid);
+  /* Escape hatch: the engine's own picker stays one tap away (it is the only
+     way to reach an arbitrary colour from here). */
+  var sys=ohsidianPopupMake("div","menu-item","系统取色器…");
+  sys.setAttribute("tabindex","-1");
+  sys.addEventListener("click",function(ev){
+    try{ev.preventDefault();ev.stopPropagation()}catch(eN){}
+    ohsidianPopupClose();
+    try{
+      input.dataset.ohsidianNative="1";
+      input.click();
+    }finally{
+      setTimeout(function(){try{delete input.dataset.ohsidianNative}catch(eD){}},0);
+    }
+  });
+  scroll.appendChild(sys);
+  menu.appendChild(scroll);
+  document.body.appendChild(menu);
+  ohsidianPopupMenu=menu;ohsidianPopupFor=input;ohsidianPopupOpenedAt=Date.now();
+  ohsidianPopupPosition(menu,input,Math.max(240,input.getBoundingClientRect().width));
+  return true;
+}
+/* One capture handler for all opening channels. The same gesture can arrive as
+   touchstart → mousedown → click; the "menu already open for this anchor"
+   window swallows the repeats without a timer ladder. */
+function ohsidianPopupOnOpen(ev){
+  try{
+    if(ohsidianPopupNative()||!ev)return;
+    var t=ev.target;
+    var sel=t&&t.closest?t.closest("select"):null;
+    var col=t&&t.closest?t.closest('input[type="color"]'):null;
+    if(ohsidianPopupMenu){
+      if(t&&ohsidianPopupMenu.contains&&ohsidianPopupMenu.contains(t))return;
+      if(ohsidianPopupFor&&(ohsidianPopupFor===sel||ohsidianPopupFor===col)&&
+        Date.now()-ohsidianPopupOpenedAt<700){
+        try{ev.preventDefault()}catch(e0){}
+        return;
+      }
+      ohsidianPopupClose();
+      return;
+    }
+    if(sel){
+      if(!ohsidianPopupValidSelect(sel))return;
+      try{ev.preventDefault();ev.stopPropagation()}catch(e1){}
+      ohsidianPopupOpenSelect(sel);
+      return;
+    }
+    if(col&&ev.type==="click"){
+      try{ev.preventDefault();ev.stopPropagation()}catch(e2){}
+      ohsidianPopupOpenColor(col);
+    }
+  }catch(e){ohsidianPopupFail(e)}
+}
+function ohsidianPopupOnKey(ev){
+  try{
+    if(ohsidianPopupMenu){
+      if(ev.key==="Escape"||ev.key==="Esc"){
+        try{ev.preventDefault();ev.stopPropagation()}catch(e0){}
+        ohsidianPopupClose();
+      }
+      return;
+    }
+    if(ohsidianPopupNative()||!ev)return;
+    var t=ev.target;
+    var open=(ev.key==="Enter"||ev.key===" "||ev.key==="ArrowDown"||ev.key==="ArrowUp");
+    if(!open)return;
+    var sel=t&&t.closest?t.closest("select"):null;
+    if(sel&&ohsidianPopupValidSelect(sel)){
+      try{ev.preventDefault()}catch(e1){}
+      if(ohsidianPopupOpenSelect(sel)){
+        var focusEl=ohsidianPopupMenu&&
+          ohsidianPopupMenu.querySelector(".menu-item.selected,.menu-item");
+        if(focusEl&&focusEl.focus)try{focusEl.focus({preventScroll:true})}catch(e2){}
+      }
+      return;
+    }
+    var col=t&&t.closest?t.closest('input[type="color"]'):null;
+    if(col&&col.disabled!==true){
+      try{ev.preventDefault()}catch(e3){}
+      ohsidianPopupOpenColor(col);
+    }
+  }catch(e){ohsidianPopupFail(e)}
+}
+/* Install self-test: build a throwaway select, run open→commit→change and
+   verify it; if any step fails the takeover switches itself off (native popup
+   returns) instead of leaving a dead control. */
+function ohsidianPopupSelfTest(){
+  var test=document.createElement("select");
+  test.style.cssText="position:fixed;left:-9999px;top:-9999px;width:10px;height:10px;opacity:0";
+  var a=document.createElement("option");a.value="ohs-a";a.textContent="A";
+  var b=document.createElement("option");b.value="ohs-b";b.textContent="B";
+  test.appendChild(a);test.appendChild(b);
+  document.body.appendChild(test);
+  var changed=0;
+  test.addEventListener("change",function(){changed++});
+  var ok=false;
+  try{
+    ok=ohsidianPopupOpenSelect(test)===true;
+    var menu=document.querySelector(".ohsidian-select-menu");
+    var items=menu?menu.querySelectorAll(".menu-item"):[];
+    ok=ok&&!!menu&&items.length===2;
+    if(ok){
+      ohsidianPopupCommitSelect(items[1],test);
+      ok=(test.value==="ohs-b"&&changed===1);
+    }
+  }finally{
+    ohsidianPopupClose();
+    try{test.parentNode.removeChild(test)}catch(eR){}
+  }
+  if(!ok)throw new Error("popup self-test failed");
+  window.__ohsidianPopupSelftest="ok";
+}
+function ohsidianPopupInstall(){
+  if(window.__ohsidianPopupInstalled)return false;
+  window.__ohsidianPopupInstalled=1;
+  document.addEventListener("touchstart",ohsidianPopupOnOpen,true);
+  document.addEventListener("mousedown",ohsidianPopupOnOpen,true);
+  document.addEventListener("click",ohsidianPopupOpenOnClick,true);
+  document.addEventListener("keydown",ohsidianPopupOnKey,true);
+  window.addEventListener("blur",function(){try{ohsidianPopupClose()}catch(e){}});
+  window.addEventListener("resize",function(){try{ohsidianPopupClose()}catch(eR){}},true);
+  window.addEventListener("scroll",function(){try{ohsidianPopupClose()}catch(eS){}},true);
+  try{ohsidianPopupSelfTest()}catch(e){ohsidianPopupFail(e)}
+  return true;
+}
+function ohsidianPopupOpenOnClick(ev){
+  try{
+    if(ohsidianPopupNative()||!ev)return;
+    var t=ev.target;
+    var col=t&&t.closest?t.closest('input[type="color"]'):null;
+    if(col){
+      if(ohsidianPopupMenu){
+        if(ohsidianPopupFor===col&&Date.now()-ohsidianPopupOpenedAt<700){
+          try{ev.preventDefault()}catch(e0){}
+          return;
+        }
+        return;
+      }
+      try{ev.preventDefault();ev.stopPropagation()}catch(e1){}
+      ohsidianPopupOpenColor(col);
+      return;
+    }
+    ohsidianPopupOnOpen(ev);
+  }catch(e){ohsidianPopupFail(e)}
+}
+try{ohsidianPopupInstall()}catch(ePopupInstall){
+  try{console.warn("[OHSidian] popup install failed: "+String((ePopupInstall&&ePopupInstall.message)||ePopupInstall))}catch(eL){}
+}
 /* Touch mode is single-window by design, but the engine's vault-open IPC
    always creates a NEW BrowserWindow (a separate OHOS mission). The chooser
    window then closes itself, and HarmonyOS restores focus to the mission that
@@ -4166,6 +4519,21 @@ function ohsidianSettingsRows(root){
         prefs.webviewFonts=!!on;
         var ok=ohsidianWriteUiPrefs(prefs);
         try{new Notice("OHSidian: 嵌入网页字体跟随 → "+(on?"开":"关")+(ok?"（重开该网页生效）":"（写入失败）"),5000)}catch(e){}
+      });
+    /* Audit 2026-12: native <select>/color popups are replaced by an
+       Obsidian-styled .menu layer (see the interceptor above). This switch is
+       the hand-revert: turning it off restores the engine popup instantly. */
+    toggleEl(itemEl(basic,"原生下拉框改用页面弹层",
+      "开启：select 下拉与颜色选择改用 Obsidian 自己的菜单样式（跟随主题、无白底子窗、无 150ms 延迟）；关闭：恢复引擎原生弹窗。立即生效。",true),
+      ohsidianPopupMode!=="native",
+      function(on){
+        ohsidianPopupMode=on?"custom":"native";
+        try{
+          var prefs=ohsidianReadUiPrefs();
+          prefs.selectPopup=ohsidianPopupMode;
+          ohsidianWriteUiPrefs(prefs);
+        }catch(e){}
+        if(!on)try{ohsidianPopupClose()}catch(e2){}
       });
     /* rev212: advanced sections (Pandoc / 诊断 / 日志) are hidden by default;
        normal users do not need them. The switch below reveals them and the
@@ -5447,7 +5815,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="213";
+var OHSIDIAN_PATCH_REV="214";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

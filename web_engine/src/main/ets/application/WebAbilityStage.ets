@@ -39,6 +39,7 @@ import { AbilityConstant } from '@kit.AbilityKit';
 import { ConfigurationConstant, Configuration } from '@kit.AbilityKit';
 import { NativeThemeAdapter } from '../adapter/NativeThemeAdapter'
 import Inject from '../common/InjectModule';
+import { WebAbility } from '../ability/WebAbility';
 
 const DELAYED_TIME = 0;
 const TAG = 'WebAbilityStage';
@@ -69,6 +70,17 @@ export class WebAbilityStage extends AbilityStage {
       return ConfigData.DEFAULT_WINDOW_ID;
     }
     if (GlobalThisHelper.isLaunched()) {
+      // Audit S-05 (2026-12): answer from the process-local last-active
+      // widget id first. The synchronous kGetLastActiveWidget round-trip
+      // below can block the launcher main thread for the engine's full ~3 s
+      // wait while it is busy (XCollie "MainThread:AcceptWant 3007ms" was
+      // observed on teardown; the fast path above only covers that case).
+      // The cache is set on WINDOW_ACTIVE and cleared when the window leaves
+      // the live registry, so a stale id cannot be routed to.
+      const cachedWidgetId: string = WebAbility.lastActiveWidgetId;
+      if (cachedWidgetId) {
+        return cachedWidgetId;
+      }
       try {
         let result = this.nativeContext?.ExecuteCommand(
           CommandType.kGetLastActiveWidget, { is_sync: true });

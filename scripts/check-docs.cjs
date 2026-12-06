@@ -15,6 +15,7 @@ const SKIP_FILES = new Set([
   'CHANGES-2026-09.md',
   'CHANGES-2026-10.md',
   'CHANGES-2026-11.md',
+  'CHANGES-2026-12.md',
   'HEVC-HARDWARE-DECODE-ANALYSIS.md',
   'B-NATIVE-OVERLAY.md',
 ]);
