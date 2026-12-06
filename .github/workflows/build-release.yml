@@ -488,3 +488,18 @@ jobs:
             dist/SHA256SUMS.txt
             dist/MD5SUMS.txt
             dist/icon-*.png
+
+  # Mirror the just-published release to the OSCA cloud (S3 + WebDAV) and add
+  # the prominent 国内加速下载 block to the release body. Kept as a separate
+  # job so a mirror outage never turns the release itself red; it is invoked
+  # through workflow_call because a `release: published` trigger would not fire
+  # for a release created with GITHUB_TOKEN.
+  mirror:
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/')
+    uses: ./.github/workflows/mirror-release.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets: inherit
+    permissions:
+      contents: write # gh release download / gh release edit

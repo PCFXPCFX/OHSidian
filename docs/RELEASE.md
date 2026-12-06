@@ -226,3 +226,44 @@ Get-FileHash .\OHSidian-v2.3.0-*-icon-unsigned.hap -Algorithm MD5
   并重启（重启生效）。「通用诊断」报告自带
   console.log 尾部，一份报告即可作为支持附件（**只列本会话**，更早启动的记录已折叠；要清零用设置「诊断」组的
   「清空渲染层日志」）。
+
+## 7. 国内镜像（OSCA 联盟云，可选）
+
+Release 发布后，`build-release` 的 `mirror` 作业会调用 `.github/workflows/mirror-release.yml`，把全部附件（HAP / 校验文件 / 图标）
+同时上传到 OSCA 联盟云（S3 + WebDAV），并在 Release 正文**顶部**插入「⚡ 国内加速下载」区块。
+未配置时该工作流打印提示并跳过，不会阻断发布。
+
+### 7.1 仓库需要配置什么（Settings → Secrets and variables → Actions）
+
+**Secrets（加密；日志不可见，凭据只放这里）**
+
+| 名称 | 必填 | 说明 |
+| --- | --- | --- |
+| `OSCA_ACCESS_KEY_ID` | 是 | Access ID |
+| `OSCA_SECRET_ACCESS_KEY` | 是 | 对应密钥 |
+| `OSCA_WEBDAV_USER` | 否 | WebDAV 用户名；缺省用 Access ID |
+| `OSCA_WEBDAV_PASSWORD` | 否 | WebDAV 密码；缺省用密钥 |
+
+**Variables（明文；只放端点/桶名/公开地址，不是凭据）**
+
+| 名称 | 必填 | 说明 |
+| --- | --- | --- |
+| `OSCA_S3_ENDPOINT` | 用 S3 时必填 | S3 端点（服务商控制台给出） |
+| `OSCA_S3_BUCKET` | 用 S3 时必填 | 桶名 |
+| `OSCA_S3_REGION` | 否 | 缺省 `us-east-1`；服务商要求时填 |
+| `OSCA_S3_PUBLIC_BASE` | 建议 | 对外访问前缀（匿名读 / CDN），用于正文链接 |
+| `OSCA_WEBDAV_URL` | 用 WebDAV 时必填 | WebDAV 基地址 |
+| `OSCA_WEBDAV_PUBLIC_BASE` | 建议 | WebDAV 对外访问前缀 |
+| `OSCA_PATH_PREFIX` | 否 | 对象前缀，缺省 `releases`（路径形如 `releases/v2.3.0/`） |
+
+> 凭据只进 Secrets，不要写进 Variables、Issue、脚本或文档；轮换密钥后同步更新 Secrets。
+
+### 7.2 发布与验收
+
+1. tag 推送后 `build-release` 创建 Release，随后同一次运行的 `mirror` 作业自动镜像（不用等 `release: published`——`GITHUB_TOKEN` 创建 Release 不会触发新工作流）。
+2. 首次配置或手动重试：Actions → `mirror-release` → Run workflow → 填 tag（如 `v2.3.0`）。
+3. 日志出现 `mirror: s3 uploaded N file(s) under releases/<tag>/` 即成功；
+   Release 正文顶部应出现 TIP 区块（S3 / WebDAV 目录 + 直链）。
+4. 校验镜像：浏览器打开公开前缀，或 `rclone lsf osca:<bucket>/releases/<tag>`（本地配同源）。
+5. 镜像失败不影响 GitHub Release；修好配置后手动重跑即可（脚本幂等，正文区块会原位替换）。
+6. 若 GitHub 托管机访问 OSCA 端点受限（国内云常见），把 mirror-release 放到自托管 runner 上跑，或本地 MIRROR_DRY_RUN=1 python scripts/ci/mirror-release.py vX.Y.Z 先验证路径。

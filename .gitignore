@@ -119,3 +119,7 @@ scripts/stylus-eval/config.local.json
 # out by GitHub Actions and never present in a release build.
 /tools/device-agent/
 /scripts/patches/ohsidian-probe.js
+
+# Python cache (scripts/ci helpers)
+__pycache__/
+*.pyc

@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""Mirror a GitHub Release to the OSCA cloud (S3 + WebDAV) and add a prominent
+download block to the release body.
+
+Invoked by .github/workflows/mirror-release.yml after a release is published (or
+by hand via workflow_dispatch with a tag). All credentials come from the
+environment (GitHub Actions secrets); nothing is committed to the repo.
+
+Configuration (GitHub repository settings):
+  Secrets (encrypted):        OSCA_ACCESS_KEY_ID, OSCA_SECRET_ACCESS_KEY
+                              OSCA_WEBDAV_USER, OSCA_WEBDAV_PASSWORD   (optional)
+  Variables (plain, no secret): OSCA_S3_ENDPOINT, OSCA_S3_BUCKET,
+                              OSCA_S3_REGION (optional), OSCA_S3_PUBLIC_BASE,
+                              OSCA_WEBDAV_URL, OSCA_WEBDAV_PUBLIC_BASE,
+                              OSCA_PATH_PREFIX (optional, default "releases")
+
+CLI:
+  python3 scripts/ci/mirror-release.py v2.3.0   # mirror + update notes
+  MIRROR_DRY_RUN=1 python3 ... v2.3.0           # print planned actions only
+  python3 scripts/ci/mirror-release.py --self-test
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+try:  # keep Chinese/emoji output from crashing a cp936 console
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+BEGIN = "<!-- OSCA-MIRROR-BEGIN -->"
+END = "<!-- OSCA-MIRROR-END -->"
+REMOTE_S3 = "osca"
+REMOTE_DAV = "oscadav"
+
+
+def env(name, default=""):
+    return (os.environ.get(name) or default).strip()
+
+
+def join_url(base, prefix, name=""):
+    parts = [base.rstrip("/")]
+    if prefix:
+        parts.append(prefix.strip("/"))
+    if name:
+        parts.append(name)
+    return "/".join(parts) + ("/" if not name else "")
+
+
+def upload_assets(assets, prefix, s3_cfg, dav_cfg, dry_run):
+    """Upload every release asset to each configured remote. Returns the set of
+    protocol names that completed successfully."""
+    ok = set()
+    files = sorted(p for p in assets.iterdir() if p.is_file())
+    if not files:
+        print("mirror: no assets to upload", file=sys.stderr)
+        return ok
+
+    targets = []
+    if s3_cfg:
+        targets.append(("s3", REMOTE_S3, f"{s3_cfg['bucket']}/{prefix}"))
+    if dav_cfg:
+        targets.append(("webdav", REMOTE_DAV, prefix))
+
+    if dry_run:
+        for proto, remote, remote_dir in targets:
+            for f in files:
+                print(f"[dry-run] {remote}:{remote_dir.rstrip('/')}/{f.name}")
+            ok.add(proto)
+        return ok
+
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = Path(tmp) / "rclone.conf"
+        lines = []
+        if s3_cfg:
+            lines += [
+                f"[{REMOTE_S3}]",
+                "type = s3",
+                "provider = Other",
+                f"access_key_id = {s3_cfg['access_key_id']}",
+                f"secret_access_key = {s3_cfg['secret_access_key']}",
+                f"endpoint = {s3_cfg['endpoint']}",
+                f"region = {s3_cfg['region']}",
+                "force_path_style = true",
+                "",
+            ]
+        if dav_cfg:
+            obscured = subprocess.run(
+                ["rclone", "obscure", dav_cfg["password"]],
+                check=True, capture_output=True, text=True).stdout.strip()
+            lines += [
+                f"[{REMOTE_DAV}]",
+                "type = webdav",
+                "vendor = other",
+                f"url = {dav_cfg['url']}",
+                f"user = {dav_cfg['user']}",
+                f"pass = {obscured}",
+                "",
+            ]
+        cfg.write_text("\n".join(lines), encoding="utf-8")
+        child_env = dict(os.environ, RCLONE_CONFIG=str(cfg))
+        child_env.pop("OSCA_SECRET_ACCESS_KEY", None)
+        child_env.pop("OSCA_WEBDAV_PASSWORD", None)
+
+        for proto, remote, remote_dir in targets:
+            good = True
+            for f in files:
+                cmd = ["rclone", "copyto", str(f), f"{remote}:{remote_dir.rstrip('/')}/{f.name}",
+                       "--immutable", "--retries", "3", "--low-level-retries", "3"]
+                proc = subprocess.run(cmd, env=child_env, capture_output=True, text=True)
+                if proc.returncode != 0:
+                    good = False
+                    print(f"mirror: {proto} upload failed for {f.name}: "
+                          f"{proc.stderr.strip()[-400:]}", file=sys.stderr)
+                    break
+            if dry_run:
+                ok.add(proto)
+            elif good:
+                ok.add(proto)
+                print(f"mirror: {proto} uploaded {len(files)} file(s) under {remote_dir}/")
+    return ok
+
+
+def build_mirror_block(prefix, links, assets):
+    """links: {'s3': public_base_or_empty, 'webdav': ...}; assets: filenames."""
+    rows = []
+    if links.get("s3"):
+        rows.append(f"S3：[打开目录]({join_url(links['s3'], prefix)})")
+    if links.get("webdav"):
+        rows.append(f"WebDAV：[打开目录]({join_url(links['webdav'], prefix)})")
+    if not rows:
+        return ""
+    direct = []
+    base = links.get("s3") or links.get("webdav") or ""
+    for name in assets:
+        if name.endswith(".hap") or name.startswith("SHA256SUMS") or name.startswith("MD5SUMS"):
+            direct.append(f"- [{name}]({join_url(base, prefix, name)})")
+    parts = [
+        BEGIN,
+        "> [!TIP]",
+        "> **⚡ 国内加速下载（OSCA 联盟云）**",
+        ">",
+        "> " + " ・ ".join(rows),
+        "> 内容与下方 GitHub Release 完全一致（HAP 与校验文件）。",
+    ]
+    if direct:
+        parts += ["", "**直链**", ""] + direct
+    parts.append(END)
+    return "\n".join(parts)
+
+
+def with_mirror_block(body, block):
+    """Insert or replace the mirror block at the top of the release body."""
+    if not block:
+        return body
+    if BEGIN in body and END in body:
+        head, _, rest = body.partition(BEGIN)
+        _, _, tail = rest.partition(END)
+        return head + block + tail
+    body = body.lstrip("\n")
+    return block + "\n\n" + body
+
+
+def gh(*args, dry_run=False, capture=True):
+    if dry_run:
+        print("[dry-run] gh " + " ".join(args))
+        return ""
+    proc = subprocess.run(["gh", *args], capture_output=capture, text=True)
+    if proc.returncode != 0:
+        raise SystemExit(f"gh {' '.join(args)} failed: {proc.stderr.strip()}")
+    return proc.stdout
+
+
+def self_test():
+    """Pure-logic test so this file can be checked without credentials/network."""
+    block = build_mirror_block("releases/v9.9.9",
+                               {"s3": "https://s3.example.com/bucket", "webdav": "https://dav.example.com/ohsidian"},
+                               ["a.hap", "b.hap", "SHA256SUMS.txt", "MD5SUMS.txt", "icon.png"])
+    assert BEGIN in block and END in block, "markers missing"
+    assert "⚡ 国内加速下载" in block, "heading missing"
+    assert "S3" in block and "WebDAV" in block, "protocol links missing"
+    assert "https://s3.example.com/bucket/releases/v9.9.9/a.hap" in block, "direct link wrong"
+    body1 = with_mirror_block("# v9\n\nhello\n", block)
+    assert body1.startswith(BEGIN), "block should be prepended"
+    body2 = with_mirror_block(body1, block)
+    assert body2.count(BEGIN) == 1 and body2.count("⚡ 国内加速下载") == 1, "not idempotent"
+    assert with_mirror_block("# v9\n", "") == "# v9\n", "empty block must be a no-op"
+    assert build_mirror_block("x", {}, []) == "", "no links -> no block"
+    print("mirror-release self-test: OK")
+
+
+def main(argv):
+    if "--self-test" in argv:
+        self_test()
+        return 0
+    tags = [a for a in argv[1:] if not a.startswith("-")]
+    if not tags:
+        print("usage: mirror-release.py <tag> | --self-test", file=sys.stderr)
+        return 2
+    tag = tags[0]
+    dry_run = env("MIRROR_DRY_RUN") == "1"
+    assets_dir = Path(env("ASSETS_DIR", "assets"))
+    if not dry_run and not assets_dir.is_dir():
+        print(f"mirror: assets dir not found: {assets_dir}", file=sys.stderr)
+        return 2
+
+    prefix_root = env("OSCA_PATH_PREFIX", "releases").strip("/")
+    prefix = f"{prefix_root}/{tag}"
+    access = env("OSCA_ACCESS_KEY_ID")
+    secret = env("OSCA_SECRET_ACCESS_KEY")
+
+    s3_cfg = None
+    if env("OSCA_S3_ENDPOINT") and env("OSCA_S3_BUCKET") and access and secret:
+        s3_cfg = {
+            "endpoint": env("OSCA_S3_ENDPOINT"),
+            "bucket": env("OSCA_S3_BUCKET"),
+            "region": env("OSCA_S3_REGION", "us-east-1"),
+            "access_key_id": access,
+            "secret_access_key": secret,
+        }
+    dav_cfg = None
+    if env("OSCA_WEBDAV_URL"):
+        dav_cfg = {
+            "url": env("OSCA_WEBDAV_URL"),
+            "user": env("OSCA_WEBDAV_USER", access),
+            "password": env("OSCA_WEBDAV_PASSWORD", secret),
+        }
+        if not dav_cfg["user"] or not dav_cfg["password"]:
+            print("mirror: WebDAV URL set but user/password missing", file=sys.stderr)
+            dav_cfg = None
+
+    if not s3_cfg and not dav_cfg:
+        print("mirror: no OSCA remote configured (set OSCA_S3_* / OSCA_WEBDAV_URL); skipping")
+        return 0
+
+    if not dry_run and not shutil.which("rclone"):
+        print("mirror: rclone not installed", file=sys.stderr)
+        return 2
+
+    assets = sorted(p.name for p in assets_dir.iterdir() if p.is_file()) if assets_dir.is_dir() else []
+    ok = upload_assets(assets_dir, prefix, s3_cfg, dav_cfg, dry_run) if assets_dir.is_dir() else set()
+
+    links = {}
+    if "s3" in ok and env("OSCA_S3_PUBLIC_BASE"):
+        links["s3"] = env("OSCA_S3_PUBLIC_BASE")
+    if "webdav" in ok and env("OSCA_WEBDAV_PUBLIC_BASE"):
+        links["webdav"] = env("OSCA_WEBDAV_PUBLIC_BASE")
+    block = build_mirror_block(prefix, links, assets)
+
+    if not block:
+        print("mirror: uploads done but no public base URL configured; release body unchanged")
+        return 0 if ok else 1
+
+    if dry_run:
+        print("[dry-run] release body block:\n" + block)
+        return 0
+    body = gh("release", "view", tag, "--json", "body", "--jq", ".body")
+    new_body = with_mirror_block(body or "", block)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", delete=False) as fh:
+        fh.write(new_body)
+        notes = fh.name
+    try:
+        gh("release", "edit", tag, "--notes-file", notes)
+    finally:
+        os.unlink(notes)
+    print(f"mirror: release {tag} notes updated (protocols: {', '.join(sorted(ok)) or 'none'})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
