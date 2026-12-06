@@ -4778,8 +4778,8 @@ function ohsidianSettingsRows(root){
     /* Audit 2026-12: native <select>/color popups are replaced by an
        Obsidian-styled .menu layer (see the interceptor above). This switch is
        the hand-revert: turning it off restores the engine popup instantly. */
-    toggleEl(itemEl(basic,"原生下拉框改用页面弹层",
-      "开启：select 下拉与颜色选择改用 Obsidian 自己的菜单样式（跟随主题、无白底子窗、无 150ms 延迟）；关闭：恢复引擎原生弹窗。立即生效。",true),
+    toggleEl(itemEl(basic,"弹窗使用页面样式",
+      "下拉、日期、颜色选择用 Obsidian 样式（跟随主题）；关闭则恢复系统弹窗。",true),
       ohsidianPopupMode!=="native",
       function(on){
         ohsidianPopupMode=on?"custom":"native";
@@ -6070,7 +6070,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="217";
+var OHSIDIAN_PATCH_REV="218";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

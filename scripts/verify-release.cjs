@@ -74,6 +74,10 @@ try {
     // Audit B-1: guess-correction must not run where UTF-16 code units and the
     // platform's character count can diverge (surrogate pairs).
     'IME surrogate-pair segments skip the correction': ime.includes('imeHasSurrogate(prev)'),
+    // Device log 2026-12-06: "input method client detached" (12800009) on every
+    // keyboard hide was logged at ERROR level twice per hide; it is a normal
+    // teardown race, so it is info now (real failures stay errors).
+    'IME detached cursor race is not an error': ime.includes('err.code === 12800009'),
   };
   const imeFail = Object.entries(imeChecks).filter(([, v]) => !v).map(([k]) => k);
   if (imeFail.length) {

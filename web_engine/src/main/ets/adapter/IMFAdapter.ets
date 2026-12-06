@@ -151,7 +151,14 @@ export class IMFAdapter extends BaseAdapter {
     };
     this.inputMethodController.updateCursor(cursorInfo, (err: BusinessError) => {
       if (err) {
-        LogUtil.error(TAG, `Failed to updateCursor:` + JSON.stringify(err));
+        // 12800009 = "input method client detached": the normal keyboard/focus
+        // teardown race (device log 2026-12-06 showed it as an ERROR twice per
+        // hide). Not an app failure -> info, keep error for real failures.
+        if (err.code === 12800009) {
+          LogUtil.info(TAG, 'updateCursor skipped: input method client detached');
+        } else {
+          LogUtil.error(TAG, `Failed to updateCursor:` + JSON.stringify(err));
+        }
         return;
       }
     });

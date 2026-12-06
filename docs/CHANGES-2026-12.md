@@ -147,3 +147,28 @@ asar patch rev 216，app.js 内容指纹 `fe0b6ab9…0e5b`。
 verify-native-libs / check-docs 全绿；HAP 136,702,588 B，sha256
 `bf6f89c9364ecc99b605a17d05b5656df994397bd679a0c69e7291389c9b8255`；asar patch rev 217，
 app.js 内容指纹 `56798a52…a8e3`。
+
+## 第 5 轮（2026-12-06）：启动日志复核 + 设置文案精简（patch rev 218）
+
+**新日志复核（17:34:55 启动）**：
+
+- 无 `UpdateViewportConfig: invalid width:0,height:0`、无 `window attach state timeout`、
+  无 `AceSubWindow ... Fail to get subwindow` —— 弹窗接管层已生效，引擎不再创建原生子窗。
+- 其余仍为既有系统/引擎噪声：APPSPAWN / CODE_SIGN / NativePreferences / MMG 名称大小写 /
+  AppKit / `XComponentManager::Initialize napi_unwrap fail` / `SetWindowType: permission denied` /
+  `PencilEngineNative no xcomponent bound` / `LoadThemeFont default.ttf` / `not variable font!` /
+  libvulkan / OpenGLWrapper / APS_MANAGER / EAWorkers / UDMF / GameService / AceTheme 缺 style 等，
+  与本项目改动无因果关系。
+- 唯一可改项：`IMFAdapter#cursorUpdate` 在键盘 detach 时把 12800009（input method client
+  detached）记成 ERROR，每次收起键盘产生两行错误（两个瞬态实例各一）。改为 info，真实失败仍 error。
+
+**设置文案精简**：
+  「原生下拉框改用页面弹层」→「弹窗使用页面样式」；
+  描述 →「下拉、日期、颜色选择用 Obsidian 样式（跟随主题）；关闭则恢复系统弹窗。」
+
+**门禁**：verify-asar 增 rev218 + 新文案断言；verify-release 增「IME detach 不记 error」断言。
+
+**验证**：`--repatch` 无 WARNING；verify-asar / verify-plugin-install / verify-release /
+verify-native-libs / check-docs 全绿；HAP 136,702,431 B，sha256
+`4c89e4717e385b64a661e69f0a254268e49ee6aca1a37987f6722bf6d83c5cf4`；asar patch rev 218，
+app.js 内容指纹 `b4f0840b…d407`。

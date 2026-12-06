@@ -54,7 +54,8 @@ try {
       app.includes('.ohsidian-select-menu'),
     'app popup closes before modals (backLadder)':
       app.includes('if(ohsidianPopupMenu){ohsidianPopupClose();return true}'),
-    'app popup hand-revert switch present': app.includes('原生下拉框改用页面弹层') &&
+    'app popup hand-revert switch present': app.includes('弹窗使用页面样式') &&
+      app.includes('关闭则恢复系统弹窗') &&
       app.includes('selectPopup'),
     // rev215 device-round fixes: hidden/programmatic colour inputs keep the
     // engine picker, the "系统取色器" escape re-dispatches through a bypass flag,
@@ -79,7 +80,7 @@ try {
     'app popup layer clamped to viewport': app.includes('var actualW=mw;') &&
       app.includes('vw-actualW-margin') &&
       app.includes('repeat(auto-fit,minmax(22px,1fr))'),
-    'app touch patch rev 217': app.includes('var OHSIDIAN_PATCH_REV="217";'),
+    'app touch patch rev 218': app.includes('var OHSIDIAN_PATCH_REV="218";'),
     // Ink layer (docs/STYLUS-PEN.md P1/P2). These markers prove the block was
     // injected, the sidecar store + pressure side-channel are wired, and the
     // shared loopback socket was extended for stylus/pen messages.
