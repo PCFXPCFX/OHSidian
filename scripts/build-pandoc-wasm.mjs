@@ -121,12 +121,23 @@ function extractPackage(tgzBuf, destNodeModules, pkgName) {
 }
 
 function loadLock() {
-  if (!fs.existsSync(LOCK)) return null;
-  try { return JSON.parse(fs.readFileSync(LOCK, 'utf8')); } catch (e) { return null; }
+  // Audit F-8: a MISSING lock is a configuration choice (only --update-lock may
+  // create it); a CORRUPT lock must never be silently replaced by whatever the
+  // network returns.
+  if (!fs.existsSync(LOCK)) { return null; }
+  try {
+    return JSON.parse(fs.readFileSync(LOCK, 'utf8'));
+  } catch (e) {
+    fail('pandoc-wasm.lock.json is unreadable (' + e.message + '); refusing to build unverified (use --update-lock deliberately)');
+    return null;
+  }
 }
 
 function checkHash(kind, buf, lock) {
-  if (!lock || !lock[kind] || !lock[kind].sha256) return;
+  if (!lock) fail('pandoc-wasm.lock.json is missing; refusing to build unverified');
+  if (!lock[kind] || !lock[kind].sha256) {
+    fail('lock has no sha256 for ' + kind + '; add it deliberately with --update-lock');
+  }
   const actual = sha256(buf);
   if (actual !== lock[kind].sha256) {
     fail(kind + ' sha256 mismatch: expected ' + lock[kind].sha256 + ', got ' + actual +
@@ -354,7 +365,16 @@ async function main() {
   log('pandoc-host.cjs: ' + (host.length / 1024).toFixed(1) + ' KB (utility process host)');
   log('output: ' + path.relative(ROOT, RES));
 
-  if (optUpdateLock || !lock) {
+  if (!optUpdateLock) {
+    // Audit F-8: a legitimate lock with a missing output entry used to skip the
+    // comparison and still print "outputs match". Every required entry is now
+    // asserted before any comparison.
+    if (!lock) fail('pandoc-wasm.lock.json is missing; refusing to build unverified (CI must use the committed lock)');
+    for (const k of ['outputs-wasm-raw', 'outputs-service', 'outputs-host']) {
+      if (!lock[k] || !lock[k].sha256) fail('lock is missing ' + k + '.sha256; refusing to print outputs match');
+    }
+  }
+  if (optUpdateLock) {
     const next = {
       serviceSchema: 2,
       pandocWasm: { version: PANDOC_WASM.version, sha256: sha256(wasmTap) },

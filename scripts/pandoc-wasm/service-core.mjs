@@ -16,6 +16,9 @@
  * here is plain CommonJS-compatible ESM so it can also be required by
  * scripts/verify-pandoc-wasm.cjs in Node for the build gate. */
 
+// Audit F-14: cap the in-memory IPC payload when no -o was given.
+const MAX_STDOUT = 8 * 1024 * 1024;
+
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -530,7 +533,15 @@ export function createService(createPandocInstance, options) {
         fs.writeFileSync(outAbs, buf);
         if (!isBinaryOut(outFmt, outputSpec) && buf.length < 1048576) result.stdout = buf.toString("utf8");
       } else if (conv.stdout !== undefined && conv.stdout !== null && String(conv.stdout).length) {
-        result.stdout = String(conv.stdout);
+        // Audit F-14: without -o the whole document travels back through IPC.
+        const outText = String(conv.stdout);
+        if (outText.length > MAX_STDOUT) {
+          result.code = 1;
+          result.stderr += "pandoc-wasm: stdout exceeds " + Math.round(MAX_STDOUT / 1048576) +
+            " MB; pass -o to write to a file\n";
+          return result;
+        }
+        result.stdout = outText;
       } else {
         const only = Object.keys(conv.files).find((k) => k !== outputAlias && !Object.prototype.hasOwnProperty.call(files, k));
         if (only) {
@@ -540,16 +551,30 @@ export function createService(createPandocInstance, options) {
             result.stderr += "pandoc-wasm: binary output requires an explicit -o/--output file\n";
             return result;
           }
-          result.stdout = blob instanceof Blob
+          const outText2 = blob instanceof Blob
             ? Buffer.from(await blob.arrayBuffer()).toString("utf8")
             : String(blob);
+          if (outText2.length > MAX_STDOUT) {
+            result.code = 1;
+            result.stderr += "pandoc-wasm: stdout exceeds " + Math.round(MAX_STDOUT / 1048576) +
+              " MB; pass -o to write to a file\n";
+            return result;
+          }
+          result.stdout = outText2;
         }
       }
       if (parsed.extractMedia && conv.mediaFiles) {
         const mediaDir = path.isAbsolute(parsed.extractMedia)
           ? parsed.extractMedia : path.resolve(cwd, parsed.extractMedia);
+        const mediaRoot = path.resolve(mediaDir) + path.sep;
         for (const [name, blob] of Object.entries(conv.mediaFiles)) {
-          const target = path.join(mediaDir, name.replace(/^\.?[\\/]+/, ""));
+          // Audit F-13: docx media names are attacker-controlled; a "../" in the
+          // name must not escape the extract-media directory.
+          const target = path.resolve(mediaDir, name.replace(/^\.?[\\/]+/, ""));
+          if (target.indexOf(mediaRoot) !== 0) {
+            result.stderr += "pandoc-wasm: refusing unsafe media path " + name + "\n";
+            continue;
+          }
           fs.mkdirSync(path.dirname(target), { recursive: true });
           const buf = blob instanceof Blob ? Buffer.from(await blob.arrayBuffer()) : Buffer.from(blob);
           fs.writeFileSync(target, buf);

@@ -18,6 +18,16 @@ const forbidden = [
 try {
   const app = extractFile(asarPath, 'app.js').toString('utf8');
   const hits = forbidden.filter((k) => app.includes(k));
+  // Audit F-23: a name list goes stale; any __ohsidian*Probe identifier is a
+  // development probe by convention and must never ship. The BRAT bundle
+  // verifier keeps two deliberate state holders (used by the plugin-install
+  // diagnostics), so those are the only allowed names.
+  const probeAllow = new Set(['__ohsidianProbeBratText', '__ohsidianProbeBratSize']);
+  const probeNames = (app.match(/__ohsidian[A-Za-z0-9_]*Probe[A-Za-z0-9_]*/g) || [])
+    .filter((n) => !probeAllow.has(n));
+  if (probeNames.length) {
+    hits.push(...Array.from(new Set(probeNames)));
+  }
   if (hits.length) {
     console.error('RELEASE VERIFY: FAIL - agent probe remnants: ' + hits.join(', '));
     process.exit(1);

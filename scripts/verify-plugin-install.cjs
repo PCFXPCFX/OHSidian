@@ -394,6 +394,13 @@ if (fetchSrc) {
     .then(() => {
       console.log(failures ? 'PLUGIN-INSTALL VERIFY: FAILURES' : 'PLUGIN-INSTALL VERIFY: OK');
       process.exit(failures ? 1 : 0);
+    })
+    // Audit F-25: without this catch an uncaught rejection in the fixture chain
+    // exits with code 0 and the gate silently passes.
+    .catch((e) => {
+      console.error('  FAIL uncaught rejection in fixture chain: ' +
+        String((e && e.stack) || e));
+      process.exit(1);
     });
 } else {
   console.log('PLUGIN-INSTALL VERIFY: FAILURES');

@@ -3385,6 +3385,7 @@ function ohsidianPopupCommitColor(hex,input){
     try{input.dispatchEvent(new Event("change",{bubbles:true}))}catch(e2){}
   }finally{
     ohsidianPopupClose();
+    try{input.focus({preventScroll:true})}catch(e3){}
   }
 }
 function ohsidianPopupOpenColor(input){
@@ -3478,6 +3479,10 @@ function ohsidianPopupOpenDate(input,kind){
   ohsidianPopupClose();
   input.__ohsidianDateKind=kind;
   var sel=ohsidianPopupDateParts(input.value,kind);
+  /* rev220 (audit F-18): the time row steps in 5-minute units and displays a
+     rounded value; normalise the state once so "确定" commits exactly what
+     the user saw (was: shows 05, commits 09:03). */
+  if(kind==="datetime")sel.mi=(Math.round(sel.mi/5)*5)%60;
   var viewY=sel.y,viewM=sel.m;
   var menu=ohsidianPopupMake("div","menu ohsidian-select-menu ohsidian-date-menu");
   var scroll=ohsidianPopupMake("div","menu-scroll");
@@ -3657,6 +3662,15 @@ function ohsidianPopupOnKey(ev){
       if(ev.key==="Escape"||ev.key==="Esc"){
         try{ev.preventDefault();ev.stopPropagation()}catch(e0){}
         ohsidianPopupClose();
+        return;
+      }
+      /* rev220 (audit F-17): a focused date/color input under the layer still
+         receives Enter/Space/arrows; those re-open the ENGINE popup on top of
+         this layer (two layers at once). Swallow them while the layer is open. */
+      var navKeys=["Enter"," ","Spacebar","ArrowUp","ArrowDown","ArrowLeft",
+        "ArrowRight","Tab","PageUp","PageDown","Home","End"];
+      if(navKeys.indexOf(ev.key)>=0){
+        try{ev.preventDefault();ev.stopPropagation()}catch(e1){}
       }
       return;
     }
@@ -5531,46 +5545,6 @@ function applyToolbarHitFix(){
     if(el.textContent!==css)el.textContent=css;
   }catch(e){}
 }
-function ohsidianInstallTouchProbe(){
-  try{
-    if(window.__ohsidianTouchProbe)return false;
-    window.__ohsidianTouchProbe=1;
-    var handler=function(ev){
-      try{
-        var t=(ev.touches&&ev.touches.length)?ev.touches[0]:ev;
-        if(typeof t.clientY!=="number")return;
-        var vh=window.innerHeight||document.documentElement.clientHeight||0;
-        if(!vh||t.clientY<vh*0.6)return;
-        var el=document.elementFromPoint(t.clientX,t.clientY);
-        var chain=[],n=el,guard=0;
-        while(n&&guard<6){
-          var cls=(n.className&&typeof n.className==="string")?
-            ("."+n.className.trim().split(/\s+/).slice(0,2).join(".")):"";
-          chain.push((n.tagName||"?")+cls);
-          n=n.parentElement;guard++;
-        }
-        var tb=document.querySelector(".mobile-toolbar");
-        var r=tb?tb.getBoundingClientRect():null;
-        var kb="";
-        try{kb=getComputedStyle(document.documentElement).getPropertyValue("--keyboard-height").trim()}catch(eK){}
-        var cs=tb?getComputedStyle(tb):null;
-        console.warn("[OHSidian touch]",
-          "y="+Math.round(t.clientY)+"/"+Math.round(vh),
-          "evt="+ev.type,
-          "hit="+chain.join(" < "),
-          "kb="+(kb||"(empty)"),
-          "toolbar="+(r?(Math.round(r.top)+".."+Math.round(r.bottom)+" h="+Math.round(r.height)):"(none)"),
-          "tbPointer="+(cs?cs.pointerEvents:"-"),
-          "tbZ="+(cs?cs.zIndex:"-"),
-          "inToolbar="+((r&&t.clientY>=r.top&&t.clientY<=r.bottom)?"YES":"no"));
-      }catch(e){}
-    };
-    document.addEventListener("touchstart",handler,true);
-    document.addEventListener("pointerdown",handler,true);
-    try{console.log("[OHSidian touch] probe installed")}catch(eL){}
-    return true;
-  }catch(e){return false}
-}
 function ohsidianScheduleSettingsTab(){
   try{window.app.workspace.onLayoutReady(function(){
     /* no tab repair here on purpose (rev202): plugins register their own tabs
@@ -6125,7 +6099,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="219";
+var OHSIDIAN_PATCH_REV="220";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the
@@ -6264,8 +6238,8 @@ var install=function(app){
       },2000);
       setTimeout(function(){try{ohsidianNativeIpcEnsure()}catch(eIpc0){}},1200);
     }catch(eIpcBoot){}
-    /* TEMPORARY: toolbar hit-test probe (remove with the fix). */
-    try{ohsidianInstallTouchProbe()}catch(eTP){}
+    /* rev220 (audit F-20): the temporary toolbar hit-test probe was removed;
+       its fix (rev202 toolbar no-drag) shipped in 2.1.x. */
     /* BUG-001: install the text-over-binary write guard as early as the vault
        allows - it is the only guard that covers code paths we do not know. */
     try{ohsidianInstallWriteGuard()}catch(eWG){}

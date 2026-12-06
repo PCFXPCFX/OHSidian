@@ -40,8 +40,18 @@ async function main() {
 
   const lockPath = path.join(ROOT, 'scripts/pandoc-wasm.lock.json');
   let lock = null;
-  try { lock = JSON.parse(fs.readFileSync(lockPath, 'utf8')); } catch (e) { lock = null; }
-  check('lock file present', !!lock);
+  let lockError = "";
+  try {
+    lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+  } catch (e) {
+    lock = null;
+    lockError = String((e && e.message) || e);
+  }
+  check('lock file present and readable', !!lock, lockError);
+  // Audit F-8: a lock without an output entry used to skip that comparison.
+  for (const k of ['outputs-wasm-raw', 'outputs-service', 'outputs-host']) {
+    check('lock has ' + k + '.sha256', !!(lock && lock[k] && lock[k].sha256));
+  }
 
   /* Licensing gate (2026-11-22): the HAP must carry the full GPL-2.0 text and
      the WASI shim's MIT text, and the project LICENSE must document the

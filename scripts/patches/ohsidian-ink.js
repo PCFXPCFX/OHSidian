@@ -15,7 +15,7 @@
  * (action penSamplesOn) and matches samples by time and position.
  * ========================================================================== */
 window.__ohsidianInkPatch = "39";
-var OHSIDIAN_INK_REV = "62";
+var OHSIDIAN_INK_REV = "63";
 (function () {
   "use strict";
 
@@ -4483,7 +4483,10 @@ var OHSIDIAN_INK_REV = "62";
         }
         if (!state.noSurfaceNotified) {
           state.noSurfaceNotified = true;
-          inkQuietStatus(vt === "markdown"
+          /* rev63 (audit F-16): "no ink layer / preparing" is a BLOCKED state
+             (the pen input is swallowed) and must never be silenced by 减少提示;
+              it goes through inkStatus (the same channel failures use). */
+          inkStatus(vt === "markdown"
             ? (vm === "preview"
               ? "手写层准备中…请稍候再落笔"
               : "正在切换到阅读视图，手写层准备中…")

@@ -159,11 +159,22 @@ function status() {
 }
 
 function profileInfo() {
-  const profilePath = 'build-profile.json5';
+  /* Audit F-11 (2026-12): the signing config lives in the ROOT
+     build-profile.json5, which is .gitignored (machine-local signing).
+     A clean checkout therefore has no file - "automatic signing / not
+     readable" is the honest answer, not a broken probe. Accept the
+     module-level copies as fallbacks so a partially configured tree still
+     answers. */
+  const candidates = ['build-profile.json5', 'electron/build-profile.json5',
+    'web_engine/build-profile.json5'];
   let bp = null;
-  try {
-    bp = fs.readFileSync(path.join(ROOT, profilePath), 'utf8');
-  } catch (e) {
+  for (const rel of candidates) {
+    try {
+      bp = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+      if (bp) break;
+    } catch (e) { /* next candidate */ }
+  }
+  if (!bp) {
     return null;
   }
   const m = bp.match(/"profile"\s*:\s*"((?:[^"\\]|\\.)*)"/);

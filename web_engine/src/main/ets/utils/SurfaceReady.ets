@@ -141,6 +141,16 @@ export class SurfaceReady {
       if (isCancelled && isCancelled()) {
         LogUtil.info(TAG, 'surface readiness poll cancelled, not starting');
         finished = true;
+        // Audit F-2 (2026-12): the cancelled window must not leave the
+        // controller listener (or a pending timer) behind.
+        if (pollTimer !== -1) {
+          clearTimeout(pollTimer);
+          pollTimer = -1;
+        }
+        if (unwatch !== undefined) {
+          try { unwatch(); } catch (eC) {}
+          unwatch = undefined;
+        }
         return;
       }
       let ready: boolean = false;

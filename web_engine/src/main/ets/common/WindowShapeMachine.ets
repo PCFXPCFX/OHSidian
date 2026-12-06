@@ -284,14 +284,10 @@ export class WindowShapeMachine {
     return isLiveMinimized;
   }
 
-  // A display-sized touch window rejects setBounds with 1300010 (spec §十).
-  allowSetBounds(): boolean {
-    if (this.profile !== LayoutProfile.PC2IN1 && this.shape === WindowShape.TOUCH_FULL) {
-      return false;
-    }
-    return true;
-  }
-
+  // Audit F-10 (2026-12): the former allowSetBounds() had zero callers - the
+  // setBounds bridge keeps its own live isTouchFullscreen() judgement (safer
+  // under multiple windows). Removed instead of leaving a dead guard; the
+  // spec table in docs/window-state-machine.md now lists the 5 wired guards.
   shapeName(): string {
     switch (this.shape) {
       case WindowShape.STARTING:
@@ -334,6 +330,15 @@ export class WindowShapeMachine {
   private shapeOfEvent(event: ShapeEvent, previous: WindowShape): WindowShape {
     switch (event) {
       case ShapeEvent.FLOATING:
+        // Audit F-9 (2026-12): docs/window-state-machine.md §6.3 says a
+        // display-sized touch window that reports FLOATING stays TOUCH_FULL
+        // (the WMS lost the display rect; the caller re-asserts it) - exactly
+        // the MAXIMIZE contract below. From any other shape FLOATING is a real
+        // free window. Returning FREE_FLOAT unconditionally also made the
+        // FLOATING arm of correctTouchFullscreen dead code.
+        if (previous === WindowShape.TOUCH_FULL) {
+          return WindowShape.TOUCH_FULL;
+        }
         return WindowShape.FREE_FLOAT;
       case ShapeEvent.SPLIT_SCREEN:
         return WindowShape.SPLIT;

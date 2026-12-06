@@ -3464,6 +3464,9 @@ export class WebAbility extends WebBaseAbility {
       try { win.off('windowEvent'); } catch (e5) {}
       try { win.off('windowVisibilityChange'); } catch (e6) {}
       try { win.off('keyboardHeightChange'); } catch (e7) {}
+      // Audit F-1 (2026-12): this listener is registered on mainWin (:3400)
+      // but was missing from the detach list - one missing off(), one line.
+      try { win.off('windowTitleButtonRectChange'); } catch (e9) {}
     }
     if (this.windowStageRef !== undefined) {
       try { this.windowStageRef.off('windowStageClose'); } catch (e8) {}

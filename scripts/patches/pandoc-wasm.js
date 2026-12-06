@@ -344,6 +344,12 @@
       child.stdin = {
         write: function (chunk, enc, cb) {
           if (typeof enc === "function") { cb = enc; }
+          // Audit F-15: after start() the fake stream is drained once; a late
+          // write cannot be replayed into the running conversion - at least say
+          // so instead of silently dropping it.
+          if (started) {
+            try { console.warn("[OHSidian] pandoc stdin write ignored (conversion already started)"); } catch (eW) {}
+          }
           if (chunk !== undefined && chunk !== null) {
             chunks.push(Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk));
             if (chunks.join("").length > MAX_CAPTURE) chunks = [chunks.join("").slice(-MAX_CAPTURE)];
@@ -373,7 +379,10 @@
       child.__begin = function (argv, cwd) {
         child.__argv = argv;
         child.__cwd = cwd || process.cwd();
-        startTimer = setTimeout(start, 250);
+        // Audit F-15: plugins that write stdin after 250 ms lost their input.
+        // end() starts immediately; this is only the fallback for a plugin that
+        // never calls end(). 1200 ms keeps that fallback useful for slow writers.
+        startTimer = setTimeout(start, 1200);
       };
       return child;
     }

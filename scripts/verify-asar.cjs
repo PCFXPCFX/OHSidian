@@ -85,11 +85,17 @@ try {
     'app popup layer clamped to viewport': app.includes('var actualW=mw;') &&
       app.includes('vw-actualW-margin') &&
       app.includes('repeat(auto-fit,minmax(22px,1fr))'),
-    'app touch patch rev 219': app.includes('var OHSIDIAN_PATCH_REV="219";'),
+    // Audit F-20: the temporary toolbar hit-test probe must stay removed.
+    'app temporary touch probe removed':
+      !app.includes('ohsidianInstallTouchProbe') && !app.includes('__ohsidianTouchProbe'),
+    'app touch patch rev 220': app.includes('var OHSIDIAN_PATCH_REV="220";'),
     // Ink layer (docs/STYLUS-PEN.md P1/P2). These markers prove the block was
     // injected, the sidecar store + pressure side-channel are wired, and the
     // shared loopback socket was extended for stylus/pen messages.
     'app ink layer marker': app.includes('__ohsidianInkPatch') && app.includes('OHSIDIAN_INK_REV'),
+    // Audit F-24: pin the ink revision so a stale sidecar can never ship
+    // (RELEASE/STYLUS declare the same number).
+    'app ink rev pinned 63': app.includes('var OHSIDIAN_INK_REV = "63";'),
     'app ink store + pressure tap': app.includes('.obsidian/ohsidian-ink') && app.includes('penSamplesOn'),
     'app ink surfaces + pdf write': app.includes('ohsidian-ink-base') && app.includes('inkWritePdf') &&
       app.includes('pdfInk'),
@@ -259,9 +265,8 @@ try {
     // Self-report command: proves which patch revision is actually running and
     // why the settings section did or did not register.
     'app build/settings status report': app.includes('ohsidianBuildStatusLines') && app.includes('ohsidianShowStatusReport'),
-    // BUG-005 touch probe — TEMPORARY as well: logs what a bottom-of-screen
-    // touch actually hits inside the page. Remove with the toolbar fix.
-    'app touch probe (temporary)': app.includes('ohsidianInstallTouchProbe'),
+    // BUG-005 touch probe was removed in rev220 (audit F-20); the negative
+    // marker lives with the other rev220 assertions above.
     // rev201 task 2: the ink toolbar/menu/clear/selection chrome must be
     // non-interactive while any Obsidian overlay (settings modal, file/outline
     // drawer, menu, suggestion) is open.
@@ -328,6 +333,10 @@ try {
       app.includes('function ohsidianSandboxMeta()') &&
       app.includes('本包未声明 CUSTOM_SANDBOX') &&
       app.includes('签名 profile 缺 CUSTOM_SANDBOX ACL'),
+    // Audit F-26: the delete-dialog patch injects the trash-note hook; assert
+    // the CONSUMER so a missing patch cannot pass on the settings marker alone.
+    'app delete dialog uses the trash-note hook':
+      app.includes('window.__ohsidianTrashNote?window.__ohsidianTrashNote()'),
     'kernel settings definition keys unique':
       app.includes('function AEe(o,t){return o.id?o.type+":id:"+o.id:(o.heading?o.type+":"+o.heading:o.type)+"#"+t}'),
     // rev205: built-in pandoc (WebAssembly) - renderer loader + child_process

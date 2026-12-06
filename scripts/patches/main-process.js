@@ -514,19 +514,53 @@ if(ipcMainMain&&!ipcMainMain.__ohsidianPandocService){
   var __ohPandocMainCache={key:"",api:null,service:null};
   var __ohPandocMainChain=Promise.resolve();
   var __ohPandocUtil={transport:null,child:null,ready:false,wasm:null,error:"",failed:false,bootWaiters:[],pending:{},seq:0};
+  /* Audit F-6 (2026-12): the renderer is a full-Node context. Accepting a
+     renderer-supplied servicePath let it make the MAIN process require
+     arbitrary code and fork an arbitrary host with --no-jitless (JIT on).
+     Resolve the packaged files ourselves and keep the realpath inside the
+     packaged pandoc directory. IPC payloads are informational only now. */
+  function __ohPandocResourceDir(){
+    var p=require("path"),f=require("fs");
+    var roots=[];
+    try{roots.push(p.resolve(__dirname,"..","..","pandoc"));}catch(e0){}
+    try{
+      var rp=process.resourcesPath;
+      if(rp){roots.push(p.join(rp,"resfile","pandoc"));roots.push(p.join(rp,"pandoc"));}
+    }catch(e1){}
+    for(var i=0;i<roots.length;i++){
+      try{
+        var dir=p.resolve(roots[i]);
+        if(f.existsSync(p.join(dir,"pandoc-service.cjs")))return dir;
+      }catch(e2){}
+    }
+    return "";
+  }
+  function __ohPandocPaths(){
+    var p=require("path"),f=require("fs");
+    var dir=__ohPandocResourceDir();
+    if(!dir)throw new Error("pandoc 资源目录未找到（安装包不完整）");
+    var svc=p.join(dir,"pandoc-service.cjs");
+    var wasm=p.join(dir,"pandoc.wasm.gz");
+    var host=p.join(dir,"pandoc-host.cjs");
+    var realDir=f.realpathSync(dir);
+    var realSvc=f.realpathSync(svc);
+    if(realSvc.indexOf(realDir+p.sep)!==0)throw new Error("pandoc service 路径越界");
+    return {dir:dir,servicePath:realSvc,wasmGzPath:wasm,hostPath:host};
+  }
 
   function __ohPandocMainWasm(){
     return typeof WebAssembly!=="undefined"&&WebAssembly&&typeof WebAssembly.instantiate==="function";
   }
   function __ohPandocMainService(req){
-    if(__ohPandocMainCache.key!==req.servicePath){
-      __ohPandocMainCache={key:req.servicePath,api:null,service:null};
+    var paths=__ohPandocPaths();
+    if(__ohPandocMainCache.key!==paths.servicePath){
+      __ohPandocMainCache={key:paths.servicePath,api:null,service:null};
     }
-    if(!__ohPandocMainCache.api)__ohPandocMainCache.api=require(req.servicePath);
+    if(!__ohPandocMainCache.api)__ohPandocMainCache.api=require(paths.servicePath);
     if(!__ohPandocMainCache.service){
       var api=__ohPandocMainCache.api;
       if(!api||typeof api.createService!=="function"||typeof api.createPandocInstance!=="function")throw new Error("pandoc-service.cjs 导出不完整（主进程）");
-      __ohPandocMainCache.service=api.createService(api.createPandocInstance,{wasmGzPath:req.wasmGzPath,version:req.version,tmpDir:(function(){try{return electronMain.app.getPath("temp")}catch(e){return ""}})()});
+      __ohPandocMainCache.service=api.createService(api.createPandocInstance,{wasmGzPath:paths.wasmGzPath,version:req.version,tmpDir:(function(){try{return electronMain.app.getPath("temp")}catch(e){return ""}})()});
     }
     return __ohPandocMainCache.service;
   }
@@ -567,21 +601,42 @@ if(ipcMainMain&&!ipcMainMain.__ohsidianPandocService){
     }else{
       child.on("message",onMsg);
     }
+    // Audit F-12: spawn can fail asynchronously; an unhandled "error" event
+    // would take the main process down.
+    try{
+      child.on("error",function(err){
+        __ohPandocUtil.failed=true;
+        __ohPandocUtil.error="pandoc 工具进程错误: "+String((err&&err.message)||err);
+        var ws=__ohPandocUtil.bootWaiters;__ohPandocUtil.bootWaiters=[];
+        for(var w=0;w<ws.length;w++){try{ws[w].reject(new Error(__ohPandocUtil.error))}catch(eW){}}
+        var ps=__ohPandocUtil.pending;__ohPandocUtil.pending={};
+        for(var k in ps){try{ps[k].reject(new Error(__ohPandocUtil.error))}catch(eP){}}
+      });
+    }catch(eErr){}
     child.on("exit",function(code){
       __ohPandocUtil.error="pandoc 工具进程退出 (code="+code+")";
       __ohPandocUtil.child=null;__ohPandocUtil.ready=false;
       var ps=__ohPandocUtil.pending;__ohPandocUtil.pending={};
       for(var k in ps){try{ps[k].reject(new Error(__ohPandocUtil.error))}catch(e){}}
+      // Audit F-12: a boot waiter would otherwise hang forever on a dead host.
+      var ws=__ohPandocUtil.bootWaiters;__ohPandocUtil.bootWaiters=[];
+      for(var w=0;w<ws.length;w++){try{ws[w].reject(new Error(__ohPandocUtil.error))}catch(eW){}}
     });
   }
   function __ohPandocUtilStart(req){
     if(__ohPandocUtil.failed)return Promise.reject(new Error(__ohPandocUtil.error||"pandoc 工具进程不可用"));
     if(__ohPandocUtil.child){
       if(__ohPandocUtil.ready)return Promise.resolve();
-      return new Promise(function(resolve,reject){__ohPandocUtil.bootWaiters.push({resolve:resolve,reject:reject});});
+      return new Promise(function(resolve,reject){
+        var timer=setTimeout(function(){reject(new Error("pandoc 工具进程启动超时"));},10000);
+        __ohPandocUtil.bootWaiters.push({
+          resolve:function(){clearTimeout(timer);resolve();},
+          reject:function(e){clearTimeout(timer);reject(e);}
+        });
+      });
     }
     var pathMod=require("path"),fsMod=require("fs");
-    var hostPath=pathMod.join(pathMod.dirname(req.servicePath),"pandoc-host.cjs");
+    var hostPath=__ohPandocPaths().hostPath;
     if(!fsMod.existsSync(hostPath))return Promise.reject(new Error("pandoc-host.cjs 不存在: "+hostPath));
     var forkErr="";
     try{
@@ -616,7 +671,16 @@ if(ipcMainMain&&!ipcMainMain.__ohsidianPandocService){
     var id=++__ohPandocUtil.seq;
     var payload={id:id,kind:req.kind,argv:req.argv,stdin:req.stdin,cwd:req.cwd,query:req.query,version:req.version,tmpDir:(function(){try{return electronMain.app.getPath("temp")}catch(e){return ""}})()};
     return new Promise(function(resolve,reject){
-      __ohPandocUtil.pending[id]={resolve:resolve,reject:reject};
+      var watchdog=setTimeout(function(){
+        if(__ohPandocUtil.pending[id]){
+          delete __ohPandocUtil.pending[id];
+          reject(new Error("pandoc 调用超时（180s）"));
+        }
+      },180000);
+      __ohPandocUtil.pending[id]={
+        resolve:function(v){clearTimeout(watchdog);resolve(v);},
+        reject:function(e){clearTimeout(watchdog);reject(e);}
+      };
       try{
         if(__ohPandocUtil.transport==="utility")__ohPandocUtil.child.postMessage(payload);
         else __ohPandocUtil.child.send(payload);
@@ -658,7 +722,8 @@ if(ipcMainMain&&!ipcMainMain.__ohsidianPandocService){
     ipcMainMain.handle("ohs-pandoc-host",function(event,req){
       try{
         if(req&&typeof req.servicePath==="string"&&req.servicePath.indexOf("pandoc-service.cjs")>=0){
-          return __ohPandocUtilStart(req).catch(function(){}).then(function(){return __ohPandocHostInfo();});
+          /* Audit F-6: a diagnostic probe must not fork anything. */
+          return __ohPandocHostInfo();
         }
       }catch(eInfo){}
       return __ohPandocHostInfo();
