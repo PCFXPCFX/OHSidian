@@ -74,7 +74,12 @@ try {
       app.includes('ohsidianPopupValidSelect(sel,selfTest===true)'),
     'app popup takeover state in diagnostics': app.includes('__ohsidianPopupState') &&
       app.includes('弹层接管'),
-    'app touch patch rev 216': app.includes('var OHSIDIAN_PATCH_REV="216";'),
+    // rev217: clamp on the RENDERED width (the colour grid is wider than the
+    // requested min-width) so the layer cannot overflow the right edge.
+    'app popup layer clamped to viewport': app.includes('var actualW=mw;') &&
+      app.includes('vw-actualW-margin') &&
+      app.includes('repeat(auto-fit,minmax(22px,1fr))'),
+    'app touch patch rev 217': app.includes('var OHSIDIAN_PATCH_REV="217";'),
     // Ink layer (docs/STYLUS-PEN.md P1/P2). These markers prove the block was
     // injected, the sidecar store + pressure side-channel are wired, and the
     // shared loopback socket was extended for stylus/pen messages.

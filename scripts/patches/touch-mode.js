@@ -3282,7 +3282,16 @@ function ohsidianPopupPosition(menu,anchor,width,scrollEl){
     menu.style.position="fixed";
     menu.style.minWidth=Math.round(mw)+"px";
     menu.style.maxWidth=(vw-2*margin)+"px";
-    menu.style.left=Math.round(Math.min(Math.max(margin,r.left),vw-mw-margin))+"px";
+    menu.style.boxSizing="border-box";
+    menu.style.overflowX="hidden";
+    // rev217: clamp with the RENDERED width - the palette grid is wider than
+    // the requested min-width, and the old clamp let it overflow the right edge.
+    var actualW=mw;
+    try{
+      var measured=menu.getBoundingClientRect().width||0;
+      if(measured>0)actualW=Math.min(Math.max(measured,mw),vw-2*margin);
+    }catch(eW){};
+    menu.style.left=Math.round(Math.min(Math.max(margin,r.left),Math.max(margin,vw-actualW-margin)))+"px";
     menu.style.zIndex="var(--layer-menu)";
     menu.style.maxHeight="none";
     var fullHeight=menu.getBoundingClientRect().height||0;
@@ -3381,7 +3390,8 @@ function ohsidianPopupOpenColor(input){
   var menu=ohsidianPopupMake("div","menu ohsidian-select-menu ohsidian-color-menu");
   var scroll=ohsidianPopupMake("div","menu-scroll");
   var grid=ohsidianPopupMake("div");
-  grid.style.cssText="display:grid;grid-template-columns:repeat(8,22px);gap:6px;padding:8px;justify-content:center";
+  grid.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(22px,1fr));gap:6px;padding:8px;"+
+    "justify-content:center;max-width:100%;box-sizing:border-box";
   var vars=["--color-red","--color-orange","--color-yellow","--color-green",
     "--color-cyan","--color-blue","--color-purple","--color-pink"];
   var seen={},list=[];
@@ -6060,7 +6070,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="216";
+var OHSIDIAN_PATCH_REV="217";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

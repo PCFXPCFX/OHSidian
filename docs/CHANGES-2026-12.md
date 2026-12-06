@@ -131,3 +131,19 @@ APS_MANAGER / EAWorkers 上限 / UDMF / NETSTACK / `SetWindowType: permission de
 verify-plugin-install / verify-release / verify-native-libs / check-docs 全绿；HAP 136,702,587 B，
 sha256 `0c40a91fca996f5256db235854c465af38a01a333532f333916055c99ba2a935`；
 asar patch rev 216，app.js 内容指纹 `fe0b6ab9…0e5b`。
+
+## 第 4 轮（2026-12-06）：取色器/弹层右侧越界修复（patch rev 217）
+
+- **现象**：颜色色板在靠近右边的输入框旁向右超出屏幕边界。
+- **根因**：定位函数用「请求的最小宽度」（颜色弹层固定 220px）做左边界钳制，但 8×22px 色板
+  + 间距 + 内边距的实际宽度约 234px；渲染宽度大于钳制基准，右缘溢出。
+- **修复**：① append 后读取 `getBoundingClientRect().width` 的实际渲染宽度再钳制
+  （`vw - actualW - margin`），并加 `box-sizing:border-box` / `overflow-x:hidden`；
+  ② 色板网格改 `repeat(auto-fit,minmax(22px,1fr))` + `max-width:100%`，窄视口自动换行，
+  不再被固定 8 列撑宽。所有弹层（select/日期/颜色）共用同一套定位修正。
+- verify-asar 增 rev217 + 「按渲染宽度钳制 / 自适应色板网格」断言。
+
+**验证**：`--repatch` 无 WARNING；verify-asar / verify-plugin-install / verify-release /
+verify-native-libs / check-docs 全绿；HAP 136,702,588 B，sha256
+`bf6f89c9364ecc99b605a17d05b5656df994397bd679a0c69e7291389c9b8255`；asar patch rev 217，
+app.js 内容指纹 `56798a52…a8e3`。
