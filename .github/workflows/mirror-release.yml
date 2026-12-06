@@ -112,6 +112,8 @@ jobs:
           OSCA_S3_REGION: ${{ vars.OSCA_S3_REGION }}
           OSCA_S3_ACL: ${{ vars.OSCA_S3_ACL }}
           OSCA_S3_PUBLIC_BASE: ${{ vars.OSCA_S3_PUBLIC_BASE }}
+          OSCA_SHARE_URL: ${{ vars.OSCA_SHARE_URL }}
+          OSCA_PRESIGN_EXPIRES: ${{ vars.OSCA_PRESIGN_EXPIRES }}
           OSCA_WEBDAV_URL: ${{ vars.OSCA_WEBDAV_URL }}
           OSCA_WEBDAV_PUBLIC_BASE: ${{ vars.OSCA_WEBDAV_PUBLIC_BASE }}
           OSCA_PATH_PREFIX: ${{ vars.OSCA_PATH_PREFIX }}
