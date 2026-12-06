@@ -3225,17 +3225,18 @@ function ohsidianPopupClose(){
 function ohsidianPopupFail(err){
   ohsidianPopupOk=false;
   try{ohsidianPopupClose()}catch(e){}
-  try{console.warn("[OHSidian] native popup takeover disabled: "+String((err&&err.message)||err))}catch(e2){}
+  try{window.__ohsidianPopupState={ok:false,mode:ohsidianPopupMode,selftest:"failed",error:String((err&&err.message)||err)}}catch(eS){}
+  try{console.error("[OHSidian] native popup takeover disabled: "+String((err&&err.message)||err))}catch(e2){}
 }
 /* Selects we may take over. */
-function ohsidianPopupValidSelect(el){
+function ohsidianPopupValidSelect(el,ignoreVisible){
   try{
     if(!el||el.tagName!=="SELECT")return false;
     if(el.disabled)return false;
     if(el.multiple)return false;
     if(parseInt(el.getAttribute("size")||"0",10)>1)return false;
     if(!el.options||el.options.length===0)return false;
-    if(!ohsidianPopupVisible(el))return false;
+    if(!ignoreVisible&&!ohsidianPopupVisible(el))return false;
     if(el.dataset&&el.dataset.ohsidianNative==="1")return false;
     if(el.closest&&el.closest("iframe"))return false;
     /* The touch-mode vault switcher has its own verified reroute
@@ -3318,8 +3319,8 @@ function ohsidianPopupCommitSelect(item,sel){
     try{sel.focus({preventScroll:true})}catch(e2){}
   }
 }
-function ohsidianPopupOpenSelect(sel){
-  if(ohsidianPopupNative()||!ohsidianPopupValidSelect(sel))return false;
+function ohsidianPopupOpenSelect(sel,selfTest){
+  if(ohsidianPopupNative()||!ohsidianPopupValidSelect(sel,selfTest===true))return false;
   ohsidianPopupClose();
   var menu=ohsidianPopupMake("div","menu ohsidian-select-menu");
   menu.setAttribute("role","listbox");
@@ -3690,7 +3691,7 @@ function ohsidianPopupSelfTest(){
   test.addEventListener("change",function(){changed++});
   var ok=false;
   try{
-    ok=ohsidianPopupOpenSelect(test)===true;
+    ok=ohsidianPopupOpenSelect(test,true)===true;
     var menu=document.querySelector(".ohsidian-select-menu");
     var items=menu?menu.querySelectorAll(".menu-item"):[];
     ok=ok&&!!menu&&items.length===2;
@@ -3704,6 +3705,7 @@ function ohsidianPopupSelfTest(){
   }
   if(!ok)throw new Error("popup self-test failed");
   window.__ohsidianPopupSelftest="ok";
+  try{window.__ohsidianPopupState={ok:true,mode:ohsidianPopupMode,selftest:"ok"}}catch(eST){}
 }
 function ohsidianPopupInstall(){
   if(window.__ohsidianPopupInstalled)return false;
@@ -6058,7 +6060,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="215";
+var OHSIDIAN_PATCH_REV="216";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the
@@ -6116,6 +6118,11 @@ function ohsidianBuildStatusLines(){
   try{var cfgM=readMode();decor=(cfgM&&cfgM.windowDecor)||"?";
     insTopNum=(cfgM&&cfgM.insets&&cfgM.insets.top!==undefined)?cfgM.insets.top:"?"}catch(eM){}
   try{insTop=String(insTopNum)}catch(eT){}
+  try{
+    var pst=window.__ohsidianPopupState||{};
+    row("弹层接管",(ohsidianPopupMode==="native"?"原生(手动)":(ohsidianPopupOk?"页面弹层":"已回退"))+
+      " / 自检 "+(pst.selftest||"未跑")+(pst.error?" / "+pst.error:""));
+  }catch(ePst){}
   sec("窗口");
   row("样式",live+" / "+(ohsidianAppDrawsFrame()?"自绘标题栏":"系统标题条")+" / decor="+decor);
   row("安全区",insTop);

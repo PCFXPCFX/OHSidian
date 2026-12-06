@@ -66,7 +66,15 @@ try {
     'app popup touch scrolling inside layer':
       app.includes('ohsidianPopupMenu.contains(evS.target)') &&
       app.includes('scrollEl.style.touchAction="pan-y"'),
-    'app touch patch rev 215': app.includes('var OHSIDIAN_PATCH_REV="215";'),
+    // rev216: the install self-test probe is off-screen + opacity:0, so it must
+    // bypass the visibility gate - otherwise the self-test fails and disables
+    // the whole takeover (device log: native sub-window 0x0 + attach timeout).
+    'app popup self-test bypasses the visibility gate':
+      app.includes('ohsidianPopupOpenSelect(test,true)') &&
+      app.includes('ohsidianPopupValidSelect(sel,selfTest===true)'),
+    'app popup takeover state in diagnostics': app.includes('__ohsidianPopupState') &&
+      app.includes('弹层接管'),
+    'app touch patch rev 216': app.includes('var OHSIDIAN_PATCH_REV="216";'),
     // Ink layer (docs/STYLUS-PEN.md P1/P2). These markers prove the block was
     // injected, the sidecar store + pressure side-channel are wired, and the
     // shared loopback socket was extended for stylus/pen messages.

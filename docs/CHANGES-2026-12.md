@@ -103,3 +103,31 @@ W-01 重建期无旧窗事件串扰；W-02 布局切换（override）不再被�
 verify-plugin-install / verify-release / verify-native-libs / check-docs 全绿；HAP 136,702,589 B，
 sha256 3e9f0b45a65676a5d8adaae7282677a5b42519da5abc4bebd5f6bed1406ca4ae；
 modules.abc 含 setRectNotify / event + read / deferredStartupPublishes；asar patch rev 215。
+
+## 第 3 轮（2026-12-06）：启动日志分析——自检误关接管层修复（patch rev 216）
+
+真机会话 17:27 的 HiLog 分析结论：
+
+- **关键异常**：17:27:23.975 与 17:27:28.919 连续两次新建窗口（persistentId 729/730）出现
+  `UpdateViewportConfig: invalid width: 0, height: 0` → `WMS GetResult: wait for 100, timeout` /
+  `window attach state timeout` (3 s) → `NotifyWMSWindowDestroyed` / `AceSubWindow ... Fail to get
+  subwindow in dialogSubwindowMap_`。这是**引擎原生子窗路径**仍在被使用（下拉/日期/颜色本应已改 DOM 弹层）。
+- **根因（v2 自检 bug）**：自检探针是离屏且 `opacity:0` 的 select，被 v2 新增的 `ohsidianPopupVisible`
+  可见性门判为不可见 → `ohsidianPopupOpenSelect` 返回 false → 自检抛错 → `ohsidianPopupFail()` 把整个
+  接管层永久关闭（`__ohsidianPopupInstalled` 已置位）。即每次启动接管层都自我禁用，回到引擎子窗。
+- **修复**：自检传入 `ignoreVisible`（绕开可见性门，只用于探针）；接管状态写入
+  `window.__ohsidianPopupState`，状态报告新增「弹层接管 / 自检」行；失败日志由 `console.warn` 改为
+  `console.error`（默认 error 级才进 console 桥）。rev 215 → 216。
+
+**日志其余项定性（不改）**：APPSPAWN / CODE_SIGN / NativePreferences / MMG 名称大小写 / AppKit
+fontSize/language empty / `font default.ttf` 与 `not variable font!` / libvulkan / OpenGLWrapper /
+APS_MANAGER / EAWorkers 上限 / UDMF / NETSTACK / `SetWindowType: permission denied` /
+`XComponentManager::Initialize napi_unwrap fail` / `PenKit: no xcomponent bound` 均属系统或引擎既有噪声，
+与本轮改动无因果关系（`SetWindowType` 是 WMS 拒绝引擎的窗口类型设置，`PenKit` 是笔服务在 XComponent
+绑定前的首轮探测）。S-03 首次启动仍会做全量字体扫描（并写指纹），**第二次启动**应出现
+`publishSystemFonts: fingerprint unchanged, skipping N family lookups`。
+
+**验证**：`--repatch` 无 WARNING；verify-asar（rev216 + 自检绕门 + 状态诊断断言）SYNTAX OK；
+verify-plugin-install / verify-release / verify-native-libs / check-docs 全绿；HAP 136,702,587 B，
+sha256 `0c40a91fca996f5256db235854c465af38a01a333532f333916055c99ba2a935`；
+asar patch rev 216，app.js 内容指纹 `fe0b6ab9…0e5b`。
