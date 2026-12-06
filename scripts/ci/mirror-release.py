@@ -194,18 +194,23 @@ def presign_get_url(endpoint, bucket, key, access, secret, region, expires):
     return f"{u.scheme}://{host}{path}?{cq}&X-Amz-Signature={sig}"
 
 
-def build_share_block(share_url, prefix):
+def build_share_block(share_url, prefix, code=""):
     """OSCA public share page (created once in the web console): the stable way
     to expose files, because anonymous S3 reads are not supported."""
-    return "\n".join([
+    lines = [
         BEGIN,
         "> [!TIP]",
         "> **⚡ 国内加速下载（OSCA 联盟云）**",
         ">",
         f"> [打开 OSCA 分享页]({share_url})",
+    ]
+    if code:
+        lines.append(f"> 提取码：`{code}`")
+    lines += [
         f"> 进入 `{prefix}/` 下载对应文件，内容与下方 GitHub Release 完全一致。",
         END,
-    ])
+    ]
+    return "\n".join(lines)
 
 
 def build_presign_block(pairs, expires_at, prefix):
@@ -293,6 +298,8 @@ def self_test():
     assert build_mirror_block("x", {}, []) == "", "no links -> no block"
     share = build_share_block("https://user-ocloud.ihep.ac.cn/share/abc", "releases/v9.9.9")
     assert BEGIN in share and "OSCA 分享页" in share and "releases/v9.9.9" in share
+    share_coded = build_share_block("https://user-ocloud.ihep.ac.cn/share/abc", "releases/v9.9.9", "663699")
+    assert "提取码：`663699`" in share_coded
     presign = build_presign_block(
         [("a.hap", "https://x/a.hap")],
         datetime.datetime(2026, 1, 1, 0, 0, tzinfo=datetime.timezone.utc),
@@ -370,10 +377,19 @@ def main(argv):
     link_names = [n for n in assets if n.endswith(".hap")] + \
         [n for n in assets if n.startswith(("SHA256SUMS", "MD5SUMS"))]
     share_url = env("OSCA_SHARE_URL")
+    share_code = env("OSCA_SHARE_PASSWORD") or env("OSCA_SHARE_CODE")
     presign_raw = env("OSCA_PRESIGN_EXPIRES")
     presign_expires = int(presign_raw) if presign_raw.isdigit() else 0
     if share_url and ok:
-        block = build_share_block(share_url, prefix)
+        if not dry_run and env("OSCA_SKIP_PUBLIC_CHECK") != "1":
+            reachable, detail = public_reachable(share_url)
+            if not reachable:
+                print(f"mirror: WARNING share page not reachable ({detail}): {share_url}\n"
+                      "  -> re-copy the share URL from the OSCA console; body unchanged.",
+                      file=sys.stderr)
+                share_url = ""
+        if share_url:
+            block = build_share_block(share_url, prefix, share_code)
     elif presign_expires > 0 and "s3" in ok and s3_cfg:
         if presign_expires > 604800:
             print("mirror: OSCA caps presigned URLs at 7 days (604800s); clamping", file=sys.stderr)

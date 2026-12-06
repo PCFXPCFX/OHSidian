@@ -258,6 +258,7 @@ Release 发布后，`build-release` 的 `mirror` 作业会调用 `.github/workfl
 | 名称 | 必填 | 说明 |
 | --- | --- | --- |
 | `OSCA_SHARE_URL` | **推荐** | OSCA 控制台创建的公开分享页 URL（稳定、长期） |
+| `OSCA_SHARE_PASSWORD` | 可选 | 分享页提取码（公开显示在 Release 正文；无密码不填） |
 | `OSCA_PRESIGN_EXPIRES` | 可选 | 自动生成预签名直链的秒数（≤604800，即 7 天） |
 | `OSCA_S3_ENDPOINT` / `OSCA_S3_BUCKET` / `OSCA_S3_REGION` | 否 | 覆盖默认网关/桶/region |
 | `OSCA_WEBDAV_URL` | 可选 | 若控制台提供文件网关 WebDAV 地址才填（见 7.3） |
@@ -276,7 +277,7 @@ OSCA 的 S3 网关**不支持匿名读取**，实测结果：
 
 因此镜像链接只能用以下两种方式暴露，脚本按优先级自动选择：
 
-1. **OSCA 公开分享页（推荐，稳定）**：在 OSCA Web 控制台选中 `releases` 目录 → 分享 → 设无密码 →
+1. **OSCA 公开分享页（推荐，稳定）**：OSCA 控制台选中 `releases` 目录 → 分享 → 设无密码（或设提取码并填入 `OSCA_SHARE_PASSWORD`，会公开显示在正文）→
    复制 `https://user-ocloud.ihep.ac.cn/share/<uuid>` 填入 Variable `OSCA_SHARE_URL`。
    正文区块直接链接该分享页，用户进入 `releases/<tag>/` 下载。
 2. **预签名直链（自动，7 天）**：设置 `OSCA_PRESIGN_EXPIRES=604800`，脚本按当前密钥为每个附件
