@@ -9,7 +9,7 @@
 {{HAP_TABLE}}
 
 - `unsigned` 需自行签名，`signed` 可直接安装；两种桌面图标功能完全一致。
-- 签名与安装：[小白调试助手](https://github.com/likuai2010/auto-installer) · [HoKit](https://github.com/yabi-zzh/HoKit) · [手动步骤](https://github.com/PCFXPCFX/OHSidian/blob/main/docs/RELEASE.md)
+- 签名与安装：[HoKit](https://github.com/yabi-zzh/HoKit) · [小白调试助手](https://github.com/likuai2010/auto-installer) · [手动步骤](https://github.com/PCFXPCFX/OHSidian/blob/main/docs/RELEASE.md)
 
 ## 本版更新
 

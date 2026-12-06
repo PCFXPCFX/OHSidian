@@ -136,8 +136,8 @@ HarmonyOS NEXT 之后的 HAP **必须签名才能安装**，签名证书与开�
 
 **方案 B 的图形化工具**（Release 页附同样说明）：
 
-- [小白调试助手](https://github.com/likuai2010/auto-installer)（原 Auto-Installer）
 - [HoKit](https://github.com/yabi-zzh/HoKit)
+- [小白调试助手](https://github.com/likuai2010/auto-installer)（原 Auto-Installer）
 
 **方案 A 需要的 Secrets**（Base64 用 `base64 -w0 文件` 生成）：
 
@@ -230,8 +230,8 @@ Get-FileHash .\OHSidian-v2.3.0-*-icon-unsigned.hap -Algorithm MD5
 ## 7. 国内镜像（OSCA 联盟云，可选）
 
 Release 发布后，`build-release` 的 `mirror` 作业会调用 `.github/workflows/mirror-release.yml`，
-把附件（HAP / 校验文件 / 图标）上传到 OSCA 联盟云，并在 Release 正文**顶部**插入
-「⚡ 国内加速下载」区块；未配置或不可用时不会阻断发布。
+把附件上传到 OSCA 联盟云，并在 Release 正文**顶部**插入「⚡ 国内加速下载」区块（只放 OSCA 分享页，
+不放直链）；未配置或不可用时不阻断发布。
 
 ### 7.1 OSCA 网关参数（已内置默认值）
 
@@ -240,8 +240,8 @@ Release 发布后，`build-release` 的 `mirror` 作业会调用 `.github/workfl
 | S3 Endpoint | `https://fgws3-ocloud.ihep.ac.cn`（OSCA 文件网关；必须路径模式） |
 | Region | `us-east-1` |
 | Bucket | `20927-ohsidian` |
-| 对象路径 | `releases/<tag>/<文件名>`（`OSCA_PATH_PREFIX` 可改） |
-| 分享页路径 | 分享建在 `releases` 目录时，分享页内直接看到 `vX.Y.Z/`（桶内完整路径是 `20927-ohsidian/releases/vX.Y.Z/`） |
+| 对象路径 | `releases/<tag>/<文件名>`（桶内完整路径 `20927-ohsidian/releases/<tag>/`） |
+| 分享页路径 | 分享建在 `releases` 目录时，分享页内直接看到 `vX.Y.Z/` |
 
 ### 7.2 仓库需要配置什么（Settings → Secrets and variables → Actions）
 
@@ -258,16 +258,12 @@ Release 发布后，`build-release` 的 `mirror` 作业会调用 `.github/workfl
 
 | 名称 | 必填 | 说明 |
 | --- | --- | --- |
-| `OSCA_SHARE_URL` | **推荐** | OSCA 控制台创建的公开分享页 URL（稳定、长期） |
-| `OSCA_SHARE_PASSWORD` | 可选 | 分享页提取码（公开显示在 Release 正文；无密码不填） |
-| `OSCA_SHARE_ROOT` | 否 | 分享页对应的目录，缺省 `releases`；用于把正文里的路径显示为 `vX.Y.Z/` |
-| `OSCA_PRESIGN_EXPIRES` | 可选 | 自动生成预签名直链的秒数（≤604800，即 7 天） |
+| `OSCA_SHARE_URL` | **是** | OSCA 控制台创建的公开分享页 URL（建议分享 `releases` 目录） |
+| `OSCA_SHARE_PASSWORD` | 可选 | 分享页提取码（会公开显示在 Release 正文） |
+| `OSCA_SHARE_ROOT` | 否 | 分享页对应目录，缺省 `releases` |
 | `OSCA_S3_ENDPOINT` / `OSCA_S3_BUCKET` / `OSCA_S3_REGION` | 否 | 覆盖默认网关/桶/region |
-| `OSCA_WEBDAV_URL` | 可选 | 若控制台提供文件网关 WebDAV 地址才填（见 7.3） |
+| `OSCA_WEBDAV_URL` | 可选 | 若控制台提供文件网关 WebDAV 地址才填 |
 | `OSCA_PATH_PREFIX` | 否 | 对象前缀，缺省 `releases` |
-| `OSCA_S3_ACL` | 否 | 其它 S3 服务商用的上传 ACL（OSCA 会忽略，别填） |
-| `OSCA_S3_PUBLIC_BASE` | 否 | 其它 S3 服务商的匿名读前缀（OSCA 不支持匿名读，别填） |
-| `OSCA_WEBDAV_PUBLIC_BASE` | 否 | WebDAV 对外前缀（仅填了 `OSCA_WEBDAV_URL` 时相关） |
 
 ### 7.3 公开可下载性（实测结论，重要）
 
@@ -278,32 +274,23 @@ OSCA 的 S3 网关**不支持匿名读取**，实测：
 | 匿名 GET 桶/对象 | **403** |
 | 对象带 `x-amz-acl: public-read` 上传 | 上传 200，匿名 GET 仍 **403**（ACL 被忽略） |
 | 桶策略 `PUT ?policy` | **501 NotImplemented** |
-| SigV4 预签名 GET（≤604800s） | **200 可用**；>7 天返回 **400** |
 | 用 AK/SK 调分享创建 API | ❌ `Code:5 用户未登录`（分享创建属网页会话能力） |
 
-因此发布页链接用以下组合，脚本自动生成：
+因此发布页**只公示 OSCA 分享页**（由维护者在控制台手动创建一次，分享 `releases` 目录即可
+覆盖后续所有版本）；不再生成预签名直链/匿名直链。
+注意 `https://fgws3-ocloud.ihep.ac.cn/?fgwapi=share&ShareUrl=<uuid>&pwd=<code>` 会把**整个分享目录**
+打成 zip（`releases.zip`，含所有版本），只在需要整包下载时使用，不作为发布页链接。
 
-1. **OSCA 分享页（稳定浏览）**：控制台选中 `releases` → 分享（可设提取码）→ 把分享页 URL 填
-   `OSCA_SHARE_URL`、提取码填 `OSCA_SHARE_PASSWORD`。
-   ⚠️ `https://fgws3-ocloud.ihep.ac.cn/?fgwapi=share&ShareUrl=<uuid>&pwd=<code>` 会把**整个分享目录**
-   打成 zip（`releases.zip`，含所有版本），适合一次性打包，不适合作为单版本下载链接；
-   浏览/单文件下载请用分享页。
-2. **预签名直链（自动，7 天）**：设 `OSCA_PRESIGN_EXPIRES=604800`，脚本为每个附件生成直链；
-   `refresh-mirror` 工作流**每周一自动刷新**最新 Release 的直链（上传用 `--immutable` 跳过未变文件），
-   等价于"长期有效"。两种都配时正文同时给出分享页与直链。
-
-分享创建**无法**用 AK/SK 自动化（只能网页会话/手动）；每版本单独分享需在控制台手动建。
-WebDAV：OSCA 官方文档以 S3 为主，若控制台"文件网关"另给 WebDAV 地址，填 `OSCA_WEBDAV_URL` 即可并行上传。
+WebDAV：OSCA 官方文档以 S3 为主；若控制台"文件网关"另给 WebDAV 地址，填 `OSCA_WEBDAV_URL` 可并行上传。
 
 ### 7.4 发布与验收
 
-1. tag 推送 → `build-release` 创建 Release → 同一次运行的 `mirror` 作业自动镜像
-   （不用等 `release: published`：`GITHUB_TOKEN` 创建的 Release 会触发被抑制）。
-2. 手动回填/刷新：Actions → `mirror-release` → Run workflow → 填 tag；
-   或 `refresh-mirror` → Run workflow（自动取最新 Release）。定时：每周一 03:17 UTC 自动刷新。
+1. tag 推送 → `build-release` 创建 Release → 同一次运行的 `mirror` 作业自动上传并写正文
+   （不用等 `release: published`：`GITHUB_TOKEN` 创建的 Release 不会触发新工作流）。
+2. 手动回填：Actions → `mirror-release` → Run workflow → 填 tag（如 `v2.3.0`）。
 3. 上传前先 `rclone lsd` 预检凭据：报 `InvalidAccessKeyId` 时按 7.2 重新填 Secrets。
-4. 成功日志：`mirror: s3 uploaded N file(s) under releases/<tag>/`，正文顶部出现 TIP 区块
-   （分享页 + 提取码 + 预签名直链）。
+4. 成功日志：`mirror: s3 uploaded N file(s) under releases/<tag>/`，Release 顶部出现 TIP 区块
+   （分享页 + 提取码 + `v<tag>/` 提示）。
 5. 失败不影响 GitHub Release；修好配置后手动重跑即可（区块幂等替换）。
 6. 本地预演：`MIRROR_DRY_RUN=1 python scripts/ci/mirror-release.py vX.Y.Z`（不联网、不写 Release）。
 7. GitHub 托管机访问国内网关受限时，可把工作流放到自托管 runner 运行。
