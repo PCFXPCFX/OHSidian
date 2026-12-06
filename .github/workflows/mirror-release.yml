@@ -116,4 +116,4 @@ jobs:
           OSCA_SHARE_ROOT: ${{ vars.OSCA_SHARE_ROOT }}
           OSCA_WEBDAV_URL: ${{ vars.OSCA_WEBDAV_URL }}
           OSCA_PATH_PREFIX: ${{ vars.OSCA_PATH_PREFIX }}
-        run: python3 scripts/ci/mirror-release.py "${{ steps.rel.outputs.tag }}"
+        run: python3 -u scripts/ci/mirror-release.py "${{ steps.rel.outputs.tag }}"

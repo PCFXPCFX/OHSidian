@@ -61,6 +61,10 @@ def upload_assets(assets, prefix, s3_cfg, dav_cfg, dry_run, s3_acl=""):
     if dav_cfg:
         targets.append(("webdav", REMOTE_DAV, prefix))
 
+    print(f"mirror: {len(files)} asset(s), targets={[t[0] for t in targets]}", flush=True)
+    for f0 in files:
+        print(f"mirror:   {f0.name}  {f0.stat().st_size / 1048576:.1f} MiB", flush=True)
+
     if dry_run:
         for proto, remote, remote_dir in targets:
             for f in files:
@@ -103,9 +107,17 @@ def upload_assets(assets, prefix, s3_cfg, dav_cfg, dry_run, s3_acl=""):
 
         for proto, remote, remote_dir in targets:
             if proto == "s3":
-                probe = subprocess.run(
-                    ["rclone", "lsd", f"{remote}:{s3_cfg['bucket']}"],
-                    env=child_env, capture_output=True, text=True)
+                print("mirror: preflight s3 (bucket listing)...", flush=True)
+                try:
+                    probe = subprocess.run(
+                        ["rclone", "lsd", f"{remote}:{s3_cfg['bucket']}"],
+                        env=child_env, capture_output=True, text=True, timeout=120)
+                except subprocess.TimeoutExpired:
+                    print("mirror: PREFLIGHT TIMEOUT: gateway unreachable from this runner "
+                          "(120s)", file=sys.stderr, flush=True)
+                    continue
+                if probe.returncode == 0:
+                    print("mirror: preflight s3 OK", flush=True)
                 if probe.returncode != 0:
                     hint = probe.stderr.strip()[-500:]
                     print(f"mirror: PREFLIGHT FAILED for s3 ({remote}:{remote_dir}): {hint}\n"
@@ -117,17 +129,30 @@ def upload_assets(assets, prefix, s3_cfg, dav_cfg, dry_run, s3_acl=""):
                           file=sys.stderr)
                     continue
             good = True
-            for f in files:
+            for idx, f in enumerate(files, 1):
+                size_mib = f.stat().st_size / 1048576
+                print(f"mirror: uploading {f.name} ({idx}/{len(files)}, {size_mib:.1f} MiB) "
+                      f"-> {remote}:{remote_dir}/", flush=True)
                 cmd = ["rclone", "copyto", str(f), f"{remote}:{remote_dir.rstrip('/')}/{f.name}",
-                       "--immutable", "--retries", "3", "--low-level-retries", "3"]
+                       "--immutable", "--retries", "3", "--low-level-retries", "3",
+                       "--stats", "15s", "--stats-one-line"]
                 if proto == "s3" and s3_acl:
                     cmd += ["--s3-acl", s3_acl]
-                proc = subprocess.run(cmd, env=child_env, capture_output=True, text=True)
+                # Do not capture: rclone writes transfer stats to stderr and the
+                # Actions log shows them live (a 130 MiB HAP must not look hung).
+                try:
+                    proc = subprocess.run(cmd, env=child_env, timeout=1800)
+                except subprocess.TimeoutExpired:
+                    good = False
+                    print(f"mirror: {proto} upload timed out after 30min for {f.name}",
+                          file=sys.stderr, flush=True)
+                    break
                 if proc.returncode != 0:
                     good = False
-                    print(f"mirror: {proto} upload failed for {f.name}: "
-                          f"{proc.stderr.strip()[-400:]}", file=sys.stderr)
+                    print(f"mirror: {proto} upload failed for {f.name} (exit {proc.returncode})",
+                          file=sys.stderr, flush=True)
                     break
+                print(f"mirror: uploaded {f.name}", flush=True)
             if dry_run:
                 ok.add(proto)
             elif good:
