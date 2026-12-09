@@ -993,6 +993,35 @@ function ohsidianResolveMediaPath(el){
   return null;
 }
 var __ohsidianNativeVideoSeq=0;
+/* Native video overlay policy (2026-12 migration): on the OLD 132 engine the
+   in-app HEVC path is broken, so the AVPlayer overlay must be the default. On
+   the new 138/144 engines the platform hardware decoder works and plain
+   <video> is strictly better, so the overlay becomes an opt-in compatibility
+   option (default OFF). A user pref always wins. */
+function ohsidianNativeVideoDefaultOn(){
+  try{
+    var ver=process&&process.versions?process.versions:{};
+    var chrome=parseInt(String(ver.chrome||"0").split(".")[0],10)||0;
+    if(chrome>=138)return false;
+    var electron=parseFloat(String(ver.electron||"0"))||0;
+    if(electron>=37)return false;
+  }catch(e0){}
+  return true;
+}
+function ohsidianNativeVideoEnabled(){
+  try{
+    var p=ohsidianReadUiPrefs();
+    if(p&&typeof p.videoOverlay==="boolean")return p.videoOverlay;
+  }catch(e1){}
+  return ohsidianNativeVideoDefaultOn();
+}
+/* One line in the console log makes the policy debuggable on device. */
+try{
+  var __ohsVidVer=process&&process.versions?process.versions:{};
+  console.error("[OHSidian] native video overlay: "+
+    (ohsidianNativeVideoEnabled()?"on (legacy AVPlayer)":"off (platform hardware decode)")+
+    " chrome="+(__ohsVidVer.chrome||"?")+" electron="+(__ohsVidVer.electron||"?"));
+}catch(eVid){}
 var __ohsidianNativeTrack=null;
 /* B route: the renderer cannot create an ArkTS surface itself. Write the
    <video> rect + absolute vault path to the same userData directory the
@@ -1513,6 +1542,7 @@ function ohsidianModeFlag(){
   }catch(e){return -1}
 }
 function ohsidianEnsureNativeShell(el,srcPath){
+  if(!ohsidianNativeVideoEnabled())return;
   try{
     if(!el||!srcPath)return;
     el.__ohsidianSrc=srcPath;
@@ -1937,6 +1967,7 @@ function ohsidianStartNativeTracking(el,srcPath,identity,seq){
   st.raf=requestAnimationFrame(loop);
 }
 function ohsidianOpenNativePlayer(el,srcPath){
+  if(!ohsidianNativeVideoEnabled())return;
   try{
     if(!srcPath)return;
     if(!el||!el.isConnected)return;
@@ -1999,9 +2030,31 @@ document.addEventListener("click", function(ev){
     if(el&&p)ohsidianOpenNativePlayer(el,p);
   }catch(e){}
 }, true);
+/* Settings toggle: disabling the overlay must tear down whatever is open. */
+function ohsidianApplyVideoOverlayPref(){
+  try{
+    if(!ohsidianNativeVideoEnabled()){
+      try{ohsidianStopNativeTracking(true,"overlay-off")}catch(eS){}
+      try{
+        var shells=document.querySelectorAll(".ohsidian-native-shell");
+        for(var i=0;i<shells.length;i++){
+          var sh=shells[i];
+          var vid=sh.__ohsidianNativeVideo||null;
+          if(vid){try{ohsidianSetNativeHtmlHidden(vid,false)}catch(eH){}}
+          try{sh.remove()}catch(eR){}
+        }
+      }catch(eQ){}
+      return;
+    }
+    ohsidianScheduleNativeScan();
+  }catch(e){
+  }
+}
+
 /* Re-attach the persistent entry after Obsidian replaces the embed DOM. */
 var __ohsidianNativeScanTimer=0;
 function ohsidianScanNativeButtons(){
+  if(!ohsidianNativeVideoEnabled())return;
   try{
     var list=document.querySelectorAll("video");
     for(var i=0;i<list.length;i++){
@@ -4863,6 +4916,18 @@ function ohsidianSettingsRows(root){
        normal users do not need them. The switch below reveals them and the
        choice is remembered in ui-prefs. */
     var advEls=[];
+    toggleEl(itemEl(basic,"视频使用原生覆盖层（旧方案）",
+      "默认关闭：新 Chromium 引擎用系统硬解直接播放视频（H.264/HEVC 均可）。开启后改为原生 AVPlayer 覆盖层——仅在旧引擎或排查视频兼容问题时使用。",true),
+      ohsidianNativeVideoEnabled(),
+      function(on){
+        var prefs=ohsidianReadUiPrefs();
+        prefs.videoOverlay=!!on;
+        ohsidianWriteUiPrefs(prefs);
+        try{
+          new Notice("OHSidian: 视频原生覆盖层 → "+(on?"开（旧方案）":"关（系统硬解）"),4000);
+        }catch(eN){}
+        ohsidianApplyVideoOverlayPref();
+      });
     var showAdvRow=itemEl(basic,"显示高级信息",
       "展开 Pandoc 内置引擎、诊断与日志分区；普通使用无需开启。");
     toggleEl(showAdvRow,ohsidianReadUiPrefs().showDiagnostics===true,
@@ -6099,7 +6164,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="220";
+var OHSIDIAN_PATCH_REV="222";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

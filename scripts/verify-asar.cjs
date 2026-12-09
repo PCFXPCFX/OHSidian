@@ -88,7 +88,15 @@ try {
     // Audit F-20: the temporary toolbar hit-test probe must stay removed.
     'app temporary touch probe removed':
       !app.includes('ohsidianInstallTouchProbe') && !app.includes('__ohsidianTouchProbe'),
-    'app touch patch rev 220': app.includes('var OHSIDIAN_PATCH_REV="220";'),
+    // rev221: the old native video overlay became engine-aware opt-in: OFF by
+    // default on Chromium 138+ (working platform hardware decode), ON on the old
+    // 132 engine where <video> HEVC is broken.
+    'app video overlay is engine-aware opt-in':
+      app.includes('function ohsidianNativeVideoDefaultOn(') &&
+      app.includes('chrome>=138') &&
+      app.includes('视频使用原生覆盖层（旧方案）') &&
+      app.includes('function ohsidianApplyVideoOverlayPref('),
+    'app touch patch rev 222': app.includes('var OHSIDIAN_PATCH_REV="222";'),
     // Ink layer (docs/STYLUS-PEN.md P1/P2). These markers prove the block was
     // injected, the sidecar store + pressure side-channel are wired, and the
     // shared loopback socket was extended for stylus/pen messages.
