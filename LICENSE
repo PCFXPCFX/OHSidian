@@ -132,3 +132,7 @@ application package - users are never asked to download it.
 - esbuild / @electron/asar 仅构建期使用（MIT），不随包分发。
 完整声明文件：resources/resfile/pandoc/PANDOC-SOURCE.txt（精确版本、npm tarball
 sha256、上游源码地址与 GPL-2.0 §3 源码提供声明）。
+
+Third-party components bundled with OHSidian builds (notably the Electron-OH/CPF-Electron
+runtime, Chromium/Node/FFmpeg and the bundled pandoc WASM) are NOT covered by this license.
+See THIRD-PARTY-NOTICES.md for their provenance and license terms.

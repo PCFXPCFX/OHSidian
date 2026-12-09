@@ -5042,6 +5042,26 @@ function ohsidianSettingsRows(root){
       ctl.appendChild(btn);
       return ctl;
     };
+    /* Engine identity at a glance: with the Electron-OH migration the runtime
+       can differ between builds, so the settings page states it explicitly. */
+    var engineVersions=(function(){
+      var out={obsidian:"未知",chromium:"未知",electron:"未知",node:"未知"};
+      try{
+        var appv=window.app&&(window.app.appVersion||window.app.version);
+        if(appv)out.obsidian=String(appv);
+      }catch(eO){}
+      try{
+        var v=(process&&process.versions)?process.versions:{};
+        if(v.chrome)out.chromium=String(v.chrome);
+        if(v.electron)out.electron=String(v.electron);
+        if(v.node)out.node=String(v.node);
+      }catch(eV){}
+      return out;
+    })();
+    addInfoValue(diag,"Obsidian 内核","随 HAP 打包的 app.asar 版本",engineVersions.obsidian);
+    addInfoValue(diag,"Chromium 内核","引擎渲染/主进程使用的 Chromium 版本",engineVersions.chromium);
+    addInfoValue(diag,"Electron 版本","Electron-OH 运行时版本",engineVersions.electron);
+    addInfoValue(diag,"Node 版本","引擎内嵌 Node 运行时",engineVersions.node);
     diagRunRow(diag,"通用诊断","窗口 / 环境 / 插件概况",function(r){ohsidianShowStatusReport(r)});
     diagRunRow(diag,"Pandoc 诊断","外部路径环境检查 + 内置引擎自检",function(r){ohsidianRunPandocDiag(r)});
     diagRunRow(diag,"插件诊断","插件清单 / 加载状态 / 错误记录",function(r){ohsidianRunPluginIntegrityProbe(r)});
@@ -6164,7 +6184,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="222";
+var OHSIDIAN_PATCH_REV="223";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

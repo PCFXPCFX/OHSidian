@@ -96,7 +96,11 @@ try {
       app.includes('chrome>=138') &&
       app.includes('视频使用原生覆盖层（旧方案）') &&
       app.includes('function ohsidianApplyVideoOverlayPref('),
-    'app touch patch rev 222': app.includes('var OHSIDIAN_PATCH_REV="222";'),
+        // rev223: settings > 诊断 states the engine identity (Obsidian asar / Chromium / Electron / Node).
+    'app settings engine diagnostics':
+      app.includes('Obsidian 内核') && app.includes('Chromium 内核') &&
+      app.includes('Electron 版本') && app.includes('Node 版本'),
+    'app touch patch rev 223': app.includes('var OHSIDIAN_PATCH_REV="223";'),
     // Ink layer (docs/STYLUS-PEN.md P1/P2). These markers prove the block was
     // injected, the sidecar store + pressure side-channel are wired, and the
     // shared loopback socket was extended for stylus/pen messages.

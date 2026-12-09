@@ -185,3 +185,26 @@ hilog 中 `HCODEC` 走 `SurfaceImage-*` 输出、`ohsidian-native-videoSurface` 
 
 > 注：v40 分支当前只合并了上游壳，`NativeVideoOverlay` 组件尚未随迁，因此分支上"手动开启"暂时不会出现覆盖层；
 > 该开关在旧 132 引擎（2.3.x）立即生效，待 L2-d 把组件接回 v40 后同样生效。
+
+## 11. 旧基座「窗口绕行」清单审计（迁移期，逐项真机验证后清理）
+
+旧 Electron/Chromium 132 引擎在窗口与输入层有大量缺陷，OHSidian 为此加了许多绕行代码。v40 的
+NodeHandle 窗口架构与 Chromium 144 可能已原生修好其中一部分；下面把已知绕行按「依赖原因」分类，
+作为 Phase 2/3 的清理台账（**未真机验证前不删代码**）。
+
+| # | 绕行/机制 | 位置（现 main） | 旧引擎问题 | v40 预期 | 建议 |
+| --- | --- | --- | --- | --- | --- |
+| W1 | WindowShapeMachine 状态机（TOUCH_FULL 保持、MAXIMIZE 自愈、allow* 守卫） | `web_engine/src/main/ets/common/WindowShapeMachine.ets` | WMS 对平板/2in1 的形态事件错报（FLOATING/MAXIMIZE 误报） | NodeHandle + 新 WMS 可能正确上报 | 先保留；真机窗口矩阵通过后评估删减 |
+| W2 | 子窗 bounds 补偿：adjustBounds 仅 top、FEEDBACK_X 2px | `SubWindowAdapter.ets` | 旧引擎子窗坐标/反馈偏差 | NodeHandle 子窗重写 | 重点验证「子窗内弹窗/键盘避让」后清理 |
+| W3 | 标题栏/装饰保留（hideTitleBar、caption rect、decor capability、frame-style 5s 轮询） | `WebWindow.ets`、`WindowDecorCapability.ets`、`WindowStyle.ets`、`PlatformAdaptation` 系列 | 旧引擎 `setWindowDecorVisible/`titleButtonRect` 行为不完整 | 新壳可能已统一 | 逐项 hilog/截图验证；保留「隐藏标题栏」产品能力即可 |
+| W4 | SurfaceReady 轮询/事件化 | `utils/SurfaceReady.ets` | XComponent 首帧尺寸时序 | v40 改为 Show 时创建窗口（D16） | 保留事件化版本，评估是否可简化为单次 ready |
+| W5 | EngineFlags：touchSlopDistance / forceDeviceScaleFactor / UA+平台 class / 解码旗标 | `utils/EngineFlags.ets`、`ohsidian-flags.json`、`touch-mode.js` | 旧引擎触摸 slop、DPR、UA 识别、编解码缺陷 | 新版设备/输入管线更完整 | 逐旗标验证：UA/平台 class 若不再必要则移除；**解码旗标永久不要恢复** |
+| W6 | `.mobile-toolbar -webkit-app-region:no-drag`、titlebar 拖拽区修正 | `touch-mode.js`（BUG-005） | 旧引擎 app-region 拖拽误判 | 新引擎可能修好 app-region | 真机手势验证后评估是否保留（保留仅为防回归亦可） |
+| W7 | 原生视频覆盖层（AVPlayer + XSurface） | `NativeVideoOverlay.ets`、`touch-mode.js` 视频块 | 旧引擎 HEVC 硬解三层缺陷 | 144 平台硬解可用（Phase 0 已实测） | **已改为设置选项、默认关**；随迁后保留为兜底 |
+| W8 | 弹窗接管（select/date/color → DOM 层） | `touch-mode.js` 弹窗块 | 引擎子窗弹窗样式/延迟/键盘问题 | 新引擎弹窗实现可能变化 | 保留（产品体验项）；按 D16 子窗变化回归 |
+| W9 | IME/候选段记账、键盘高度、安全区垫片 | `IMFAdapter.ets`、`touch-mode.js`、`Index.ets` | 旧引擎 IME 桥缺陷 | 144 IME 切 C API（D 系） | **保留**（与引擎修复叠加，不做清理） |
+| W10 | 多实例/PC 模式/状态栏/悬浮窗适配 | `WebAbility.ets`、`SystemFloatingWindowAdapter.ets`、`StatusBarManager.ets` | 旧壳窗口族能力缺失 | v40 壳已带 NodeHandle + 系统 PiP | 逐项对照 v40 壳：可被原生替代的删适配器，保留产品级开关 |
+
+**清理原则**：① 输入/IME/手写/弹窗/安全区这些**产品行为**不因引擎升级而删除；② 只针对
+「旧引擎缺陷」的补丁（W1/W2/W3/W5/W6/W10）在对应真机用例通过后进入删除队列；③ 每删一项都
+先在 `rebase/electron-oh40` 上单独提交 + 回归，不与 L2 合并混在一起。
