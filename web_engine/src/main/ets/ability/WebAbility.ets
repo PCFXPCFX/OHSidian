@@ -582,22 +582,32 @@ export class WebAbility extends WebBaseAbility {
     try {
       const status = frameWindow.getWindowStatus();
       const fullscreen: boolean = status === window.WindowStatusType.FULL_SCREEN;
-      // IMPORTANT: never toggle setWindowLayoutFullScreen here. v40 keeps the
-      // tablet window in layout-fullscreen permanently; flipping it when entering
-      // a free window left the Chromium screen-info/DPR at the free-window scale,
-      // so after closing the free window the page stayed stretched and clipped
-      // (right edge beyond the display) until the process restarted.
       if (deviceInfo.deviceType === 'tablet' && fullscreen) {
         try {
+          frameWindow.setWindowLayoutFullScreen(true);
           frameWindow.setSpecificSystemBarEnabled('status', false);
         } catch (fsLayoutException) {
-          LogUtil.warn(TAG, 'fullscreen status bar hide failed: ' + JSON.stringify(fsLayoutException));
+          LogUtil.warn(TAG, 'fullscreen layout apply failed: ' + JSON.stringify(fsLayoutException));
         }
+        // Exiting a free window leaves Chromium's screen-info/DPR stale for a
+        // moment (page stretched + clipped until a restart). Re-assert the
+        // fullscreen layout and re-publish after the WMS transition settles so
+        // the engine recomputes its metrics on the refreshed surface.
+        setTimeout(() => {
+          try {
+            frameWindow.setWindowLayoutFullScreen(true);
+            frameWindow.setSpecificSystemBarEnabled('status', false);
+            this.ohsidianPublishSystemMode(frameWindow);
+          } catch (settleException) {
+            LogUtil.warn(TAG, 'layout settle failed: ' + JSON.stringify(settleException));
+          }
+        }, 700);
       } else {
         try {
+          frameWindow.setWindowLayoutFullScreen(false);
           frameWindow.setSpecificSystemBarEnabled('status', true);
         } catch (winLayoutException) {
-          LogUtil.warn(TAG, 'window status bar restore failed: ' + JSON.stringify(winLayoutException));
+          LogUtil.warn(TAG, 'window layout restore failed: ' + JSON.stringify(winLayoutException));
         }
       }
       if (fullscreen && this.ohsidianUserDrawsFrame()) {

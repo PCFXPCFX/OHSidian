@@ -446,3 +446,17 @@ density 2.25 / virtual 1244×817。
 
 修复：**窗口模式/全屏切换时不再切换 `setWindowLayoutFullScreen`**（平板始终保持布局全屏，
 与 v40 上游一致），只切换系统状态栏的显隐与系统装饰；避免 Chromium 缓存的 DPR 被自由窗污染。
+
+### 22.3 全屏→自由窗白边 & 自由窗→全屏拉伸：layoutFullScreen 切换 + 延迟重算（2026-12-09）
+
+两向切换其实是同一个问题的两面：
+
+- **全屏→自由窗**：不再切 `setWindowLayoutFullScreen(false)` 后，窗口仍是"布局全屏"语义，
+  内容按全屏尺寸排版，窗口右侧/底部出现白边（窗口比内容视口大）。→ 恢复窗口模式下的
+  `setWindowLayoutFullScreen(false)`；
+- **自由窗→全屏**：切回时 Chromium 的 screen-info/DPR 可能仍停在自由窗的缩放（页面拉伸、
+  右侧超界、顶部避让变大，重启才恢复）。→ 全屏分支除了立即 `setWindowLayoutFullScreen(true)`，
+  再在 700ms 后**重新断言一次并重新发布模式文件**，让引擎在稳定的 surface 上重算 metrics。
+
+待真机验证：两次方向切换后是否都不再出现白边/拉伸；若自由窗→全屏仍有残留，下一步将改为
+在切换完成后重建窗口 surface（或自动重启窗口进程）作为兜底。
