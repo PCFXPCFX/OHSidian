@@ -1,31 +1,6 @@
-/*
- * Copyright (c) 2023-2025 Haitai FangYuan Co., Ltd.
- * Redistribution and use in source and binary forms, with or without modification,
- * are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice, this list of
- *    conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice, this list
- *    of conditions and the following disclaimer in the documentation and/or other materials
- *    provided with the distribution.
- *
- * 3. Neither the name of the copyright holder nor the names of its contributors may be used
- *    to endorse or promote products derived from this software without specific prior written
- *    permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
- * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
- * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
- * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
- * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
- * OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
- * OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
- * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
+// Copyright (c) 2024 Huawei Device Co., Ltd. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import { inject, injectable } from 'inversify';
 import { AbilityManager } from '../common/AbilityManager';
@@ -44,10 +19,6 @@ const TAG: string = 'Cursor';
 export class CursorAdapter extends BaseAdapter {
   private abilityManager: AbilityManager;
   private systemFloatingWindowManager : SystemFloatingWindowManager;
-  // Last custom-cursor pixelMap per window: a new cursor must release the
-  // previous one or every hover over a cursor-styled element leaks a
-  // pixel map for the whole session.
-  private cursorPixelMaps: Map<number, image.PixelMap> = new Map();
 
   constructor(
     @inject(AbilityManager) abilityManager: AbilityManager,
@@ -104,35 +75,22 @@ export class CursorAdapter extends BaseAdapter {
     image.createPixelMap(buff, opts)
       .then((cursorImage: image.PixelMap) => {
         let window = this.getWindow(id);
-        if (!window) {
-          // Nothing will consume the map - release it now instead of leaking.
-          cursorImage.release();
-          return;
-        }
-        let windowId = window.getWindowProperties().id;
-        let previous = this.cursorPixelMaps.get(windowId);
-        this.cursorPixelMaps.set(windowId, cursorImage);
-        if (previous && previous !== cursorImage) {
-          // The system switched this window to the new cursor; the old map
-          // is no longer referenced by us and the cursor already moved on.
-          previous.release();
-        }
-        if (deviceInfo.sdkApiVersion >= 15) {
-          let cuisor: pointer.CustomCursor = {
-            pixelMap: cursorImage,
-            focusX: hotspotX,
-            focusY: hotspotY
+        if (window) {
+          let windowId = window.getWindowProperties().id;
+          if (deviceInfo.sdkApiVersion >= 15) {
+            let cuisor: pointer.CustomCursor = {
+              pixelMap: cursorImage,
+              focusX: hotspotX,
+              focusY: hotspotY
+            }
+            pointer.setCustomCursor(windowId, cuisor, { followSystem: false })
+              .catch((error: BusinessError) => {
+                LogUtil.error(TAG, "Failed to set setCustomCursor. Cause: " + JSON.stringify(error));
+              });
+          } else {
+            pointer.setCustomCursorSync(windowId, cursorImage, hotspotX, hotspotY);
           }
-          pointer.setCustomCursor(windowId, cuisor, { followSystem: false })
-            .catch((error: BusinessError) => {
-              LogUtil.error(TAG, "Failed to set setCustomCursor. Cause: " + JSON.stringify(error));
-            });
-        } else {
-          pointer.setCustomCursorSync(windowId, cursorImage, hotspotX, hotspotY);
         }
-      })
-      .catch((error: BusinessError) => {
-        LogUtil.error(TAG, "Failed to create pixel map. Cause: " + JSON.stringify(error));
       });
   }
 }

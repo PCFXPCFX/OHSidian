@@ -140,3 +140,28 @@ OHSidian 独有（必须迁移）：`CloudSyncAdapter`、`PasteBoardApadter`、`
   spike 壳 HAP、测试 payload 与证据位于 `.dsh-tmp/electron-ohos/`（未入库）。
 - Phase 1 第一批：以 v40 壳为基替换 `electron/libs/arm64-v8a` 三 so + Chromium 资源族，保留 pandoc/字体/vulkan/asar 负载；
   同步把 v40 壳的 `requestPermissions` ACL 差异、`account_quick_login` HAR、`web_engine/childProcess` 模块边界纳入 L2-g。
+
+## 9. Phase 1 里程碑：v40.0.1 基座分支可启动（2026-12-09）
+
+分支：`rebase/electron-oh40`（从 2.3.0/rev220 切出，`main` 不动）。
+
+**已完成（L1 基座替换 + 壳初始化）**
+
+- `electron/libs/arm64-v8a/`：换成 v40 三件套（libelectron 186,990,528 / libadapter 7,807,136 / libffmpeg 2,206,464）；
+  旧基座的 `libextractor.so`、`libc++_shared.so` 移除（v40 不再需要）。
+- `web_engine/`：整模块换成 v40 上游壳（NodeHandle 组件、49 adapter/48 binding），保留 OHSidian 资产：
+  `resfile/resources/app`（Obsidian asar 负载）、`pandoc/`、`style_font_config.json`；Chromium 资源族
+  （`icudtl.dat`/`*.pak`/`snapshot`/`locales`/`vulkan`）随 v40 包替换。
+- 工程接线：新增 `account_quick_login` 模块（v40 壳依赖）；`build-profile.example.json5` 增加该模块；
+  按本机 debug profile 过滤 6 个本机不可授予的 ACL 权限（与 Phase 0 spike 同法，CI 正式签名时需恢复/申请）。
+- 构建：DevEco SDK 26 下 **BUILD SUCCESSFUL**（注意：v40 上游 ArkTS 代码在 `buildMode=debug` 下会因
+  `arkts-no-classes-as-obj` 报错，默认 release 构建仅为 warning——这是迁移期与 SDK 26 兼容的已知约束，
+  L2 合并时应对齐或加 lint 豁免）。HAP 268,952,423 B。
+
+**真机验证（MatePad Air / API 26）**：签名安装成功、EntryAbility 拉起，
+**OHSidian 的 Obsidian 负载在 v40.0.1 引擎上正常显示**（见截图；视频标签为此前会话遗留）。
+
+![Phase 1: v40 基座启动 Obsidian](images/electron-upgrade/phase1-v40-base-obsidian.jpg)
+
+**下一步（L2）**：以 v40 壳为基，把 98 文件/13.8k 行的 OHSidian 定制合并回来（窗口族 NodeHandle 挂接、
+touch-mode 补丁、NativeVideoOverlay、IME、弹窗接管等），并按 §7 的 D16–D20 逐项回归。

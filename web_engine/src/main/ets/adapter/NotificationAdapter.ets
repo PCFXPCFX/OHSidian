@@ -1,31 +1,6 @@
-/*
- * Copyright (c) 2023-2025 Haitai FangYuan Co., Ltd.
- * Redistribution and use in source and binary forms, with or without modification,
- * are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice, this list of
- *    conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice, this list
- *    of conditions and the following disclaimer in the documentation and/or other materials
- *    provided with the distribution.
- *
- * 3. Neither the name of the copyright holder nor the names of its contributors may be used
- *    to endorse or promote products derived from this software without specific prior written
- *    permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
- * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
- * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
- * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
- * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
- * OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
- * OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
- * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
+// Copyright (c) 2024 Huawei Device Co., Ltd. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import common from '@ohos.app.ability.common';
 import { inject, injectable } from 'inversify';
@@ -39,6 +14,7 @@ import LogUtil from '../utils/LogUtil';
 import LogMethod from '../common/LogDecorator';
 import { NotificationAdapterRequest, NotificationAdapterImage, NotificationAdapterButton } from '../interface/CommonInterface'
 import { ContextAdapter } from './ContextAdapter';
+import { deviceInfo } from '@kit.BasicServicesKit';
 
 const TAG: string = 'Notification';
 const GROUP_NAME: string = 'chromeJSNotificationGroup';
@@ -50,8 +26,6 @@ const CLICK_WANT_AGENT_REQUEST_CODE: number = 100;
 const CLICK_EVENT: string = 'chrome.notification.click';
 const CLOSE_EVENT: string = 'chrome.notification.close';
 const BUTTON_CLICK_EVENT: string = 'chrome.notification.button.click';
-const NOTIFICATION_LIST: NotificationAdapterRequest[] = [];
-const NOTIFICATION_ERROR_CODE_DISABLED: number = 1600004;
 
 @injectable()
 export class NotificationAdapter extends BaseAdapter {
@@ -75,25 +49,12 @@ export class NotificationAdapter extends BaseAdapter {
   @LogMethod
   async sendNotification(request: NotificationAdapterRequest) {
     this.checkNotificationAuthorization(async (grant) => {
-      if (!grant) {
-        LogUtil.error(TAG, 'Failed to grant notification permission');
-        return;
-      }
-      // Queue only after authorization: requests queued before it would be
-      // flushed stale once a later authorization succeeds.
-      NOTIFICATION_LIST.push(request);
-      while (NOTIFICATION_LIST.length > 0) {
-        const request = NOTIFICATION_LIST.shift();
-        if (!request) {
-          LogUtil.error(TAG, 'Failed to get notification request');
-          return;
-        }
-        try {
-          let notificationRequest = await this.createNotificationRequest(request);
-          await notificationManager.publish(notificationRequest);
-        } catch (err) {
-          LogUtil.error(TAG, `Failed to send notification: ${JSON.stringify(err)}`);
-        }
+      if (grant) {
+        let notificationRequest = await this.createNotificationRequest(request);
+        notificationManager.publish(notificationRequest)
+          .catch((error: Base.BusinessError) => {
+            LogUtil.error(TAG, `notification push failed :${JSON.stringify(error.message)}`);
+          });
       }
     })
   }
@@ -121,31 +82,6 @@ export class NotificationAdapter extends BaseAdapter {
     });
   }
 
-  @LogMethod
-  requestNotificationPermission() {
-    let activeContext = this.ctxAdapter.getActiveContext() as common.UIAbilityContext;
-    if (!activeContext) {
-      LogUtil.error(TAG, 'Failed to get active context');
-      return;
-    }
-    notificationManager.requestEnableNotification(activeContext)
-      .then(() => {})
-      .catch((err: Base.BusinessError) => {
-        LogUtil.error(TAG, `requestNotificationPermission fail: ${JSON.stringify(err)}`);
-      });
-  }
-
-  @LogMethod
-  checkNotificationEnabled(callback: (enabled: boolean) => void) { 
-    notificationManager.isNotificationEnabled()
-      .then((enable) => {
-        callback(enable);
-      }).catch((err: Base.BusinessError) => {
-        LogUtil.error(TAG, `isNotificationEnabled fail: ${JSON.stringify(err)}`);
-        callback(false);
-      });
-  }
-
   private checkNotificationAuthorization(callback: (grant: boolean)=>void) {
     notificationManager.isNotificationEnabled().then((enable) => {
       if (enable) {
@@ -160,13 +96,8 @@ export class NotificationAdapter extends BaseAdapter {
         notificationManager.requestEnableNotification(activeContext).then(() => {
           callback(true);
         }).catch((err: Base.BusinessError) => {
-          if (NOTIFICATION_ERROR_CODE_DISABLED == err.code) {
-            LogUtil.info(TAG, 'checkNotificationAuthorization success');
-            callback(true);
-          } else {
-            LogUtil.error(TAG, `requestEnableNotification fail: ${JSON.stringify(err)}`);
-            callback(false);
-          }
+          LogUtil.error(TAG, `requestEnableNotification fail: ${JSON.stringify(err)}`);
+          callback(false);
         })
       }
     }).catch((err: Base.BusinessError) => {
@@ -175,8 +106,9 @@ export class NotificationAdapter extends BaseAdapter {
     })
   }
 
+
   private async createNotificationRequest(
-    request: NotificationAdapterRequest): Promise<notificationManager.NotificationRequest> {
+        request: NotificationAdapterRequest): Promise<notificationManager.NotificationRequest> {
     let notificationRequest: notificationManager.NotificationRequest = {
       id: request.notificationId,
       content: {
@@ -184,6 +116,9 @@ export class NotificationAdapter extends BaseAdapter {
       },
       tapDismissed: false,
       groupName: GROUP_NAME,
+      notificationFlags: {
+        soundEnabled: 0
+      }
     };
     let normal: notificationManager.NotificationBasicContent = {
       title: request.title,
@@ -204,11 +139,22 @@ export class NotificationAdapter extends BaseAdapter {
       notificationRequest.deliveryTime = request.timestamp;
     }
     if (request.silent) {
-      notificationRequest.notificationSlotType =
-        notificationManager.SlotType.CONTENT_INFORMATION;
+      if (deviceInfo.sdkApiVersion < 23) {
+        notificationRequest.notificationSlotType =
+         notificationManager.SlotType.CONTENT_INFORMATION;
+      } else {
+        notificationRequest.notificationSlotType =
+          notificationManager.SlotType.SOCIAL_COMMUNICATION;
+      }
+      if (notificationRequest.notificationFlags) {
+        notificationRequest.notificationFlags.soundEnabled = 2;
+      }
     } else {
       notificationRequest.notificationSlotType =
         notificationManager.SlotType.SOCIAL_COMMUNICATION;
+      if (notificationRequest.notificationFlags) {
+        notificationRequest.notificationFlags.soundEnabled = 0;
+      }
     }
     await this.createWantAgent(request.notificationId, CLICK_EVENT, undefined)
       .then((data) => {
@@ -317,9 +263,9 @@ export class NotificationAdapter extends BaseAdapter {
       LogUtil.error(TAG, `Failed to create subscriber. Cause ${JSON.stringify(err)}`);
       return;
     }
-    if (data !== null) {
+    if (data) {
       this.customEventSubscriber = data;
-      commonEventManager.subscribe(this.customEventSubscriber,
+      commonEventManager.subscribe(data,
         (err, data) => this.subscribeCallBack(err, data));
     } else {
       LogUtil.error(TAG, `The envent subscriber does not exist`);

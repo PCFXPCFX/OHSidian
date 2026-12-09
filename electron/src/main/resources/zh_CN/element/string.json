@@ -10,23 +10,11 @@
     },
     {
       "name": "EntryAbility_label",
-      "value": "OHsidian"
+      "value": "Electron"
     },
     {
-      "name": "button_ok",
-      "value": "确认"
-    },
-    {
-      "name": "button_cancel",
-      "value": "取消"
-    },
-    {
-      "name": "StatusBarEntryAbility_desc",
-      "value": "应用状态栏"
-    },
-    {
-      "name": "StatusBarEntryAbility_label",
-      "value": "应用状态栏"
+      "name": "OpenNewWindow_label",
+      "value": "打开新的窗口"
     }
   ]
 }

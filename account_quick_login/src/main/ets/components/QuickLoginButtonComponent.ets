@@ -5,36 +5,139 @@ import { promptAction, router } from '@kit.ArkUI';
 import { connection } from '@kit.NetworkKit';
 import { authentication } from '@kit.AccountKit';
 import { util } from '@kit.ArkTS';
-import { ILoginInfo } from 'web_engine';
+import { common, ConfigurationConstant } from '@kit.AbilityKit';
 
+export interface QuickLoginProviderData {
+  provider: string;
+  resultVersion: number;
+  capabilityVersion: string;
+}
 
-const loginFailInfo: ILoginInfo = {
+export interface QuickLoginResult {
+  status: boolean;
+  resultSchemaVersion: number;
+  authCode: string;
+  unionId: string;
+  openId: string;
+  idToken: string;
+  anonymousPhone: string;
+  errorCode?: string;
+  errorMessage?: string;
+  providerData?: QuickLoginProviderData;
+}
+
+const loginFailInfo: QuickLoginResult = {
   status: false,
+  resultSchemaVersion: 1,
   authCode: '',
   unionId: '',
   openId: '',
   idToken: '',
-  anonymousPhone: ''
+  anonymousPhone: '',
+  errorCode: 'LOGIN_CANCELLED',
+  errorMessage: 'The user cancelled quick login'
 };
 
 
 @Component
 export struct QuickLoginButtonComponent {
   // 获取登录信息的回调函数
-  loginCallback: (loginInfo: ILoginInfo) => void = (loginInfo: ILoginInfo) => {};
+  loginCallback: (loginInfo: QuickLoginResult) => void = (loginInfo: QuickLoginResult) => {};
+  accountUeaStateCallback: (active: boolean) => void = (active: boolean) => {};
+  ownerWindowId: number = -1;
+  appName: string = 'Quick Login Sample';
+  appDescription: string = '';
+  appIcon?: Resource;
 
   logTag: string = 'QuickLoginButtonComponent';
   domainId: number = 0x0000;
   // 第二步获取的匿名化手机号传到此处
-  @State quickLoginAnonymousPhone: string = 'not get anonymousPhone';
+  @State quickLoginAnonymousPhone: string = '';
+  @State preAuthenticationReady: boolean = false;
   // 是否勾选协议
   @State isSelected: boolean = false;
+  private terminalDispatched: boolean = false;
+  private preAuthenticationSettled: boolean = false;
+  private accountUeaActive: boolean = false;
+  private static PRE_AUTHENTICATION_TIMEOUT_MS: number = 5000;
   // 华为账号用户认证协议链接，此处仅为示例，实际开发过程中，出于可维护性、安全性等方面考虑，域名不建议硬编码在本地
   private static USER_AUTHENTICATION_PROTOCOL: string =
     'https://privacy.consumer.huawei.com/legal/id/authentication-terms.htm?code=CN&language=zh-CN';
+  // 由接入应用替换为自己的协议地址。为空时不会跳转到不可信或占位页面。
+  private static USER_SERVICE_PROTOCOL: string = '';
+  private static PRIVACY_PROTOCOL: string = '';
   private static USER_SERVICE_TAG = '用户服务协议';
   private static PRIVACY_TAG = '隐私协议';
   private static USER_AUTHENTICATION_TAG = '华为账号用户认证协议';
+
+  private logInfo(message: string): void {
+    hilog.info(this.domainId, this.logTag,
+      `[QuickLogin][ownerWindowId=${this.ownerWindowId}] ${message}`);
+  }
+
+  private logError(message: string): void {
+    hilog.error(this.domainId, this.logTag,
+      `[QuickLogin][ownerWindowId=${this.ownerWindowId}] ${message}`);
+  }
+
+  private setAccountUeaActive(active: boolean, phase: string): void {
+    if (this.accountUeaActive === active) {
+      return;
+    }
+    this.accountUeaActive = active;
+    this.logInfo(`Account Kit UEA state changed, active=${active}, phase=${phase}`);
+    this.accountUeaStateCallback(active);
+  }
+
+  private makeFailure(errorCode: string, errorMessage: string): QuickLoginResult {
+    return {
+      status: false,
+      resultSchemaVersion: 1,
+      authCode: '',
+      unionId: '',
+      openId: '',
+      idToken: '',
+      anonymousPhone: '',
+      errorCode: errorCode,
+      errorMessage: errorMessage
+    };
+  }
+
+  private dispatchTerminal(loginInfo: QuickLoginResult, phase: string): void {
+    if (this.terminalDispatched) {
+      this.logInfo(
+        `duplicate terminal result ignored, phase=${phase}, status=${loginInfo.status}, ` +
+        `errorCode=${loginInfo.errorCode ?? 'none'}`);
+      return;
+    }
+    this.terminalDispatched = true;
+    this.setAccountUeaActive(false, `${phase}-terminal`);
+    if (!this.preAuthenticationReady) {
+      this.preAuthenticationSettled = true;
+    }
+    this.controller.setEnabled(false);
+    this.logInfo(
+      `terminal result dispatched, phase=${phase}, status=${loginInfo.status}, ` +
+      `errorCode=${loginInfo.errorCode ?? 'none'}`);
+    this.loginCallback(loginInfo);
+  }
+
+  private dispatchFailure(errorCode: string, errorMessage: string, phase: string): void {
+    this.dispatchTerminal(this.makeFailure(errorCode, errorMessage), phase);
+  }
+
+  private getUserFacingError(errorCode: number): string {
+    if (errorCode === ErrorCode.ERROR_CODE_NETWORK_ERROR) {
+      return '网络未连接，请检查网络设置后重试';
+    }
+    if (errorCode === ErrorCode.ERROR_CODE_LOGIN_OUT) {
+      return '当前设备未登录华为账号，请使用其他方式登录';
+    }
+    if (errorCode === ErrorCode.ERROR_CODE_NOT_SUPPORTED) {
+      return '当前账号或设备暂不支持华为账号一键登录';
+    }
+    return '一键登录暂不可用，请使用其他方式登录';
+  }
   // 定义LoginWithHuaweiIDButton展示的隐私文本，展示应用的用户服务协议、隐私协议和华为账号用户认证协议
   privacyText: loginComponentManager.PrivacyText[] = [{
     text: '已阅读并同意',
@@ -72,36 +175,49 @@ export struct QuickLoginButtonComponent {
       })
       .onClickEvent((error: BusinessError, clickEvent: loginComponentManager.ClickEvent) => {
         if (error) {
-          this.dealAllError(error);
+          this.setAccountUeaActive(false, 'login-button-click-error');
+          this.dealAllError(error, 'login-button-click-event');
           return;
         }
-        hilog.info(this.domainId, this.logTag, `onClickEvent clickEvent: ${clickEvent}`);
+        this.logInfo(`login button click event received, clickEvent=${clickEvent}`);
+        this.setAccountUeaActive(true, 'login-button-click');
+        this.controller.setEnabled(false);
       });
   agreementDialog: CustomDialogController = new CustomDialogController({
     builder: AgreementDialog({
       privacyText: this.privacyText,
       cancel: () => {
+        this.logInfo('agreement dialog cancelled');
         this.agreementDialog.close();
         this.controller.setAgreementStatus(loginComponentManager.AgreementStatus.NOT_ACCEPTED);
+        this.dispatchFailure('LOGIN_CANCELLED', 'The user declined the login agreements',
+          'agreement-dialog-cancel');
       },
       confirm: () => {
+        this.logInfo('agreement dialog confirmed; invoking continueLogin');
         this.agreementDialog.close();
         this.isSelected = true;
         this.controller.setAgreementStatus(loginComponentManager.AgreementStatus.ACCEPTED);
         // 调用此方法，同意协议与登录一并完成，无需再次点击登录按钮
+        this.setAccountUeaActive(true, 'agreement-continue-login');
         this.controller.continueLogin((error: BusinessError) => {
           if (error) {
-            hilog.error(this.domainId, this.logTag,
-              `Failed to login with agreementDialog. errCode is ${error.code}, errMessage is ${error.message}`);
+            this.setAccountUeaActive(false, 'agreement-continue-login-error');
+            this.logError(
+              `continueLogin failed, errorCode=${error.code}, errorMessage=${error.message}`);
+            this.showToast(this.getUserFacingError(error.code));
+            this.dispatchFailure(error.code.toString(), error.message, 'agreement-continue-login');
           } else {
-            hilog.info(this.domainId, this.logTag,
-              'Succeeded in clicking agreementDialog continueLogin.');
+            this.logInfo('continueLogin request accepted; waiting for Account Kit credential callback');
           }
         });
       },
-      clickHyperlinkText: () => {
+      clickHyperlinkText: (tag: string) => {
         this.agreementDialog.close();
-        this.jumpToPrivacyWebView();
+        // The dialog is closed while the protocol page is shown. Re-enable the
+        // button so the user can resume login after navigating back.
+        this.controller.setEnabled(true);
+        this.openProtocol(tag);
       }
     }),
     autoCancel: false,
@@ -110,44 +226,94 @@ export struct QuickLoginButtonComponent {
 
   // 传递页面渲染所需的数据，如匿名手机号等
   aboutToAppear(): void {
+    this.logInfo('component appeared; starting anonymous-phone pre-authentication');
     this.getQuickLoginAnonymousPhone();
   }
 
-  getQuickLoginAnonymousPhone() {
+  aboutToDisappear(): void {
+    // The host hides this dialog while Account Kit owns the foreground UI.
+    // Keep the interaction state until Account Kit returns its credential or error callback.
+    this.logInfo(`component disappeared, accountUeaActive=${this.accountUeaActive}`);
+  }
+
+  getQuickLoginAnonymousPhone(): void {
     // 创建授权请求，并设置参数
     const authRequest = new authentication.HuaweiIDProvider().createAuthorizationWithHuaweiIDRequest();
     // 获取匿名手机号需传quickLoginAnonymousPhone这个scope，传参之前需要先申请“华为账号一键登录”权限
     authRequest.scopes = ['quickLoginAnonymousPhone'];
     // 用于防跨站点请求伪造
-    authRequest.state = util.generateRandomUUID();
+    const requestState: string = util.generateRandomUUID();
+    authRequest.state = requestState;
     // 一键登录场景该参数必须设置为false
     authRequest.forceAuthorization = false;
     const controller = new authentication.AuthenticationController();
+    this.logInfo('pre-authentication executeRequest started, scope=quickLoginAnonymousPhone');
+    this.setAccountUeaActive(true, 'pre-authentication');
+    const timeoutId: number = setTimeout(() => {
+      if (this.preAuthenticationSettled) {
+        return;
+      }
+      this.preAuthenticationSettled = true;
+      this.setAccountUeaActive(false, 'pre-authentication-timeout');
+      this.logError(
+        `pre-authentication timed out after ${QuickLoginButtonComponent.PRE_AUTHENTICATION_TIMEOUT_MS}ms`);
+      this.dispatchFailure('PREAUTH_TIMEOUT',
+        'Huawei quick login pre-authentication timed out', 'anonymous-phone-pre-authentication-timeout');
+    }, QuickLoginButtonComponent.PRE_AUTHENTICATION_TIMEOUT_MS);
     try {
       controller.executeRequest(authRequest).then((response: authentication.AuthorizationWithHuaweiIDResponse) => {
-        // 防 CSRF:回读 state 与请求时比对(部分系统版本可能不下发 state,此时跳过)
-        if (response.state !== undefined && response.state !== authRequest.state) {
-          hilog.error(this.domainId, this.logTag, 'Authentication state mismatch, dropping response.');
+        this.setAccountUeaActive(false, 'pre-authentication-success');
+        if (this.preAuthenticationSettled) {
+          this.logInfo('late pre-authentication success ignored');
+          return;
+        }
+        this.preAuthenticationSettled = true;
+        clearTimeout(timeoutId);
+        if (response.state !== requestState) {
+          this.logError('pre-authentication state mismatch');
+          this.dispatchFailure('PREAUTH_STATE_MISMATCH',
+            'Huawei quick login pre-authentication state mismatch',
+            'anonymous-phone-pre-authentication-state');
           return;
         }
         // 获取到UnionID、OpenID、匿名手机号
         const unionID = response.data?.unionID;
         const openID = response.data?.openID;
+        const authorizationCode = response.data?.authorizationCode;
         const anonymousPhone = response.data?.extraInfo?.quickLoginAnonymousPhone as string;
+        this.logInfo(
+          `pre-authentication callback received, unionIdPresent=${unionID !== undefined && unionID !== null}, ` +
+          `openIdPresent=${openID !== undefined && openID !== null}, ` +
+          `authCodePresent=${authorizationCode !== undefined && authorizationCode !== null}, ` +
+          `anonymousPhonePresent=${!!anonymousPhone}`);
         if (anonymousPhone) {
-          hilog.info(this.domainId, this.logTag, 'Succeeded in authentication.');
-          const quickLoginAnonymousPhone: string = anonymousPhone;
-          // 获取到手机号
-          this.quickLoginAnonymousPhone = quickLoginAnonymousPhone;
+          this.quickLoginAnonymousPhone = anonymousPhone;
+          this.preAuthenticationReady = true;
+          this.logInfo('pre-authentication completed; quick login UI is now available');
           return;
         }
-        hilog.info(this.domainId, this.logTag, 'Succeeded in authentication. AnonymousPhone is empty.');
-        // 未获取到匿名手机号需要跳转到应用自定义的登录页面
+        this.logInfo('pre-authentication succeeded but anonymous phone is empty; requesting alternative login');
+        this.dispatchFailure('ANONYMOUS_PHONE_UNAVAILABLE',
+          'Huawei Account Kit did not return an anonymous phone number',
+          'anonymous-phone-pre-authentication-empty');
       }).catch((error: BusinessError) => {
-        this.dealAllError(error);
+        this.setAccountUeaActive(false, 'pre-authentication-failure');
+        if (this.preAuthenticationSettled) {
+          this.logInfo(`late pre-authentication failure ignored, errorCode=${error.code}`);
+          return;
+        }
+        this.preAuthenticationSettled = true;
+        clearTimeout(timeoutId);
+        this.dealAllError(error, 'anonymous-phone-pre-authentication');
       })
     } catch (error) {
-      this.dealAllError(error);
+      this.setAccountUeaActive(false, 'pre-authentication-sync-failure');
+      if (this.preAuthenticationSettled) {
+        return;
+      }
+      this.preAuthenticationSettled = true;
+      clearTimeout(timeoutId);
+      this.dealAllError(error as BusinessError, 'anonymous-phone-pre-authentication-sync');
     }
   }
 
@@ -166,7 +332,7 @@ export struct QuickLoginButtonComponent {
   }
 
   // 跳转华为账号用户认证协议页,该页面需在工程main_pages.json文件配置
-  jumpToPrivacyWebView() {
+  jumpToPrivacyWebView(url: string = QuickLoginButtonComponent.USER_AUTHENTICATION_PROTOCOL) {
     try {
       // 需在module.json5中配置“ohos.permission.GET_NETWORK_INFO”权限
       const checkNetConn = connection.hasDefaultNetSync();
@@ -179,12 +345,18 @@ export struct QuickLoginButtonComponent {
       const code = error.code as string;
       hilog.error(0x0000, 'testTag', `Failed to hasDefaultNetSync, errCode is ${code}, errMessage is ${message}`);
     }
+    let targetUrl: string = url;
+    const context = getContext(this) as common.UIAbilityContext;
+    if (targetUrl === QuickLoginButtonComponent.USER_AUTHENTICATION_PROTOCOL &&
+      context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK) {
+      targetUrl = `${targetUrl}&bgmode=black`;
+    }
     router.pushUrl({
       // 需在module.json5配置“ohos.permission.INTERNET”网络权限
       url: 'pages/WebPage',
       params: {
         isFromDialog: true,
-        url: QuickLoginButtonComponent.USER_AUTHENTICATION_PROTOCOL,
+        url: targetUrl,
       }
     }, (err) => {
       if (err) {
@@ -194,11 +366,32 @@ export struct QuickLoginButtonComponent {
     });
   }
 
+  private openProtocol(tag: string): void {
+    let url: string = '';
+    if (tag === QuickLoginButtonComponent.USER_SERVICE_TAG) {
+      url = QuickLoginButtonComponent.USER_SERVICE_PROTOCOL;
+    } else if (tag === QuickLoginButtonComponent.PRIVACY_TAG) {
+      url = QuickLoginButtonComponent.PRIVACY_PROTOCOL;
+    } else if (tag === QuickLoginButtonComponent.USER_AUTHENTICATION_TAG) {
+      url = QuickLoginButtonComponent.USER_AUTHENTICATION_PROTOCOL;
+    }
+    if (!url) {
+      this.logError(`protocol URL is not configured, tag=${tag}`);
+      this.showToast('应用协议地址未配置');
+      return;
+    }
+    this.jumpToPrivacyWebView(url);
+  }
+
   handleLoginWithHuaweiIDButton(error: BusinessError | undefined,
     response: loginComponentManager.HuaweiIDCredential) {
+    this.setAccountUeaActive(false, 'credential-callback');
+    this.logInfo(
+      `credential callback entered, hasError=${!!error}, responsePresent=${!!response}, ` +
+      `agreementSelected=${this.isSelected}`);
     if (error) {
-      hilog.error(this.domainId, this.logTag,
-        `Failed to login with LoginWithHuaweiIDButton. errCode is ${error.code}, errMessage is ${error.message}`);
+      this.logError(
+        `credential callback failed, errorCode=${error.code}, errorMessage=${error.message}`);
       if (error.code === ErrorCode.ERROR_CODE_NETWORK_ERROR) {
         AlertDialog.show(
           {
@@ -215,7 +408,9 @@ export struct QuickLoginButtonComponent {
         );
       } else if (error.code === ErrorCode.ERROR_CODE_AGREEMENT_STATUS_NOT_ACCEPTED) {
         // 未同意协议，弹出协议弹框，推荐使用该回调方式
+        this.logInfo('agreement is not accepted; opening agreement dialog and keeping request pending');
         this.agreementDialog.open();
+        return;
       } else if (error.code === ErrorCode.ERROR_CODE_LOGIN_OUT) {
         // 华为账号未登录提示
         this.showToast("华为账号未登录，请重试");
@@ -229,35 +424,59 @@ export struct QuickLoginButtonComponent {
         // 其他提示系统或服务异常
         this.showToast('服务或网络异常，请稍后重试');
       }
+      this.dispatchFailure(error.code.toString(), error.message, 'credential-callback');
       return;
     }
     try {
       if (this.isSelected) {
         if (response) {
-          hilog.info(this.domainId, this.logTag, 'Succeeded in clicking LoginWithHuaweiIDButton.');
           // 开发者根据实际业务情况使用以下信息
           const authCode = response.authorizationCode;
           const openID = response.openID;
           const unionID = response.unionID;
           const idToken = response.idToken;
+          this.logInfo(
+            `credential callback succeeded, authCodePresent=${!!authCode}, openIdPresent=${!!openID}, ` +
+            `unionIdPresent=${!!unionID}, idTokenPresent=${!!idToken}, ` +
+            `anonymousPhonePreAuthPresent=${!!this.quickLoginAnonymousPhone}`);
+
+          if (!authCode) {
+            this.logError('credential callback did not contain an authorization code');
+            this.dispatchFailure('AUTHORIZATION_CODE_MISSING',
+              'Huawei Account Kit did not return an authorization code', 'credential-callback-validation');
+            return;
+          }
 
           // 回传数据给 electron
-          const loginInfo: ILoginInfo = {
+          const loginInfo: QuickLoginResult = {
             status: true,
+            resultSchemaVersion: 1,
             authCode: authCode ? authCode.toString() : '',
             unionId: unionID ? unionID.toString() : '',
             openId: openID ? openID.toString() : '',
             idToken: idToken ? idToken.toString() : '',
-            anonymousPhone: this.quickLoginAnonymousPhone.toString()
+            anonymousPhone: this.quickLoginAnonymousPhone.toString(),
+            // This nested field intentionally demonstrates that Account Kit can
+            // extend its ArkTS result without changing the C++/Electron bridge.
+            providerData: {
+              provider: 'HuaweiAccountKit',
+              resultVersion: 1,
+              capabilityVersion: '1.0.0'
+            }
           };
-          this.loginCallback(loginInfo);
+          this.dispatchTerminal(loginInfo, 'credential-callback');
+        } else {
+          this.logError('credential callback returned no error and no response');
+          this.dispatchFailure('EMPTY_CREDENTIAL_RESPONSE',
+            'Huawei Account Kit returned an empty credential response', 'credential-callback-empty');
         }
       } else {
+        this.logInfo('credential callback arrived before agreement acceptance; opening agreement dialog');
         this.agreementDialog.open();
       }
     } catch (err) {
-      hilog.error(this.domainId, this.logTag,
-        `Failed to login with LoginWithHuaweiIDButton, errCode: ${err.code}, errMessage: ${err.message}`);
+      this.logError(
+        `credential processing failed, errorCode=${err.code}, errorMessage=${err.message}`);
       AlertDialog.show(
         {
           message: '服务或网络异常，请稍后重试',
@@ -271,19 +490,29 @@ export struct QuickLoginButtonComponent {
           }
         }
       );
+      this.dispatchFailure(
+        err.code ? err.code.toString() : 'LOGIN_FAILED',
+        err.message ? err.message : 'Quick login failed',
+        'credential-processing');
     }
   }
 
   // 错误处理
-  dealAllError(error: BusinessError): void {
-    hilog.error(this.domainId, this.logTag,
-      `Failed to login, errorCode is ${error.code}, errorMessage is ${error.message}`);
+  dealAllError(error: BusinessError, phase: string = 'unknown'): void {
+    const errorCode: string = error?.code !== undefined ? error.code.toString() : 'LOGIN_FAILED';
+    const errorMessage: string = error?.message ? error.message : 'Huawei quick login failed';
+    this.logError(`${phase} failed, errorCode=${errorCode}, errorMessage=${errorMessage}`);
+    if (error?.code !== undefined) {
+      this.showToast(this.getUserFacingError(error.code));
+    }
+    this.dispatchFailure(errorCode, errorMessage, phase);
   }
 
   build() {
     Scroll() {
       Column() {
-        Column() {
+        if (this.preAuthenticationReady) {
+          Column() {
           Column() {
             Button({ type: ButtonType.Normal }) {
               Image($r('sys.media.ohos_ic_compnent_titlebar_back'))
@@ -304,23 +533,20 @@ export struct QuickLoginButtonComponent {
             .height(40)
             .onClick(() => {
               // 手动关闭登录页面
-              this.loginCallback(loginFailInfo);
+              this.logInfo('title-bar back clicked; dispatching LOGIN_CANCELLED');
+              this.dispatchTerminal(loginFailInfo, 'title-bar-back');
             })
           }.width('100%').margin({ top: 16, })
           Column() {
-            Image($r('app.media.app_icon'))
-              .width(48)
-              .height(48)
-              .draggable(false)
-              .copyOption(CopyOptions.None)
-              .onComplete(() => {
-                hilog.info(this.domainId, this.logTag, 'appIcon loading success.');
-              })
-              .onError(() => {
-                hilog.error(this.domainId, this.logTag, 'appIcon loading fail.');
-              })
+            if (this.appIcon) {
+              Image(this.appIcon)
+                .width(48)
+                .height(48)
+                .draggable(false)
+                .copyOption(CopyOptions.None)
+            }
 
-            Text($r('app.string.app_name'))
+            Text(this.appName)
               .fontFamily($r('sys.string.ohos_id_text_font_family_medium'))
               .fontWeight(FontWeight.Medium)
               .fontWeight(FontWeight.Bold)
@@ -333,7 +559,7 @@ export struct QuickLoginButtonComponent {
                 top: 12,
               })
 
-            Text('应用描述')
+            Text(this.appDescription)
               .fontSize($r('sys.float.ohos_id_text_size_body2'))
               .fontColor($r('sys.color.ohos_id_color_text_secondary'))
               .fontFamily($r('sys.string.ohos_id_text_font_family_regular'))
@@ -427,7 +653,9 @@ export struct QuickLoginButtonComponent {
             .width('100%')
             .onClick(() => {
               // 跳转到应用自定义的登录页面
-              hilog.info(this.domainId, this.logTag, 'click optionalLoginButton.');
+              this.logInfo('alternative login clicked');
+              this.dispatchFailure('ALTERNATIVE_LOGIN_REQUESTED',
+                'The user requested another login method', 'alternative-login');
             })
           }.margin({ top: 16 })
         }.width('100%')
@@ -473,10 +701,7 @@ export struct QuickLoginButtonComponent {
                     .onClick(() => {
                       // 应用需要根据item.tag实现协议页面的跳转逻辑
                       hilog.info(this.domainId, this.logTag, `click privacy text tag: ${item.tag}`);
-                      // 华为账号用户认证协议
-                      if (item.tag === QuickLoginButtonComponent.USER_AUTHENTICATION_TAG) {
-                        this.jumpToPrivacyWebView();
-                      }
+                      this.openProtocol(item.tag ?? '');
                     })
                 }
               }, (item: loginComponentManager.PrivacyText) => item.text.toString())
@@ -492,6 +717,28 @@ export struct QuickLoginButtonComponent {
           top:16,
           bottom: 16
         })
+        } else {
+          Column() {
+            LoadingProgress()
+              .width(40)
+              .height(40)
+              .color($r('sys.color.ohos_id_color_text_primary_activated'))
+            Text('正在获取华为账号绑定号码…')
+              .fontSize($r('sys.float.ohos_id_text_size_body1'))
+              .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+              .margin({ top: 16 })
+            Button('取消', { type: ButtonType.Capsule })
+              .margin({ top: 24 })
+              .onClick(() => {
+                this.dispatchFailure('LOGIN_CANCELLED',
+                  'The user cancelled quick login during pre-authentication',
+                  'pre-authentication-cancel');
+              })
+          }
+          .justifyContent(FlexAlign.Center)
+          .height('100%')
+          .width('100%')
+        }
       }
       .justifyContent(FlexAlign.SpaceBetween)
       .constraintSize({ minHeight: '100%' })
@@ -514,10 +761,9 @@ export struct AgreementDialog {
   };
   confirm: () => void = () => {
   };
-  clickHyperlinkText: () => void = () => {
+  clickHyperlinkText: (tag: string) => void = (tag: string) => {
   };
   privacyText: loginComponentManager.PrivacyText[] = [];
-  private static USER_AUTHENTICATION_TAG = '华为账号用户认证协议';
 
   build() {
     Column() {
@@ -560,11 +806,7 @@ export struct AgreementDialog {
                 .onClick(() => {
                   // 应用需要根据item.tag实现协议页面的跳转逻辑
                   hilog.info(this.domainId, this.logTag, `click privacy text tag: ${item.tag}`);
-                  // 华为账号用户认证协议
-                  if (item.tag === AgreementDialog.USER_AUTHENTICATION_TAG) {
-                    hilog.info(this.domainId, this.logTag, 'AgreementDialog click.');
-                    this.clickHyperlinkText();
-                  }
+                  this.clickHyperlinkText(item.tag ?? '');
                 })
             }
           }, (item: loginComponentManager.PrivacyText) => item.text.toString())
@@ -639,5 +881,17 @@ export enum ErrorCode {
   // 用户未同意用户协议
   ERROR_CODE_AGREEMENT_STATUS_NOT_ACCEPTED = 1005300001,
   // 参数错误
-  ERROR_CODE_PARAMETER_ERROR = 401
+  ERROR_CODE_PARAMETER_ERROR = 401,
+  // 内部错误
+  ERROR_CODE_INTERNAL_ERROR = 1001502009,
+  // 应用指纹证书校验失败
+  ERROR_CODE_FINGERPRINT_ERROR = 1001500001,
+  // 重复请求
+  ERROR_CODE_REQUEST_REFUSE = 1001500002,
+  // 应用未申请scopes或permissions权限
+  ERROR_CODE_PERMISSION_NOT_APPLIED = 1001502014,
+  // 系统服务异常
+  ERROR_CODE_SYSTEM_SERVICE = 12300001,
+  // 用户取消
+  ERROR_CODE_USER_CANCEL = 1001502012
 }

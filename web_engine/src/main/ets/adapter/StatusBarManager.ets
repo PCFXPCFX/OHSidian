@@ -1,31 +1,6 @@
-/*
- * Copyright (c) 2023-2025 Haitai FangYuan Co., Ltd.
- * Redistribution and use in source and binary forms, with or without modification,
- * are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice, this list of
- *    conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice, this list
- *    of conditions and the following disclaimer in the documentation and/or other materials
- *    provided with the distribution.
- *
- * 3. Neither the name of the copyright holder nor the names of its contributors may be used
- *    to endorse or promote products derived from this software without specific prior written
- *    permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
- * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
- * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
- * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
- * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
- * OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
- * OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
- * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
+// Copyright (c) 2024 Huawei Device Co., Ltd. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import { injectable, inject } from 'inversify';
 import { image } from '@kit.ImageKit';
@@ -37,6 +12,7 @@ import LogUtil from '../utils/LogUtil';
 import LogMethod from '../common/LogDecorator';
 import emitter from '@ohos.events.emitter';
 import { ContextAdapter } from './ContextAdapter';
+import { deviceInfo } from '@kit.BasicServicesKit';
 
 const TAG: string = 'statusBar';
 const TRAY_IMAGE_EDITABLE: boolean = false;
@@ -66,7 +42,6 @@ interface MenuRawData {
 
 @injectable()
 export class StatusBarManagerAdapter extends BaseAdapter {
-  private TOOLTIPS: string = '';
   private TITLE: string = '';
   private isCreated: boolean = false;
   private quickOperationHeight: number = 100;
@@ -147,7 +122,13 @@ async SetImage(
 
   @LogMethod
   SetToolTips(tooltips: string) {
-    this.TOOLTIPS = tooltips;
+    try {
+      if (deviceInfo.sdkApiVersion >= 22) {
+        statusBarManager.updateStatusBarHoverTips(this.ctxAdapter.getActiveContext(), tooltips);
+      }
+    } catch (error) {
+      LogUtil.error(TAG, `updateStatusBarHoverTips failed. error code: ${error.code}, error message: ${error.message}`);
+    }
   }
 
   @LogMethod
@@ -155,9 +136,12 @@ async SetImage(
     LogUtil.debug(TAG, `JS SetContextMenu:: ${menu_model}`);
     try {
       let menu_json: MenuRawData[] = JSON.parse(menu_model) as MenuRawData[];
+      menu_json.map((item: MenuRawData) => {
+        if (item.visible === false)
+          menu_json.splice(menu_json.indexOf(item), 1);
+      });
       const items: statusBarManager.StatusBarMenuItem[] = this.transformJsonToMenus(menu_json);
-      const modified_items: statusBarManager.StatusBarMenuItem[] = this.processData(items) as statusBarManager.StatusBarMenuItem[];
-      const menus: statusBarManager.StatusBarGroupMenu[] = [modified_items];
+      const menus: statusBarManager.StatusBarGroupMenu[] = this.processData(items) as statusBarManager.StatusBarGroupMenu[];
       try {
         statusBarManager.updateStatusBarMenu(this.ctxAdapter.getActiveContext(), menus, () => {onCompleted && onCompleted(true)});
       } catch (err){
@@ -187,35 +171,40 @@ async SetImage(
       LogUtil.error(TAG, 'RemoveFromStatusBar Error: ' + err);
       onCompleted && onCompleted(false);
     } finally {
-      // The off() calls must never throw past this point: the renderer has
-      // already received onCompleted above, and a throw here produced a
-      // second, contradicting callback(false).
-      try {
-        statusBarManager.off('statusBarIconClick');
-        statusBarManager.off('rightMenuClick');
-      } catch (offErr) {
-        LogUtil.warn(TAG, 'statusBar off failed: ' + JSON.stringify(offErr));
-      }
+      statusBarManager.off('statusBarIconClick');
+      statusBarManager.off('rightMenuClick');
     }
   }
 
-  private recurse(items: MenuItem[] | undefined, isTopLevel: boolean = true): undefined | MenuItem[] {
+  private recurse(items: MenuItem[] | undefined, isTopLevel: boolean = true): undefined | statusBarManager.StatusBarGroupMenu[] {
     if (items === undefined) {
-      return items;
+      return undefined;
     }
+    let menus: statusBarManager.StatusBarGroupMenu[] = [];
+    let itemArray: MenuItem[] = [];
     items.map((item: MenuItem) => {
       if (!isTopLevel) {
         item.subTitle = item.title;
         item.title = undefined;
+      } else {
+        if (item.menuAction?.menuCode === '-1') {
+          menus.push(itemArray as statusBarManager.StatusBarMenuItem[]);
+          itemArray = [];
+        } else {
+          itemArray.push(item);
+        }
       }
       this.recurse(item.subMenu, false);
     });
-    return items;
+    if (itemArray.length > 0) {
+      menus.push(itemArray as statusBarManager.StatusBarMenuItem[]);
+    }
+    return menus;
   }
 
-  private processData(rawData: statusBarManager.StatusBarMenuItem[]) : MenuItem[] {
-    let modifiedData: MenuItem[]  = JSON.parse(JSON.stringify(rawData)) as MenuItem[];
-    return this.recurse(modifiedData) as MenuItem[];
+  private processData(rawData: statusBarManager.StatusBarMenuItem[]) : statusBarManager.StatusBarGroupMenu[] {
+    let modifiedData: MenuItem[] = JSON.parse(JSON.stringify(rawData)) as MenuItem[];
+    return this.recurse(modifiedData) as statusBarManager.StatusBarGroupMenu[];
   }
 
 

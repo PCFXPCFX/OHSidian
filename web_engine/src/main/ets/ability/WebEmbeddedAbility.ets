@@ -1,63 +1,38 @@
-/*
- * Copyright (c) 2023-2025 Haitai FangYuan Co., Ltd.
- * Redistribution and use in source and binary forms, with or without modification,
- * are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice, this list of
- *    conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice, this list
- *    of conditions and the following disclaimer in the documentation and/or other materials
- *    provided with the distribution.
- *
- * 3. Neither the name of the copyright holder nor the names of its contributors may be used
- *    to endorse or promote products derived from this software without specific prior written
- *    permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
- * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
- * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
- * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
- * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
- * OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
- * OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
- * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
+// Copyright (c) 2024 Huawei Device Co., Ltd. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import LogUtil from '../utils/LogUtil';
-import window from '@ohos.window';
+import uiExtension from '@ohos.arkui.uiExtension';
 import Want from '@ohos.app.ability.Want';
 import AbilityConstant from '@ohos.app.ability.AbilityConstant';
 import { NativeThemeAdapter } from '../adapter/NativeThemeAdapter';
 import { Configuration } from '@ohos.app.ability.Configuration';
 import Inject from '../common/InjectModule';
 import { WindowBound } from '../interface/CommonInterface';
-import { PermissionManagerAdapter } from '../adapter/PermissionManagerAdapter';
+import { DisplayAdapter } from  '../adapter/DisplayAdapter';
 import { UIExtensionContentSession } from '@kit.AbilityKit';
 import { JSON } from '@kit.ArkTS';
 import { AbilityManager } from '../common/AbilityManager';
 import { WebBaseExtensionAbility } from './WebBaseExtensionAbility';
-import { uiExtension } from '@kit.ArkUI';
+import { PermissionManagerAdapter } from '../adapter/PermissionManagerAdapter';
 
 const TAG: string = 'WebEmbeddedAbility';
 
 export class WebEmbeddedAbility extends WebBaseExtensionAbility {
   private static WINDOW_CLOSE: number = 1000;
   private abilityManager: AbilityManager | undefined = undefined;
+  private displayAdapter : DisplayAdapter | undefined = undefined;
   private nativeThemeAdapter: NativeThemeAdapter | undefined = undefined;
 
   onConfigurationUpdate(config: Configuration) {
-    if (config.colorMode !== undefined) {
-      this.nativeThemeAdapter?.setSystemNativeTheme(config.colorMode);
-    }
+    this.displayAdapter?.onSystemFontSizeChange(config.fontSizeScale);
   }
 
   onCreate(launchParam: AbilityConstant.LaunchParam) {
     this.abilityManager = Inject.get(AbilityManager);
     this.nativeThemeAdapter = Inject.get(NativeThemeAdapter);
+    this.displayAdapter = Inject.get(DisplayAdapter);
     Inject.get(PermissionManagerAdapter).initPermissions();
   }
 
@@ -83,8 +58,10 @@ export class WebEmbeddedAbility extends WebBaseExtensionAbility {
     }
 
     try {
-      windowProxy.on('rectChange', uiExtension.RectChangeReason.HOST_WINDOW_RECT_CHANGE, (option) => {
-        this.nativeContext.OnWindowSizeChange(this.xcomponentId, option.rect);
+      windowProxy.on("rectChange", uiExtension.RectChangeReason.HOST_WINDOW_RECT_CHANGE, (option) => {
+        if (option.reason === uiExtension.RectChangeReason.HOST_WINDOW_RECT_CHANGE) {
+          this.nativeContext.OnWindowSizeChange(this.xcomponentId, option.rect);
+        }
       });
     } catch (exception) {
       LogUtil.error(TAG,'Failed to listener for window rect changes: ' + JSON.stringify(exception));
@@ -95,6 +72,7 @@ export class WebEmbeddedAbility extends WebBaseExtensionAbility {
       'startUri': this.startUri,
       'session': session,
       'userData': this.userData,
+      'cmdArgs': this.cmdArgs,
     };
     let storage: LocalStorage = new LocalStorage(param);
     session.loadContent('pages/EmbeddedWindow', storage);
@@ -103,11 +81,6 @@ export class WebEmbeddedAbility extends WebBaseExtensionAbility {
   onSessionDestroy(session: UIExtensionContentSession) {
     LogUtil.info(TAG, `onSessionDestroy, id: ${this.xcomponentId}`);
     this.nativeContext.OnWindowEvent(this.xcomponentId, WebEmbeddedAbility.WINDOW_CLOSE);
-    // System-initiated teardown (e.g. the user swipes the session away in
-    // recents) does not go through closeWindow, so the proxy registration
-    // must be dropped here too - a stale entry blocks re-creating a session
-    // with the same id (addProxy dedup) and leaks the dead proxy.
-    this.abilityManager?.removeProxy(this.xcomponentId);
   }
 
   onForeground() {

@@ -1,42 +1,18 @@
-/*
- * Copyright (c) 2023-2025 Haitai FangYuan Co., Ltd.
- * Redistribution and use in source and binary forms, with or without modification,
- * are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice, this list of
- *    conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice, this list
- *    of conditions and the following disclaimer in the documentation and/or other materials
- *    provided with the distribution.
- *
- * 3. Neither the name of the copyright holder nor the names of its contributors may be used
- *    to endorse or promote products derived from this software without specific prior written
- *    permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
- * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
- * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
- * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
- * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
- * OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
- * OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
- * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
+// Copyright (c) 2024 Huawei Device Co., Ltd. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import LogUtil from '../utils/LogUtil';
 import window from '@ohos.window';
 import Want from '@ohos.app.ability.Want';
 import JsBindingUtils from '../utils/JsBindingUtils';
-import { NativeContext, WindowPreferences } from '../interface/CommonInterface';
+import { ChangeEventType, NativeContext } from '../interface/CommonInterface';
 import { CommandType, ConfigData, ContextType } from '../common/Constants';
 import CheckEmptyUtils from '../utils/CheckEmptyUtils';
 import { WebProxy } from '../interface/WebProxy';
 import { common, EmbeddedUIExtensionAbility, UIExtensionContentSession } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { CmdArgsHelper } from '../utils/CmdArgsHelper';
 
 const TAG: string = 'WebBaseExtensionAbility';
 
@@ -50,23 +26,12 @@ export class WebBaseExtensionAbility extends EmbeddedUIExtensionAbility implemen
   protected nativeContext: NativeContext =
     JsBindingUtils.getNativeContext(ContextType.kMainProcess);
   protected hideTitleBar: boolean = true;
-
-  // Electron
-  protected electronRelaunchArgs: string[] = [];
-  protected minimizable: boolean = !this.hideTitleBar;
-  protected maximizable: boolean = !this.hideTitleBar;
-  protected closable: boolean = !this.hideTitleBar;
-  protected alwaysOntop: boolean = false;
-  protected resizable: boolean = true;
-  protected isModal: boolean = false;
+  protected cmdArgs: Array<string> = [];
 
   private initParameters(want: Want) {
-    if (want && want.parameters) {
+    if (want.parameters) {
       if (want.parameters['xcomponentId'] !== undefined) {
         this.xcomponentId = want.parameters['xcomponentId'] as string;
-      }
-      if (want.parameters["hideTitleBar"] !== undefined) {
-        this.hideTitleBar = want.parameters['hideTitleBar'] as boolean;
       }
       if (want.parameters['hostModuleId'] !== undefined) {
         this.hostModuleId = want.parameters['hostModuleId'] as number;
@@ -77,25 +42,12 @@ export class WebBaseExtensionAbility extends EmbeddedUIExtensionAbility implemen
       if (want.parameters['userData'] !== undefined) {
         this.userData = want.parameters['userData'] as string;
       }
-      if (want.parameters['minimizable'] !== undefined) {
-        this.minimizable = want.parameters['minimizable'] as boolean;
-      }
-      if (want.parameters['maximizable'] !== undefined) {
-        this.maximizable = want.parameters['maximizable'] as boolean;
-      }
-      if (want.parameters['closable'] !== undefined) {
-        this.closable = want.parameters['closable'] as boolean;
-      }
-      if (want.parameters["electronRelaunchArgs"] !== undefined) {
-        (want.parameters["electronRelaunchArgs"] as string[]).forEach((arg: string) => {
-          this.electronRelaunchArgs.push(arg);
-        });
-        LogUtil.info(TAG, 'electronRelaunchArgs = ' + JSON.stringify(this.electronRelaunchArgs));
-      }
+      let args = want.parameters['cmdArgs'];
+      this.cmdArgs = CmdArgsHelper.getCmdArgs(args);
     }
 
-    if (want["uri"]) {
-      let storePath = want['uri'] as string;
+    if (want.uri) {
+      let storePath = want.uri as string;
       // convert storage path to uri
       this.startUri = storePath.replace("file://docs/", "file:///");
     }
@@ -140,9 +92,13 @@ export class WebBaseExtensionAbility extends EmbeddedUIExtensionAbility implemen
       });
   }
 
+  hideWindow() {
+    this.closeWindow();
+  }
+
   setWindowTitle(title:string) {}
 
-  createSubWindow(name: string): Promise<window.Window> {
+  createSubWindow(name: string, decorEnabled: boolean = false): Promise<window.Window> {
     return new Promise<window.Window>((resolve, reject) => {
       if (!this.session) {
         reject('Failed to get Session');
@@ -151,7 +107,7 @@ export class WebBaseExtensionAbility extends EmbeddedUIExtensionAbility implemen
       const windowProxy = this.session.getUIExtensionWindowProxy();
       const subWindowOpts: window.SubWindowOptions = {
         title: 'This is a subwindow',
-        decorEnabled: false
+        decorEnabled: decorEnabled
       };
       windowProxy?.createSubWindowWithOptions(name, subWindowOpts)
         .then((data: window.Window) => {
@@ -166,19 +122,15 @@ export class WebBaseExtensionAbility extends EmbeddedUIExtensionAbility implemen
     return -1;
   }
 
-  getWindowPreferences(): WindowPreferences {
-    return {
-      hideTitleBar: this.hideTitleBar,
-      maximizable: this.maximizable,
-      minimizable: this.minimizable,
-      closable: this.closable
-    };
+  isUIAbility(): boolean {
+    return false;
   }
 
-  setWindowPreferences(preferences: WindowPreferences) {
-    this.hideTitleBar = preferences.hideTitleBar;
-    this.maximizable = preferences.maximizable;
-    this.minimizable = preferences.minimizable;
-    this.closable = preferences.closable;
+  updateAvoidAreaStatus(isFullScreen: boolean) {}
+
+  setDeviceModeChangeEvent(deviceModeChangeEvent: ChangeEventType | undefined) {}
+
+  getAbilityId(): string {
+    return '';
   }
 };

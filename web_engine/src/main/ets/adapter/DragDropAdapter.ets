@@ -1,31 +1,6 @@
-/*
- * Copyright (c) 2023-2025 Haitai FangYuan Co., Ltd.
- * Redistribution and use in source and binary forms, with or without modification,
- * are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice, this list of
- *    conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice, this list
- *    of conditions and the following disclaimer in the documentation and/or other materials
- *    provided with the distribution.
- *
- * 3. Neither the name of the copyright holder nor the names of its contributors may be used
- *    to endorse or promote products derived from this software without specific prior written
- *    permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
- * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
- * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
- * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
- * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
- * OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
- * OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
- * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
+// Copyright (c) 2024 Huawei Device Co., Ltd. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import { inject, injectable } from 'inversify';
 import dragController from "@ohos.arkui.dragController"
@@ -36,10 +11,9 @@ import { AbilityManager } from '../common/AbilityManager';
 import { BaseAdapter } from '../common/BaseAdapter';
 import LogUtil from '../utils/LogUtil';
 import LogMethod from '../common/LogDecorator';
-import { OhosDragParamToJs, OhosDropData } from '../interface/CommonInterface';
+import { OhosDragParamToJs } from '../interface/CommonInterface';
 import lazy { DragParamManager } from '../common/DragParamManager';
 import { SystemFloatingWindowManager } from '../common/SystemFloatingWindowManager';
-import lazy { ContextAdapter } from './ContextAdapter';
 
 const TAG: string = 'OhosDrag';
 
@@ -51,37 +25,35 @@ export class DragDropAdapter extends BaseAdapter {
   private systemFloatingWindowManager: SystemFloatingWindowManager;
   private dragSourceWindowId: string = "";
   private dragParamManager: DragParamManager;
-  private ctxAdapter: ContextAdapter;
 
   constructor(
     @inject(DragParamManager) manager: DragParamManager,
     @inject(AbilityManager) abilityManager: AbilityManager,
     @inject(SystemFloatingWindowManager) systemFloatingWindowManager: SystemFloatingWindowManager,
-    @inject(ContextAdapter) ctxAdapter: ContextAdapter,
   ) {
     super();
     this.dragParamManager = manager;
     this.abilityManager = abilityManager;
     this.systemFloatingWindowManager = systemFloatingWindowManager;
-    this.ctxAdapter = ctxAdapter;
   }
 
   @LogMethod
-  async startDrag(dragParams: OhosDragParamToJs) {
-    this.dragSourceWindowId = dragParams.windowId;
-    if (dragParams.pixelMapTouchX > dragParams.pixelMapWidth
-        || dragParams.pixelMapTouchY > dragParams.pixelMapHeight) {
-      LogUtil.error(TAG, `startDrag fail: touch point param is invalid, 
-                    touchX:${dragParams.pixelMapTouchX},
-                    touchY:${dragParams.pixelMapTouchY}, 
-                    width:${dragParams.pixelMapWidth},
-                    height:${dragParams.pixelMapHeight}`);
+  async startDrag(dragParams: OhosDragParamToJs, callback: (result: boolean) => void) {
+    this.dragSourceWindowId = dragParams.window_id;
+    if (dragParams.pixelmap_touch_x > dragParams.pixelmap_width
+      || dragParams.pixelmap_touch_y > dragParams.pixelmap_height) {
+      LogUtil.error(TAG, `startDrag fail: touch point param is invalid,
+                    touchX:${dragParams.pixelmap_touch_x},
+                    touchY:${dragParams.pixelmap_touch_y},
+                    width:${dragParams.pixelmap_width},
+                    height:${dragParams.pixelmap_height}`);
+      callback(false);
       return;
     }
-    let touchX: Dimension = 
-        ((dragParams.pixelMapTouchX / dragParams.pixelMapWidth) * 100 + '%') as Dimension;
-    let touchY: Dimension = 
-        ((dragParams.pixelMapTouchY / dragParams.pixelMapHeight) * 100 + '%') as Dimension;
+    let touchX: Dimension =
+      ((dragParams.pixelmap_touch_x / dragParams.pixelmap_width) * 100 + '%') as Dimension;
+    let touchY: Dimension =
+      ((dragParams.pixelmap_touch_y / dragParams.pixelmap_height) * 100 + '%') as Dimension;
     let unifiedData: UDC.UnifiedData | undefined;
     if (deviceInfo.sdkApiVersion >= 15) {
       unifiedData = this.dragParamManager.handleDragDataForEntries(dragParams);
@@ -103,14 +75,15 @@ export class DragDropAdapter extends BaseAdapter {
       editable: false,
       pixelFormat: image.PixelMapFormat.BGRA_8888,
       size: {
-        height: dragParams.pixelMapHeight,
-        width: dragParams.pixelMapWidth
+        height: dragParams.pixelmap_height,
+        width: dragParams.pixelmap_width
       }
     }
     try {
-      this.pixmap = await image.createPixelMap(dragParams.pixelMapBuffer, opts);
+      this.pixmap = await image.createPixelMap(dragParams.pixelmap_buffer, opts);
     } catch (error) {
       LogUtil.error(TAG, `pixelmap create fail :${JSON.stringify(error)}`);
+      callback(false);
       return;
     }
     let dragItemInfo: DragItemInfo = {
@@ -118,14 +91,16 @@ export class DragDropAdapter extends BaseAdapter {
       builder: ()=>{},
       extraInfo: "ohosDrag"
     }
-    this.executeDragAction(dragItemInfo, dragInfo);
+    this.executeDragAction(dragItemInfo, dragInfo, callback);
   }
 
-  private executeDragAction(dragItemInfo: DragItemInfo, dragInfo: dragController.DragInfo) {
+  private executeDragAction(dragItemInfo: DragItemInfo, dragInfo: dragController.DragInfo,
+                            callback: (result: boolean) => void) {
     let uiContext = this.dragParamManager.getUiContext(this.dragSourceWindowId);
     if (!uiContext) {
       this.clearDragParam();
       LogUtil.error(TAG, `executeDrag fail : uiContext not exist`);
+      callback(false);
       return;
     }
     try {
@@ -135,16 +110,21 @@ export class DragDropAdapter extends BaseAdapter {
       if (!dragAction) {
         this.clearDragParam();
         LogUtil.error(TAG, `dragAction create fail`);
+        callback(false);
         return;
       }
       dragAction.on('statusChange', this.dragActionStatusListener(dragAction));
-      dragAction.startDrag().catch((err: Error) => {
+      dragAction.startDrag().then(() => {
+        callback(true);
+      }).catch((err: Error) => {
         this.clearDragParam();
         LogUtil.error(TAG, `dragAction startDrag fail :${JSON.stringify(err)}`);
+        callback(false);
       })
     } catch(err) {
       this.clearDragParam();
       LogUtil.error(TAG, `dragAction fail :${JSON.stringify(err)}`);
+      callback(false);
     }
   }
 
@@ -174,103 +154,9 @@ export class DragDropAdapter extends BaseAdapter {
     this.nativeContext.OnDragLeaveCB(xComponentId);
   }
 
-  async dropData(xComponentId: string, dragData: UnifiedData) {
-    // dragSourceWindowId is only set while THIS app drives the drag; external
-    // sources (中转站, 文件管理器, 碰一碰) arrive with it empty.
-    let isLocalDrag = this.dragSourceWindowId !== "";
-    let dropData = this.dragParamManager.handleDropDataForDrop(dragData, isLocalDrag);
-    if (!isLocalDrag) {
-      try {
-        dropData = await this.dragParamManager.sanitizeExternalDropData(dropData, this.cacheDir());
-      } catch (err) {
-        LogUtil.error(TAG, `dropData sanitize failed, drop raw data: ${JSON.stringify(err)}`);
-      }
-    }
+  dropData(xComponentId: string, dragData: UnifiedData) {
+    let dropData = this.dragParamManager.handleDropDataForDrop(dragData);
     this.nativeContext.OnDropCB(xComponentId, dropData, dropData.fileUris);
-  }
-
-  /**
-   * Entry point for content arriving OUTSIDE the drag event flow (碰一碰
-   * deliveries, share-target Wants, future cross-device transfers). Copies
-   * unreadable source files into the app cache and dispatches a drop into
-   * the focused editor window, exactly like a system drag drop.
-   * @param xComponentId target editor window; empty = currently active window
-   */
-  @LogMethod
-  async ingestExternalContent(xComponentId: string, fileUris: Array<string>, text: string, html: string): Promise<void> {
-    let target = (xComponentId && xComponentId.length > 0) ? xComponentId : this.ctxAdapter.getActiveWindow();
-    if (!target || target.length === 0) {
-      LogUtil.error(TAG, `ingestExternalContent fail: no target window`);
-      return;
-    }
-    let dropData: OhosDropData = {
-      text: text ? text : "",
-      url: "",
-      urlTitle: "",
-      html: html ? html : "",
-      fileUris: fileUris ? fileUris : [],
-      bookmarkBuffer: new ArrayBuffer(0),
-      webCustomBuffer: new ArrayBuffer(0)
-    };
-    try {
-      dropData = await this.dragParamManager.sanitizeExternalDropData(dropData, this.cacheDir());
-    } catch (err) {
-      LogUtil.error(TAG, `ingestExternalContent sanitize failed, drop raw data: ${JSON.stringify(err)}`);
-    }
-    // The engine only materializes a renderer drop for a window with an
-    // ACTIVE drag session: a bare OnDropCB without a preceding enter/move is
-    // silently ignored (observed 2026-10-01: a share ingestion copied the
-    // file and dispatched, but the editor never saw a drop). Replay the
-    // sequence a real system drag produces, aiming at the editor area
-    // (center of the window's drawable region).
-    LogUtil.info(TAG, `ingestExternalContent, dispatch drag session into window ${target}, files: ${dropData.fileUris.length}`);
-    this.nativeContext.OnDragEnterCB(target, dropData, dropData.fileUris);
-    let center = this.drawableCenter(target);
-    if (center) {
-      await this.delay(80);
-      this.nativeContext.OnDragMoveCB(target, center[0], center[1]);
-      LogUtil.info(TAG, `ingestExternalContent, dragmove ${center[0]},${center[1]}`);
-    }
-    await this.delay(120);
-    this.nativeContext.OnDropCB(target, dropData, dropData.fileUris);
-  }
-
-  private delay(ms: number): Promise<void> {
-    return new Promise<void>((resolve) => {
-      setTimeout(resolve, ms);
-    });
-  }
-
-  // Center of the window's drawable region in surface px - the coordinate
-  // space OnDragMoveCB receives from the real drag path (vp2px(windowX)
-  // minus the drawable offset).
-  private drawableCenter(id: string): Array<number> | undefined {
-    try {
-      let windowClass = this.abilityManager.getProxy(id)?.getWindow()
-        ?? this.systemFloatingWindowManager.getWindow(id);
-      let prop = windowClass?.getWindowProperties();
-      let drawable = prop?.drawableRect;
-      if (drawable && drawable.width > 0 && drawable.height > 0) {
-        return [Math.floor(drawable.width / 2), Math.floor(drawable.height / 2)];
-      }
-      let rect = prop?.windowRect;
-      if (rect && rect.width > 0 && rect.height > 0) {
-        return [Math.floor(rect.width / 2), Math.floor(rect.height / 2)];
-      }
-    } catch (err) {
-      LogUtil.warn(TAG, `drawableCenter failed: ${JSON.stringify(err)}`);
-    }
-    return undefined;
-  }
-
-  private cacheDir(): string {
-    try {
-      let dir = this.ctxAdapter.getContext().cacheDir;
-      return dir ? dir : "";
-    } catch (err) {
-      LogUtil.warn(TAG, `cacheDir unavailable: ${JSON.stringify(err)}`);
-      return "";
-    }
   }
 
   private dragActionStatusListener(dragAction: dragController.DragAction) {
@@ -279,6 +165,7 @@ export class DragDropAdapter extends BaseAdapter {
         if (dragAction) {
           dragAction.off('statusChange');
         }
+        LogUtil.info(TAG, 'drag action listener, drag ended.');
         this.nativeContext.OnDragEndCB(this.dragSourceWindowId);
         this.clearDragParam();
       }

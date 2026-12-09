@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023-2025 Haitai FangYuan Co., Ltd.
+ * Copyright (c) 2023-2025 Huawei Device Co., Ltd.
  * Redistribution and use in source and binary forms, with or without modification,
  * are permitted provided that the following conditions are met:
  *
@@ -26,23 +26,21 @@
  * OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
  * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
+ 
+import { WebNodeHandleSubWindow } from 'web_engine';
+ 
+let subStorage = LocalStorage.getShared();
+@Entry(subStorage)
+@Component
+struct NodeHandleSubWindow {
+  @LocalStorageLink('windowOpacity') windowOpacity: number = 1;
 
-import JsBindingUtils from '../utils/JsBindingUtils';
-import Inject from '../common/InjectModule';
-import { image } from '@kit.ImageKit';
-import lazy { ScreenshotAdapter } from '../adapter/ScreenshotAdapter';
-
-function implScreenshotAdapter(): ScreenshotAdapter {
-  return Inject.getOrCreate(ScreenshotAdapter);
-}
-
-function startCapture(callback: (imageInfo: image.ImageInfo | null,
-                                 readBuffer: ArrayBuffer | null) => void): void {
-  implScreenshotAdapter().startCapture(callback);
-}
-
-export class ScreenshotAdapterBind {
-  static bind() {
-    JsBindingUtils.bindFunction('ScreenshotAdapter.StartCapture', startCapture);
+  build() {
+    Column() {
+      WebNodeHandleSubWindow()
+    }
+    .width('100%')
+    .height('100%')
+    .opacity(this.windowOpacity)
   }
 }

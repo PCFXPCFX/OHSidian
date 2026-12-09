@@ -1,34 +1,8 @@
-/*
- * Copyright (c) 2023-2025 Haitai FangYuan Co., Ltd.
- * Redistribution and use in source and binary forms, with or without modification,
- * are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice, this list of
- *    conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice, this list
- *    of conditions and the following disclaimer in the documentation and/or other materials
- *    provided with the distribution.
- *
- * 3. Neither the name of the copyright holder nor the names of its contributors may be used
- *    to endorse or promote products derived from this software without specific prior written
- *    permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
- * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
- * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
- * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
- * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
- * OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
- * OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
- * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
+// Copyright (c) 2024 Huawei Device Co., Ltd. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import { NativeContext, WindowBound } from '../interface/CommonInterface';
-import { AbilityManager } from '../common/AbilityManager';
 import lazy { DragDropAdapter } from '../adapter/DragDropAdapter';
 import LogUtil from '../utils/LogUtil';
 import { ConfigData, ContextType, PanAction } from '../common/Constants';
@@ -37,199 +11,33 @@ import JsBindingUtils from '../utils/JsBindingUtils';
 import { MultiInputAdapter } from '../adapter/MultiInputAdapter';
 import { DragParamManager } from '../common/DragParamManager';
 import { window } from '@kit.ArkUI';
-import { EngineFlags } from '../utils/EngineFlags';
-import { SurfaceReady } from '../utils/SurfaceReady';
-
-import { CommandType } from '../common/Constants';
-import { IMessageBoxParams } from '../adapter/DialogAdapter';
-import { MessageBox } from '../components/MessageBox';
-import { typeNode as TypedNode, NodeController, FrameNode } from '@ohos.arkui.node';
-
-const TAG: string = 'WindowXComponentController';
-
-interface ComponentConfig {
-  moduleName: string,
-  xComponentId: string,
-  uri: string,
-  nativeContext: NativeContext,
-  window?: window.Window,
-  electronRelaunchArgs: string[]
-}
-
-class WindowXComponentController extends XComponentController {
-  // Audit S-04 (2026-12): SurfaceReady subscribes here instead of paying the
-  // fixed 3x50 ms poll floor. Returns an unwatch callback so a finished (or
-  // cancelled) readiness wait stops receiving rects.
-  private rectNotify: ((rect: SurfaceRect) => void) | undefined = undefined;
-
-  setRectNotify(notify: ((rect: SurfaceRect) => void) | undefined): () => void {
-    this.rectNotify = notify;
-    return () => {
-      if (this.rectNotify === notify) {
-        this.rectNotify = undefined;
-      }
-    };
-  }
-
-  onSurfaceCreated(surfaceId: string): void {
-    LogUtil.info(TAG, `onSurfaceCreated surfaceId: ${surfaceId}`);
-  }
-  onSurfaceChanged(surfaceId: string, rect: SurfaceRect): void {
-    LogUtil.info(TAG, `onSurfaceChanged surfaceId: ${surfaceId}, rect: ${JSON.stringify(rect)}`);
-    if (this.rectNotify !== undefined) {
-      try { this.rectNotify(rect); } catch (e) {}
-    }
-  }
-  onSurfaceDestroyed(surfaceId: string): void {
-    LogUtil.info(TAG, `onSurfaceDestroyed surfaceId: ${surfaceId}`);
-  }
-}
-
-class WindowNodeController extends NodeController {
-  private windowController: WindowXComponentController = new WindowXComponentController();
-  private xComponentController: XComponentController = this.windowController;
-  private xComponent: TypedNode.XComponent | undefined = undefined;
-  private config: ComponentConfig;
-
-  constructor(config: ComponentConfig) {
-    super();
-    this.config = config;
-  }
-
-  makeNode(uiContext: UIContext): FrameNode | null {
-    let node = new FrameNode(uiContext);
-    this.xComponent = TypedNode.createNode(uiContext, "XComponent", {
-      type: XComponentType.SURFACE,
-      controller: this.xComponentController
-    })
-    this.xComponent.initialize({ id: this.config.moduleName, type: XComponentType.SURFACE, controller: this.xComponentController, libraryname: "adapter"});
-    this.xComponent.attribute
-      .defaultFocus(true)
-      .focusable(true)
-      .focusOnTouch(true)
-      .backgroundColor(Color.Transparent)
-      .renderFit(RenderFit.TOP_LEFT)
-      .onLoad(() => {
-        // The engine reads the surface size once at browser start; starting
-        // here directly races the first layout pass and latches 0x0 (see
-        // SurfaceReady). Wait for a real surface, then start.
-        SurfaceReady.whenReady(() => this.windowController.getXComponentSurfaceRect(), () => {
-          this.setDefaultBounds();
-          let vec_args = this.buildArgs();
-          this.config.nativeContext.runBrowser(vec_args);
-          if (this.config.uri)
-            this.config.nativeContext.ExecuteCommand(CommandType.kNewWindow, { url: this.config.uri, is_sync: true });
-        }, undefined, (notify) => this.windowController.setRectNotify(notify));
-      })
-    node.appendChild(this.xComponent);
-    return node;
-  }
-
-  private setDefaultBounds() {
-    if (this.config.xComponentId !== ConfigData.DEFAULT_WINDOW_ID)
-      return;
-    let prop = this.config.window?.getWindowProperties();
-    if (prop) {
-      let windowRect: WindowBound = {
-        left: prop.windowRect.left,
-        top: prop.windowRect.top,
-        width: prop.windowRect.width,
-        height: prop.windowRect.height
-      }
-
-      // The system bars stay visible and system-managed, so drawableRect is
-      // the authoritative content area and must be passed through as-is.
-      let drawableRect: WindowBound = {
-        left: prop.drawableRect.left,
-        top: prop.drawableRect.top,
-        width: prop.drawableRect.width,
-        height: prop.drawableRect.height
-      }
-
-      this.config.nativeContext.OnWindowInitSize(windowRect, drawableRect);
-    }
-
-    let state = this.config.window?.getWindowStatus();
-    if (state) {
-      this.config.nativeContext.OnWindowInitState(state);
-    }
-  }
-
-  private buildArgs(): string[] {
-    let resDir = '--bundle-installation-dir=' + getContext().resourceDir;
-    let vec_args = [resDir];
-    this.config.electronRelaunchArgs.forEach((arg: string) => {
-      vec_args.push(arg);
-    });
-    EngineFlags.getFlags(getContext().resourceDir, getContext().getApplicationContext().filesDir).forEach((flag: string) => {
-      vec_args.push(flag);
-    });
-    return vec_args;
-  }
-}
+import { NativeThemeAdapter } from '../adapter/NativeThemeAdapter'
+import { CmdArgsHelper } from '../utils/CmdArgsHelper';
 
 @Component
 export struct WebWindow {
   private static TAG: string = 'WebWindow';
   @LocalStorageLink('xcomponentId') xComponentId: string = '';
   @LocalStorageLink('startUri') startUri: string = '';
+  @LocalStorageLink('appId') appId: string = '';
   @LocalStorageLink('window') window: window.Window | undefined = undefined;
-  @LocalStorageLink('electronRelaunchArgs') electronRelaunchArgs: string[] = [];
+  @LocalStorageLink('statusBarHeight') statusBarHeight: number = 0;
+  @LocalStorageLink('useDarkMode') useDarkMode: boolean = false;
+  @LocalStorageLink('cmdArgs') cmdArgs: string[] = [];
+  private LIBRARY_NAME: string = 'adapter';
   private XCOMPONENT_NAME: string = 'xcomponent';
   private MODULE_NAME: string = this.xComponentId + ':' + this.XCOMPONENT_NAME;
   private dragDropAdapter: DragDropAdapter = Inject.get(DragDropAdapter);
-  private multiInputAdapter: MultiInputAdapter = Inject.get(MultiInputAdapter);
-  private abilityManager = Inject.get(AbilityManager);
-  private dragParamManager = Inject.get(DragParamManager);
   private nativeContext: NativeContext = JsBindingUtils.getNativeContext(ContextType.kMainProcess);
-
-  @State private messageBoxParams: IMessageBoxParams = {
-    messageBoxSettings: undefined,
-    icon: undefined,
-    callback: () => {}
-  };
-  private windowNodeController: WindowNodeController = new WindowNodeController({
-    moduleName: this.MODULE_NAME,
-    xComponentId: this.xComponentId,
-    uri: this.startUri,
-    nativeContext: this.nativeContext,
-    window: this.window,
-    electronRelaunchArgs: this.electronRelaunchArgs
-  });
-
-  private dialogController: CustomDialogController = new CustomDialogController({
-    builder: MessageBox({
-      title: this.messageBoxParams.messageBoxSettings?.title,
-      message: this.messageBoxParams.messageBoxSettings?.message,
-      detail: this.messageBoxParams.messageBoxSettings?.detail,
-      buttons: this.messageBoxParams.messageBoxSettings?.buttons,
-      checkboxLabel: this.messageBoxParams.messageBoxSettings?.checkbox_label,
-      checkboxChecked: this.messageBoxParams.messageBoxSettings?.checkbox_checked,
-      icon: this.messageBoxParams?.icon,
-      callback: this.messageBoxParams.callback
-    }),
-    cancel: () => {},
-    autoCancel: false,
-    alignment: DialogAlignment.Center,
-    customStyle: false,
-  })
-
-  setMessageBoxParams() {
-    const that = this;
-    return (messageBoxParams: IMessageBoxParams) => {
-      that.messageBoxParams = messageBoxParams;
-    }
-  }
+  private multiInputAdapter: MultiInputAdapter = Inject.get(MultiInputAdapter);
+  private dragParamManager = Inject.get(DragParamManager);
+  @State private bgColor: Color | string =
+    this.useDarkMode ? NativeThemeAdapter.DARK_BACKGROUND_COLOR : NativeThemeAdapter.LIGHT_BACKGROUND_COLOR;
 
   aboutToAppear(): void {
     this.dragParamManager.addDragContextData({
       id: this.xComponentId,
       uiContext: this.getUIContext(),
-    });
-    this.abilityManager.addMessageBox({
-      id: this.xComponentId,
-      setMessageBoxParams: this.setMessageBoxParams(),
-      dialogController: this.dialogController
     });
   }
 
@@ -238,16 +46,14 @@ export struct WebWindow {
   }
 
   build() {
-    NodeContainer(this.windowNodeController)
-      /* Wheel / trackpad-pinch forwarding. This is the ONLY path that
-         synthesises Chromium wheel events: the engine has no other wheel
-         entry point (MultiInputAdapter -> nativeContext.OnPanEventCB). The
-         stylus round removed it here while also adding the pen filter inside
-         isPanEventValid(); the filter alone was the fix, and deleting the
-         gesture silently killed mouse-wheel scrolling and pinch-zoom in the
-         main window while BrowserAbility (WebWindowNode) kept working. Pen
-         drags are still dropped by isPanEventValid (SourceTool.Pen) so this
-         cannot resurrect "drawing scrolls the page". */
+    XComponent({
+      id: this.MODULE_NAME,
+      type: XComponentType.SURFACE,
+      libraryname: this.LIBRARY_NAME
+    })
+      .focusable(true)
+      .defaultFocus(true)
+      .backgroundColor(this.bgColor)
       .gesture(
         PanGesture({ direction: PanDirection.Vertical | PanDirection.Horizontal, distance: 1 })
           .onActionStart((event: GestureEvent) => {
@@ -275,6 +81,16 @@ export struct WebWindow {
             this.multiInputAdapter.OnPinchEvent("end", this.xComponentId, event);
           })
       )
+      .gesture(
+        GestureGroup(GestureMode.Exclusive,
+          TapGesture({ count: 2})
+            .onAction(() => {
+              // when double tap is triggered, we do nothing, because the event
+              // processing flow in Chromium will converts mouse and touch events to
+              // double tap events.
+            })
+        )
+      )
       .onDragEnter((event?: DragEvent) => {
         LogUtil.info(WebWindow.TAG, 'OhosDrag WebWindow onDragEnter xComponentId:' + this.xComponentId);
         this.dragDropAdapter.dragEnterData(this.xComponentId, (event as DragEvent).getSummary());
@@ -284,7 +100,9 @@ export struct WebWindow {
         let windowY = event?.getWindowY();
         windowX = vp2px(windowX);
         windowY = vp2px(windowY);
-        this.dragDropAdapter.dragMove(this.xComponentId, windowX, windowY);
+        this.dragDropAdapter.dragMove(this.xComponentId,
+                                      windowX,
+                                      windowY - this.statusBarHeight);
       })
       .onDragLeave(() => {
         LogUtil.info(WebWindow.TAG, 'OhosDrag WebWindow onDragLeave xComponentId:' + this.xComponentId);
@@ -299,6 +117,49 @@ export struct WebWindow {
         let dragData: UnifiedData = (event as DragEvent).getData() as UnifiedData;
         this.dragDropAdapter.dropData(this.xComponentId, dragData);
       })
-      .id(this.MODULE_NAME)
+      .onLoad(() => {
+        LogUtil.info(WebWindow.TAG, 'onLoad xComponentId:' + this.xComponentId);
+        this.setDefaultBounds();
+        let vec_args = CmdArgsHelper.buildArgs(this.startUri, this.cmdArgs, this.appId);
+        CmdArgsHelper.preProcessArgs(vec_args);
+        this.nativeContext.runBrowser(vec_args);
+
+        setTimeout(() => {
+          this.bgColor = Color.White;
+        }, 5000);
+      })
+      .id(this.XCOMPONENT_NAME)
+      .renderFit(RenderFit.TOP_LEFT)
+  }
+
+  private setDefaultBounds() {
+    if (this.xComponentId !== ConfigData.DEFAULT_WINDOW_ID) {
+      return;
+    }
+
+    let prop = this.window?.getWindowProperties();
+    if (prop) {
+      let windowRect: WindowBound = {
+        left: prop.windowRect.left,
+        top: prop.windowRect.top,
+        width: prop.windowRect.width,
+        height: prop.windowRect.height
+      }
+
+      let drawableRect: WindowBound = {
+        left: prop.drawableRect.left,
+        top: prop.drawableRect.top + this.statusBarHeight,
+        width: prop.drawableRect.width,
+        height: prop.drawableRect.height - this.statusBarHeight
+      }
+
+      let displayId = prop.displayId ?? ConfigData.INVALID_DISPLAY_ID;
+      this.nativeContext.OnWindowInitSize(windowRect, drawableRect, displayId);
+    }
+
+    let state = this.window?.getWindowStatus();
+    if (state) {
+      this.nativeContext.OnWindowInitState(state);
+    }
   }
 }

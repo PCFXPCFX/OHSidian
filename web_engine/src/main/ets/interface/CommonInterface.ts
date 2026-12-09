@@ -1,31 +1,6 @@
-/*
- * Copyright (c) 2023-2025 Haitai FangYuan Co., Ltd.
- * Redistribution and use in source and binary forms, with or without modification,
- * are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice, this list of
- *    conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice, this list
- *    of conditions and the following disclaimer in the documentation and/or other materials
- *    provided with the distribution.
- *
- * 3. Neither the name of the copyright holder nor the names of its contributors may be used
- *    to endorse or promote products derived from this software without specific prior written
- *    permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
- * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
- * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
- * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
- * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
- * OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
- * OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
- * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
+// Copyright (c) 2024 Huawei Device Co., Ltd. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import type image from '@ohos.multimedia.image';
 import type inputMethod from '@ohos.inputMethod';
@@ -33,19 +8,41 @@ import type GestureEvent from '@ohos.multimodalInput.gestureEvent';
 import type ConfigurationConstant from '@ohos.app.ability.ConfigurationConstant';
 import type common from '@ohos.app.ability.common';
 import type window from '@ohos.window';
+import print from '@ohos.print';
+import { NodeContent } from '@kit.ArkUI';
 
 export interface ILoginInfo {
   status: boolean;
+  resultSchemaVersion?: number;
   authCode: string;
   unionId: string;
   openId: string;
   idToken: string;
   anonymousPhone: string;
+  errorCode?: string;
+  errorMessage?: string;
+  providerData?: ILoginProviderData;
+}
+
+// Account Kit owns this payload. The bridge serializes the complete object,
+// so optional business fields can evolve without changing native code.
+export interface ILoginProviderData {
+  provider: string;
+  resultVersion: number;
+  capabilityVersion?: string;
 }
 
 export interface ILogin {
   loginCallbackFunc: (loginInfo: ILoginInfo) => void;
-};
+  accountUeaStateCallbackFunc: (active: boolean) => void;
+  ownerWindowId: number;
+}
+
+export class PowerMonitor {
+  OnSuspend: () => void;
+  OnResume: () => void;
+  OnPowerStateChanged: () => void;
+}
 
 export interface WindowBound {
   left: number;
@@ -69,28 +66,28 @@ export interface CommandParameter {
   url?: string;
   user_data?: string;
   is_sync?: boolean;
+  is_webapp?: boolean;
+  widget_id?: string;
 }
-
+ 
 export interface CommandResult {
   ret_code: number;
   widget_Id: number;
   last_widget_Id: number;
 }
 
-// Native power-monitor bridge used by PowerMonitorAdapter (system force
-// sleep / charger events).
-export interface PowerMonitorContext {
-  OnSuspend: () => void;
-  OnResume: () => void;
-  OnPowerStateChanged: () => void;
+export interface WinLimits {
+  max_height: number;
+  max_width: number;
+  min_height: number;
+  min_width: number;
 }
 
 export interface NativeContext {
   runBrowser: (vec_args: string[]) => void;
   BrowserDestroyed: () => boolean;
-  runOtherProcessType: (processType: number) => void;
+  runArkProcess: (entryParams: string, fdsFrom: number[], fdsTo: number[]) => void;
   registerLifecycle: () => void;
-  openFile: (filePath: string) => void;
   readImageFromReceiver: (receiver: image.ImageReceiver) => image.Image;
   JSBind: JSBind;
   OnPanEventCB: (action: number, id: string, event: GestureEvent) => void;
@@ -107,7 +104,7 @@ export interface NativeContext {
   OnDragMoveCB: (id: string, windowX: number, windowY: number) => void;
   OnDropCB: (id: string, dragInfo: OhosDropData, fileUris: Array<string>) => void;
   OnFontSizeChangeCallback:(fontSizeZoom :number) => void;
-  OnWindowInitSize: (windowRect: WindowBound, drawableRect: WindowBound) => void;
+  OnWindowInitSize: (windowRect: WindowBound, drawableRect: WindowBound, displayId: number) => void;
   OnWindowStatusChange: (id: string, status: window.WindowStatusType) => void;
   OnWindowVisibleChange: (windowId: String, visible: boolean) => void;
   OnWindowInitState: (state: window.WindowStatusType) => void;
@@ -115,50 +112,70 @@ export interface NativeContext {
   OnWindowSizeChange: (id: string, event: WindowBound) => void;
   OnWindowEvent: (id: string, event: number) => void;
   OnWindowVisibilityChange: (id: string, visible: boolean) => void;
+  OnKeyboardHeightChange: (id: string, height: number) => void;
   OnNotificationClickCallback: (id: number) => void;
   OnNotificationCloseCallback: (id: number) => void;
   OnNotificationButtonClickCallback: (id: number, buttonIndex) => void;
+  OnAvailableAreaChangeCallback: (availableArea: WindowBound, displayId: number) => void;
   OnDisplayChangeCallback: (even: string, id: number) => void;
+  OnFoldStatusInit: (status: number) => void;
+  OnFoldStatusChangeCallback: (status: number) => void;
+  PowerMonitor: PowerMonitor;
   ExecuteCommand: (id: number, param: CommandParameter) => CommandResult;
   GetBrowserCloseResponse: (id: number) => BrowserCloseResponse;
+  GetSavedContinueData: () => string;
+  SetPendingContinueData: (data: string) => void;
+  SetPendingContinueFile: (fileInfo: string) => void;
+  GetAppCloseResponse: () => BrowserCloseResponse;
+  GetTrayExitResponse: () => TrayExitResponse;
   RegisterWindowEventFilter: (origin_window_id: number) => void;
   ClearWindowEventFilter: (origin_window_id: number) => void;
   OnCaptionButtonRectChange: (id: string, event: CaptionButtonRect) => void;
-  UpdateWindowPcmodeSwitchStatusCB: (value: boolean) => void;
-  PowerMonitor: PowerMonitorContext;
-}
+  UpdateWindowDeviceModeSwitchCB: (mode: DeviceMode) => void;
+  UpdateDisplayBrightnessCB: (display_brightness: string) => void;
+  SetSystemWindowLimits: (windowLimits: WinLimits) => void;
+  OnDeviceModeChange: (id: string, event: ChangeEventType, status: window.WindowStatusType) => void;
+  OnWindowDisplayIdChange: (id: string, displayId: number) => void;
+  OnAbilityStartedCB: (id: string) => void;
+  IsSupportNodeHandleFeature: () => boolean;
+  OnAvoidAreaChangeCallback: (statusBarHeight: number) => void;
+  OnBackToLastPage: (id: string) => void;
+  GetLastActiveWidgetId: () => number;
+  OnSharedDataReceived: (sharedDataJson: string) => void;
+  ShouldDisableJit: () => boolean;
+  GetDevCommandLines: () => string[];
 
-// Mutable flag shared between the sub-window adapter and the page holding
-// the XComponent: the adapter flips it when the window fails/destroys, so a
-// running SurfaceReady poll can stop instead of reporting readiness for a
-// dead window.
-export interface SubWindowCancelToken {
-  cancelled: boolean,
+  // NodeWindowManager
+  AcquireUniqueId: () => number;
+  OnAbilityCreated: (abilityId: string) => void;
+  OnAbilityDestroyed: (abilityId: string) => void;
+  OnWindowCreated: (abilityId: string, originWindowId: number, originWindowName: string, windowIndex: string, windowType: AdapterType) => void;
+  OnWindowClosed: (abilityId: string, originWindowId: number) => void;
+  OnContentLoaded: (abilityId: string, originWindowId: number, widgetId: string, nodeContent: NodeContent) => void;
+  OnContentUnloaded: (abilityId: string, originWindowId: number, widgetId: string) => void;
 }
 
 export interface IParams {
-  callback: (ready: boolean, id: string) => void,
   id: string,
   size: number[], // [width, height]
   initColorRgb: string,
-  cancelToken?: SubWindowCancelToken,
 }
 
 export interface OhosDragParamToJs {
   text: string;
   url: string;
-  urlTitle: string;
+  url_title: string;
   html: string;
-  webImageFilePath: string;
+  web_image_file_path: string;
   electronFilePath: string;
-  bookmarkBuffer: ArrayBuffer;
-  webCustomBuffer: ArrayBuffer;
-  pixelMapBuffer: ArrayBuffer;
-  pixelMapWidth: number;
-  pixelMapHeight: number;
-  pixelMapTouchX: number;
-  pixelMapTouchY: number;
-  windowId: string;
+  bookmark_buffer: ArrayBuffer;
+  web_custom_buffer: ArrayBuffer;
+  pixelmap_buffer: ArrayBuffer;
+  pixelmap_width: number;
+  pixelmap_height: number;
+  pixelmap_touch_x: number;
+  pixelmap_touch_y: number;
+  window_id: string;
 }
 
 export interface OhosDropData {
@@ -194,28 +211,25 @@ export interface NotificationAdapterImage {
   buff: ArrayBuffer;
 }
 
-// Battery snapshot handed to the engine. estimatedRemainingChargeTime and
-// remainingEnergy have no source on this platform (not in the batteryInfo
-// module, not in COMMON_EVENT_BATTERY_CHANGED parameters) - they stay at -1.
-export interface BatteryInfo {
-  batterySOC: number;
-  chargingStatus: number;
-  isBatteryPresent: boolean;
-  estimatedRemainingChargeTime: number;
-  nowCurrent: number;
-  remainingEnergy: number;
+export interface NotificationAdapterButton {
+  title: string;
+  buttonIndex: number;
 }
 
-// OCR request image: raw pixel buffer plus dimensions (0x0 = no image).
 export interface OcrAdapterImage {
   width: number;
   height: number;
   buff: ArrayBuffer;
 }
 
-export interface NotificationAdapterButton {
-  title: string;
-  buttonIndex: number;
+export interface PixelPoint {
+  x: number;
+  y: number;
+}
+
+export interface TextWord {
+  value: string;
+  cornerPoints: Array<PixelPoint>;
 }
 
 export interface NotificationAdapterRequest {
@@ -292,34 +306,39 @@ export interface AdvertisingParam {
   scan_response_data: Map<number, Uint8Array>;
 }
 
-// see the file
-// src/ohos/adapter/common/constants.h
-// The enumeration order should be kept the same
-export enum WindowType {
-  INVALID = -1,
+export interface BatteryInfo {
+  batterySOC: number,
+  chargingStatus: number,
+  isBatteryPresent: boolean,
+  estimatedRemainingChargeTime: number,
+  nowCurrent: number,
+  remainingEnergy: number
+}
 
-  MAIN_WINDOW = 0,
-  SUB_WINDOW,
-  FLOAT_WINDOW
+export enum WindowStatus{
+  UNDEFINED,
+  FULL_SCREEN,
+  MAXIMIZE,
+  MINIMIZE,
+  FLOATING,
+  SPLIT_SCREEN
 }
 
 export interface NewWindowParam {
-  parent_id: string,
+  parent_id: string
   window_id: string,
-  bounds: WindowBound,
+  bounds: WindowBound
   init_color_argb: string,
   hide_title_bar: boolean,
   use_dark_mode: boolean,
-  show: boolean,
-  minimizable: boolean,
-  maximizable: boolean,
-  closable: boolean,
-  always_on_top: boolean,
-  resizable: boolean,
-  is_modal: boolean,
-  is_panel: boolean,
-  is_stateless: boolean,
-  display_id: number,
+  caption_button_visible: boolean,
+  focusable: boolean,
+  focus_on_show?: boolean,
+  ability_type: AbilityType,
+  app_id: string,
+  status: WindowStatus,
+  window_limit: WinLimits,
+  display_id: number
 }
 
 export interface ISubWindowInfo {
@@ -327,7 +346,14 @@ export interface ISubWindowInfo {
   parentId: string,
   subWindow: window.Window,
   localStorage: LocalStorage,
-  cancelToken?: SubWindowCancelToken,
+}
+
+export interface DesktopShortcut {
+  shortcutId: string;
+  label: string;
+  foregroundIconPath: string;
+  backgroundIconPath: string;
+  openAsWindow: boolean;
 }
 
 export interface SelectFileDialogParams {
@@ -335,6 +361,13 @@ export interface SelectFileDialogParams {
   extensions: Array<Array<string>>,
   descriptions: Array<string>,
   include_all_files: boolean
+}
+
+export interface IWebAppInfo {
+  openAsWindow: boolean;
+  label: string;
+  icon: string;
+  appId: string;
 }
 
 export interface SaveAsDialogParams {
@@ -351,6 +384,33 @@ export interface PointCoordinate {
   displayId: number,
 }
 
+export interface PrintPageSize {
+  id: string,
+  name: string,
+  width: number,
+  height: number
+}
+
+export interface PrintJobData {
+  printerId: string,
+  jobName: string,
+  copyNumber: number,
+  isLandscape: boolean,
+  colorMode: print.PrintColorMode,
+  duplexMode: print.PrintDuplexMode,
+  pageSize: PrintPageSize,
+  jobId: string,
+  binaryData: ArrayBuffer,
+  printQuality: print.PrintQuality,
+  mediaType: string,
+  isBorderless: boolean,
+  isAutoRotate: boolean,
+  isReverse: boolean,
+  isCollate: boolean,
+  isSequential: boolean,
+  options: string
+}
+
 export enum BrowserCloseResponse {
   kUndetermined,
   kClosingContinue,
@@ -360,10 +420,37 @@ export enum BrowserCloseResponse {
   kClosedAnyway,
 }
 
-// Electron
-export interface WindowPreferences {
-  hideTitleBar: boolean,
-  minimizable: boolean,
-  maximizable: boolean,
-  closable: boolean,
+export enum TrayExitResponse {
+  kUndetermined,
+  kPrevented,
+  kAllowed,
+}
+
+export enum DeviceMode {
+  kPcMode = 0,
+  kNormalWindowMode,
+  kFreeWindowsMode,
+};
+
+export enum ChangeEventType {
+  CHANGE_TO_NORMAL_MODE = 0,
+  CHANGE_TO_FREE_MODE
+};
+
+export enum AbilityType {
+  kEntryAbility = 0,
+  kStatelessAbility,
+  kTaskManagerAbility,
+}
+
+export const kAbilityMap = new Map<AbilityType, string>([
+  [AbilityType.kEntryAbility, 'EntryAbility'],
+  [AbilityType.kStatelessAbility, 'StatelessAbility'],
+  [AbilityType.kTaskManagerAbility, 'TaskManagerAbility']
+])
+
+export enum AdapterType {
+  kAppWindow = 0,
+  kSubWindow,
+  kSystemFloatingWindow,
 }

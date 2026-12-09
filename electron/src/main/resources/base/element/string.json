@@ -5,12 +5,20 @@
       "value": "module description"
     },
     {
+      "name": "StatusBarEntryAbility_desc",
+      "value": "Application status bar"
+    },
+    {
+      "name": "StatusBarEntryAbility_label",
+      "value": "Application status bar"
+    },
+    {
       "name": "EntryAbility_desc",
       "value": "description"
     },
     {
       "name": "EntryAbility_label",
-      "value": "OHsidian"
+      "value": "Electron"
     },
     {
       "name": "BrowserAbility_desc",
@@ -21,28 +29,24 @@
       "value": "BrowserAbility"
     },
     {
-      "name": "button_ok",
-      "value": "ok"
-    },
-    {
-      "name": "button_cancel",
-      "value": "cancel"
-    },
-    {
-      "name": "StatusBarEntryAbility_desc",
-      "value": "Application status bar"
-    },
-    {
-      "name": "StatusBarEntryAbility_label",
-      "value": "Application status bar"
-    },
-    {
       "name": "StatelessAbility_desc",
       "value": "description"
     },
     {
       "name": "StatelessAbility_label",
       "value": "StatelessAbility"
+    },
+    {
+      "name": "TaskManagerAbility_desc",
+      "value": "TaskManagerAbility"
+    },
+    {
+      "name": "TaskManagerAbility_label",
+      "value": "TaskManagerAbility"
+    },
+    {
+      "name": "OpenNewWindow_label",
+      "value": "OpenNewWindow"
     }
   ]
 }

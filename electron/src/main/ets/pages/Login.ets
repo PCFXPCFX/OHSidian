@@ -1,34 +1,9 @@
-/*
- * Copyright (c) 2023-2025 Haitai FangYuan Co., Ltd.
- * Redistribution and use in source and binary forms, with or without modification,
- * are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice, this list of
- *    conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice, this list
- *    of conditions and the following disclaimer in the documentation and/or other materials
- *    provided with the distribution.
- *
- * 3. Neither the name of the copyright holder nor the names of its contributors may be used
- *    to endorse or promote products derived from this software without specific prior written
- *    permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
- * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
- * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
- * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
- * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
- * OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
- * OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
- * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
+// Copyright (c) 2024 Huawei Device Co., Ltd. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import { ILoginInfo, ILogin } from 'web_engine';
-import { QuickLoginButtonComponent } from './QuickLoginButtonComponent'
+import { QuickLoginButtonComponent, QuickLoginResult } from 'account_quick_login';
 
 
 let storage = LocalStorage.getShared();
@@ -36,13 +11,25 @@ let storage = LocalStorage.getShared();
 @Component
 struct Index {
   @LocalStorageLink('login') login: ILogin = {
-    loginCallbackFunc: (loginInfo: ILoginInfo) => {}
+    loginCallbackFunc: (loginInfo: ILoginInfo) => {},
+    accountUeaStateCallbackFunc: (active: boolean) => {},
+    ownerWindowId: -1
   };
 
   private loginCallback_: (loginInfo: ILoginInfo) => void = (loginInfo: ILoginInfo) => {};
+  private accountUeaStateCallback_: (active: boolean) => void = (active: boolean) => {};
+
+  private handleLoginResult(loginInfo: QuickLoginResult): void {
+    this.loginCallback_(loginInfo as ILoginInfo);
+  }
+
+  private handleAccountUeaState(active: boolean): void {
+    this.accountUeaStateCallback_(active);
+  }
 
   aboutToAppear() {
     this.loginCallback_ = this.login.loginCallbackFunc;
+    this.accountUeaStateCallback_ = this.login.accountUeaStateCallbackFunc;
   }
 
   aboutToDisappear() {
@@ -51,9 +38,18 @@ struct Index {
 
   build() {
     RelativeContainer() {
-      QuickLoginButtonComponent({ loginCallback: this.loginCallback_ })
+      QuickLoginButtonComponent({
+        loginCallback: (loginInfo: QuickLoginResult) => this.handleLoginResult(loginInfo),
+        accountUeaStateCallback: (active: boolean) => this.handleAccountUeaState(active),
+        ownerWindowId: this.login.ownerWindowId,
+        appName: 'Electron Quick Login',
+        appDescription: 'Huawei Account Kit quick login',
+        appIcon: $r('app.media.app_icon')
+      })
         .backgroundColor(0xffffff)
     }
+    // Account Kit verification shares this host's UI context. Keep its
+    // ancestor tree visible and enabled so the SMS field can receive input.
     .height('100%')
     .width('100%')
   }

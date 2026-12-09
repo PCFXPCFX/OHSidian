@@ -3,18 +3,6 @@
     {
       "name": "start_window_background",
       "value": "#FFFFFF"
-    },
-    {
-      "name": "button_background",
-      "value": "#007DFF"
-    },
-    {
-      "name": "button_font",
-      "value": "#FFFFFF"
-    },
-    {
-      "name": "checkbox_selected",
-      "value": "#007DFF"
     }
   ]
 }

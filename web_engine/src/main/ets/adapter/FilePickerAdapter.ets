@@ -1,31 +1,6 @@
-/*
- * Copyright (c) 2023-2025 Haitai FangYuan Co., Ltd.
- * Redistribution and use in source and binary forms, with or without modification,
- * are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice, this list of
- *    conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice, this list
- *    of conditions and the following disclaimer in the documentation and/or other materials
- *    provided with the distribution.
- *
- * 3. Neither the name of the copyright holder nor the names of its contributors may be used
- *    to endorse or promote products derived from this software without specific prior written
- *    permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
- * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
- * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
- * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
- * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
- * OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
- * OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
- * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
+// Copyright (c) 2024 Huawei Device Co., Ltd. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import fileUri from '@ohos.file.fileuri';
 import fs from '@ohos.file.fs';
@@ -39,6 +14,11 @@ import { uniformTypeDescriptor } from '@kit.ArkData';
 import { ContextAdapter } from './ContextAdapter';
 import { PermissionManagerAdapter } from './PermissionManagerAdapter';
 import { SaveAsDialogParams, SelectFileDialogParams } from '../interface/CommonInterface';
+import { ComponentContent, promptAction } from '@kit.ArkUI';
+import LaunchHelper from '../utils/LaunchHelper';
+import { Want } from '@kit.AbilityKit';
+import { MenuItem,InstallationParams, WrappedInstallationBuilder} from '../utils/InstallationPackageDialog';
+import { BusinessError } from '@kit.BasicServicesKit';
 
 const TAG: string = "FilePicker";
 
@@ -63,6 +43,8 @@ export class FilePickerAdapter extends BaseAdapter {
     let DocumentSelectOptions = new picker.DocumentSelectOptions();
     if (params.multi_files) {
       DocumentSelectOptions.maxSelectNumber = FilePickerAdapter.MAX_SELECT_NUMBER;
+    } else {
+      DocumentSelectOptions.maxSelectNumber = 1;
     }
     const context = this.ctxAdapter.getContext();
     let allFileDescription = context.resourceManager.getStringSync(this.allFIleDescriptionId);
@@ -87,162 +69,105 @@ export class FilePickerAdapter extends BaseAdapter {
   @LogMethod
   showDirDocumentViewPicker(file_access_persist: boolean,
     callback: (path: string) => void) {
-    const docsUri: string = this.permissionManagerAdapter.getDocumentsVaultRootUri();
-    const attempt = (useDefaultPath: boolean): void => {
-      let DocumentSelectOptions = new picker.DocumentSelectOptions();
-      DocumentSelectOptions.selectMode = picker.DocumentSelectMode.FOLDER;
-      if (useDefaultPath && docsUri) {
-        // Mobile "choose folder" used to open the system default location
-        // with no relation to 文档/OHSidian. Start where vaults actually live;
-        // the user can still navigate anywhere (no restriction).
-        DocumentSelectOptions.defaultFilePathUri = docsUri;
-      }
-      let documentPicker = new picker.DocumentViewPicker();
-      documentPicker.select(DocumentSelectOptions)
-        .then((selectResult) => {
-          try {
-            if (file_access_persist) {
-              // persistPermission is asynchronous and now records the URI only
-              // after the system accepted it.
-              this.permissionManagerAdapter.fileAccessPersist(selectResult);
-            }
-            selectResult = this.dirFilter(selectResult);
-            callback(JSON.stringify(selectResult));
-          } catch (err) {
-            callback('');
-            LogUtil.error(TAG, `select Foloder failed with err: ${JSON.stringify(err)}`);
+    let DocumentSelectOptions = new picker.DocumentSelectOptions();
+    DocumentSelectOptions.selectMode = picker.DocumentSelectMode.FOLDER;
+    let documentPicker = new picker.DocumentViewPicker();
+    documentPicker.select(DocumentSelectOptions)
+      .then((selectResult) => {
+        try {
+          if (file_access_persist && selectResult.length !== 0) {
+            this.permissionManagerAdapter.fileAccessPersist(selectResult);
           }
-        }).catch((err: Error) => {
-          if (useDefaultPath && docsUri) {
-            // A stale default URI must not make the picker unusable.
-            LogUtil.warn(TAG, 'retrying folder picker without defaultFilePathUri');
-            attempt(false);
-            return;
-          }
+          selectResult = this.dirFilter(selectResult);
+          callback(JSON.stringify(selectResult));
+        } catch (err) {
           callback('');
-          LogUtil.error(TAG, `select failed with err: ${JSON.stringify(err)}`);
-        });
-    };
-    attempt(true);
+          LogUtil.error(TAG, `select Foloder failed with err: ${JSON.stringify(err)}`);
+        }
+      }).catch((err: Error) => {
+      callback('');
+      LogUtil.error(TAG, `select failed with err: ${JSON.stringify(err)}`);
+    });
   }
 
   @LogMethod
   showSaveAsDocumentViewPicker(params: SaveAsDialogParams, callback: (path: string) => void) {
-    let dirName: string = '';
-    try {
-      dirName = params.dir_name.trim();
-    } catch (err) {
-      dirName = '';
-    }
-    // Validate the renderer-provided directory before turning it into a
-    // file://docs URI: empty / relative / sandbox / already-URI values all
-    // used to produce an invalid default and the picker rejected the call,
-    // which surfaced to the user as "save canceled" with no reason.
-    let defaultUri: string = '';
-    if (dirName.startsWith('file://')) {
-      defaultUri = dirName;
-    } else if (dirName.startsWith('/storage/') &&
-      !dirName.startsWith('/storage/Users/currentUser/appdata/')) {
-      try {
-        if (fs.accessSync(dirName)) {
-          defaultUri = FilePickerAdapter.PREFIX + dirName;
-        }
-      } catch (err) {
-        defaultUri = '';
-      }
-    }
-    if (!defaultUri) {
-      defaultUri = this.permissionManagerAdapter.getDocumentsVaultRootUri();
-    }
+    let DocumentSaveOptions = new picker.DocumentSaveOptions();
+    DocumentSaveOptions.newFileNames = [`${params.file_name}`];
+    DocumentSaveOptions.defaultFilePathUri = FilePickerAdapter.PREFIX + params.dir_name;
     const context = this.ctxAdapter.getContext();
     let allFileDescription = context.resourceManager.getStringSync(this.allFIleDescriptionId);
-    let filterDescriptions: Array<string> = [];
     if (params.extensions.length > 0) {
-      // Keep every suffix group: taking only [0] hid all but the first
-      // choice, so "save as txt/json" was impossible when md came first.
-      filterDescriptions = this.getFilterArray(params.extensions, params.descriptions);
+      let filterDescriptions: Array<string> = this.getFilterArray(params.extensions, params.descriptions);
+      DocumentSaveOptions.fileSuffixChoices = [filterDescriptions[0]];
       if (params.include_all_files) {
-        filterDescriptions.push(allFileDescription + "|.*");
+        DocumentSaveOptions.fileSuffixChoices.push(allFileDescription + "|.*");
       }
     } else {
-      filterDescriptions = [allFileDescription + "|.*"];
+      DocumentSaveOptions.fileSuffixChoices = [allFileDescription + "|.*"];
     }
-    const attempt = (useDefaultPath: boolean): void => {
-      let DocumentSaveOptions = new picker.DocumentSaveOptions();
-      DocumentSaveOptions.newFileNames = [`${params.file_name}`];
-      if (useDefaultPath && defaultUri) {
-        DocumentSaveOptions.defaultFilePathUri = defaultUri;
-      }
-      DocumentSaveOptions.fileSuffixChoices = filterDescriptions;
-      let documentPicker = new picker.DocumentViewPicker();
-      documentPicker.save(DocumentSaveOptions).then((saveResult) => {
-        saveResult = this.dirFilter(saveResult);
-        callback(JSON.stringify(saveResult));
-      }).catch((err: Error) => {
-        if (useDefaultPath && defaultUri) {
-          LogUtil.warn(TAG, 'retrying save picker without defaultFilePathUri');
-          attempt(false);
-          return;
-        }
-        callback('');
-        LogUtil.error(TAG, `save failed with err: ${JSON.stringify(err)}`);
-      });
-    };
-    attempt(true);
+    let documentPicker = new picker.DocumentViewPicker();
+    documentPicker.save(DocumentSaveOptions).then((saveResult) => {
+      saveResult = this.dirFilter(saveResult);
+      callback(JSON.stringify(saveResult));
+    }).catch((err: Error) => {
+      callback('');
+      LogUtil.error(TAG, `save failed with err: ${JSON.stringify(err)}`);
+    });
   }
 
+  @LogMethod
+  showInstallationPackageDialog(fileName: string, fileSize: string, callback: (continue_download: boolean) => void) {
+    let uiContext = this.ctxAdapter.getActiveProxy().getWindow()?.getUIContext();
+    if (!uiContext) {
+      LogUtil.error(TAG, "Failed to get uiContext!");
+      callback(true);
+      return;
+    }
+ 
+    const contentNode = new ComponentContent(
+      uiContext,
+      WrappedInstallationBuilder,
+      new InstallationParams(
+        fileName,
+        fileSize,
+        (index: MenuItem) => {
+          switch (index) {
+            case MenuItem.kOpenAppGallery:
+              const want: Want = {
+                bundleName: 'com.huawei.hmsapp.appgallery',
+                abilityName: 'MainAbility',
+                moduleName: 'entry'
+              }
+              LaunchHelper.Launch(this.ctxAdapter.getActiveContext(), want);
+              callback(false)
+              break;
+            case MenuItem.kContinueDownload:
+              callback(true);
+              break;
+            case MenuItem.kCancel:
+            default:
+              callback(false);
+              break;
+          }
+          (uiContext as UIContext).getPromptAction().closeCustomDialog(contentNode)
+        }
+      )
+    )
+ 
+    uiContext.getPromptAction().openCustomDialog(contentNode, {
+      alignment: DialogAlignment.Center,
+      autoCancel: true
+    } as promptAction.BaseDialogOptions).catch((error: BusinessError) => {
+      LogUtil.error(TAG,`OpenCustomDialog args error code is ${error.code}, message is ${error.message}`);
+    })
+  }
   private dirFilter(docs: string[]): string[] {
     let copy: string[] = [];
     docs.forEach((path) => {
       // Convert to uri get systeam path
       let uri = new fileUri.FileUri(path);
-      if (uri.authority === 'media') {
-        let file: fs.File | undefined;
-        let copyFile: fs.File | undefined;
-        try {
-          let filePath = this.ctxAdapter.getContext().tempDir;
-          // Media selections can collide on file name (IMG_001.jpg from two
-          // different albums) - a plain tempDir/name copy would overwrite
-          // the first file and hand the engine the same bytes twice.
-          let targetName: string = uri.name;
-          let stem: string = targetName;
-          let ext: string = '';
-          let dot = targetName.lastIndexOf('.');
-          if (dot > 0) {
-            stem = targetName.slice(0, dot);
-            ext = targetName.slice(dot);
-          }
-          let copyPath: string = filePath + '/' + targetName;
-          let counter = 1;
-          while (fs.accessSync(copyPath)) {
-            copyPath = filePath + '/' + stem + '-' + counter + ext;
-            counter++;
-          }
-          file = fs.openSync(path, fs.OpenMode.READ_ONLY);
-          copyFile = fs.openSync(copyPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE);
-          fs.copyFileSync(file.fd, copyFile.fd);
-          copy.push(copyPath);
-        } catch (err) {
-          LogUtil.error(TAG, `copy failed: ${JSON.stringify(err)}`);
-        } finally {
-          try {
-            if (file) {
-              fs.closeSync(file);
-            }
-          } catch (err) {
-            LogUtil.error(TAG, `close file failed: ${JSON.stringify(err)}`);
-          }
-          try {
-            if (copyFile) {
-              fs.closeSync(copyFile);
-            }
-          } catch (err) {
-            LogUtil.error(TAG, `close copyFile failed: ${JSON.stringify(err)}`);
-          }
-        }
-      } else {
-        copy.push(uri.path);
-      }
+      copy.push(uri.path);
     });
     return copy;
   }
@@ -265,5 +190,5 @@ export class FilePickerAdapter extends BaseAdapter {
       copy.push(description + "(*." + filters[i].join(";*.") + ")|." + filters[i].join(",."));
     }
     return copy;
-  }  
+  }
 }

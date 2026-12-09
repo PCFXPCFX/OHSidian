@@ -1,49 +1,20 @@
-/*
- * Copyright (c) 2023-2025 Haitai FangYuan Co., Ltd.
- * Redistribution and use in source and binary forms, with or without modification,
- * are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice, this list of
- *    conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice, this list
- *    of conditions and the following disclaimer in the documentation and/or other materials
- *    provided with the distribution.
- *
- * 3. Neither the name of the copyright holder nor the names of its contributors may be used
- *    to endorse or promote products derived from this software without specific prior written
- *    permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
- * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
- * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
- * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
- * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
- * OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
- * OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
- * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
+// Copyright (c) 2024 Huawei Device Co., Ltd. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import { inject, injectable } from 'inversify';
 import { Want, wantConstant } from '@kit.AbilityKit';
-import { BusinessError } from '@kit.BasicServicesKit';
-import common from '@ohos.app.ability.common';
-import OpenLinkOptions from '@ohos.app.ability.OpenLinkOptions';
-import uri from '@ohos.uri';
 
 import { BaseAdapter } from '../common/BaseAdapter';
 import LogMethod from '../common/LogDecorator';
-import LogUtil from '../utils/LogUtil';
 import LaunchHelper from '../utils/LaunchHelper';
 import { ContextAdapter } from './ContextAdapter';
+import LogUtil from '../utils/LogUtil';
+
+const TAG: string = 'ExternalProtocolAdapter';
 
 @injectable()
 export class ExternalProtocolAdapter extends BaseAdapter {
-  private static TAG: string = 'ExternalProtocolAdapter';
-  private static ALLOWED_SCHEMES: string[] = ['http', 'https', 'mailto', 'tel', 'obsidian'];
   private ctxAdapter: ContextAdapter;
 
   constructor(@inject(ContextAdapter) ctxAdapter: ContextAdapter) {
@@ -51,59 +22,52 @@ export class ExternalProtocolAdapter extends BaseAdapter {
     this.ctxAdapter = ctxAdapter;
   }
 
-  // Only launch well-known web/contact schemes. The renderer passes arbitrary
-  // strings here and FLAG_START_WITHOUT_TIPS silently launches the handler,
-  // so an unfiltered URI would let a page open arbitrary system handlers.
   @LogMethod
-  openExternal(urlStr: string) {
-    let scheme: string = '';
-    try {
-      scheme = (new uri.URI(urlStr)).scheme.toLowerCase();
-    } catch (err) {
-      LogUtil.error(ExternalProtocolAdapter.TAG, 'openExternal: failed to parse url');
-      return;
+  async openExternal(urlStr: string) {
+    let cleanURL = urlStr;
+    const hashIndex = urlStr.indexOf('#');
+    if (hashIndex !== -1) {
+      cleanURL = urlStr.substring(0, hashIndex);
     }
-    if (scheme.length === 0 || !ExternalProtocolAdapter.ALLOWED_SCHEMES.includes(scheme)) {
-      LogUtil.error(ExternalProtocolAdapter.TAG, 'openExternal: scheme not allowed: ' + scheme);
-      return;
-    }
-    // Handover HB-4 (2026-11-17 audit, capability upgrade - not a defect): for
-    // http/https the official entry since API 12 is the application-link call
-    // `openLink`, not an implicit Want. It validates the target and lets the
-    // system fall back to the browser when no App Linking target is installed;
-    // `mailto`/`tel`/`obsidian` are Deep Linking cases and stay on the implicit
-    // Want. A failed/unsupported openLink falls back to the Want path, so a
-    // device that answered the old way keeps working.
-    if (scheme === 'http' || scheme === 'https') {
-      const uiContext = this.ctxAdapter.getActiveContext() as common.UIAbilityContext;
-      if (uiContext) {
-        try {
-          // appLinkingOnly=false = allow the ordinary browser/web handler.
-          const options: OpenLinkOptions = { appLinkingOnly: false };
-          uiContext.openLink(urlStr, options)
-            .then(() => {
-              LogUtil.info(ExternalProtocolAdapter.TAG, 'openExternal: openLink ok');
-            })
-            .catch((err: BusinessError) => {
-              LogUtil.warn(ExternalProtocolAdapter.TAG,
-                'openExternal: openLink failed (' + JSON.stringify(err) + '), falling back to implicit Want');
-              this.launchImplicit(urlStr);
-            });
-          return;
-        } catch (exception) {
-          LogUtil.warn(ExternalProtocolAdapter.TAG,
-            'openExternal: openLink threw (' + JSON.stringify(exception) + '), falling back to implicit Want');
-        }
-      }
-    }
-    this.launchImplicit(urlStr);
-  }
 
-  private launchImplicit(urlStr: string): void {
     const want: Want = {
       flags: wantConstant.Flags.FLAG_START_WITHOUT_TIPS,
-      uri: urlStr
+      uri: cleanURL,
+      action: "ohos.want.action.viewData"
     }
-    LaunchHelper.Launch(this.ctxAdapter.getActiveContext(), want);
+    // Launch target app
+    const launchResult = await LaunchHelper.AsyncLaunch(this.ctxAdapter.getActiveContext(), want);
+
+    if (!launchResult) {
+      let marketReferrer: undefined | string;
+      const hash = urlStr.substring(hashIndex + 1);
+      const match = hash.match(/want;(.*?);end/);
+      if (match) {
+        const payload = match[1];
+        const pairs = payload.split(';');
+        for (const pair of pairs) {
+          if (pair.startsWith('S.market_referrer=')) {
+            try {
+              marketReferrer = decodeURIComponent(pair.slice('S.market_referrer='.length));
+              if (!marketReferrer.startsWith('store://')) {
+                marketReferrer = undefined;
+                throw new Error('Invalid market referrer scheme.');
+              }
+              break;
+            } catch (err) {
+              LogUtil.error(TAG, `Failed to decode market referrer. ${err.name}: ${err.message}`);
+            }
+          }
+        }
+      }
+      if (marketReferrer) {
+        const jumpToStore: Want = {
+          action: 'ohos.want.action.viewData',
+          uri: marketReferrer,
+        };
+        // Failed to launch the target app, fallback to launching the app store
+        LaunchHelper.Launch(this.ctxAdapter.getActiveContext(), jumpToStore);
+      }
+    }
   }
 }

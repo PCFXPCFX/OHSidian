@@ -9,24 +9,18 @@
       "2in1",
       "tablet"
     ],
+    /*"executableBinaryPaths": [
+      {
+        "path": "libs/arm64-v8a/electron"
+      }
+    ],*/
     "deliveryWithInstall": true,
     "installationFree": false,
     "pages": "$profile:main_pages",
     "metadata": [
       {
-        "name": "client_id",
-        "value": "1949235012553433536"
-      }
-    ],
-    "requestPermissions": [
-      {
-        // Loopback IPC between the renderer and the native video overlay.
-        "name": "ohos.permission.INTERNET"
-      },
-      {
-        // Barrel double-tap / squeeze feedback (docs/STYLUS-PEN.md §7.12).
-        // Normal permission; devices without a motor simply reject the call.
-        "name": "ohos.permission.VIBRATE"
+        "name": "electron_exec_path_ohos",
+        "value": "/data/storage/el1/bundle/libs/arm64/electron"
       }
     ],
     "abilities": [
@@ -36,10 +30,11 @@
         "description": "$string:EntryAbility_desc",
         "icon": "$media:app_icon",
         "label": "$string:EntryAbility_label",
-        "startWindowIcon": "$media:startIcon",
+        "startWindowIcon": "$media:app_icon",
         "startWindowBackground": "$color:start_window_background",
         "launchType": "specified",
         "removeMissionAfterTerminate": true,
+        "continuable": true,
         "exported": true,
         "skills": [
           {
@@ -51,68 +46,49 @@
               "action.system.home",
               "ohos.want.action.viewData"
             ],
-            "uris": []
+            "uris": [
+              {
+                "type": "application/pdf",
+                "scheme": 'file',
+                "linkFeature": "FileOpen"
+              },
+              {
+                "type": "text/html",
+                "scheme": 'file',
+                "linkFeature": "FileOpen"
+              },
+              {
+                "type": "application/x-mimearchive",
+                "scheme": 'file',
+                "linkFeature": "FileOpen"
+              },
+              {
+                "scheme": "http"
+              },
+              {
+                "scheme": "https"
+              },
+              {
+                "scheme": "electron"
+              }
+            ]
           },
           {
-            // Register the obsidian:// scheme so the system/browser can hand
-            // OAuth deep-link callbacks (e.g. Remotely Save / 坚果云 login)
-            // straight back to this app.
             "actions": [
               "ohos.want.action.viewData"
             ],
             "uris": [
               {
-                "scheme": "obsidian"
-              }
-            ]
-          },
-          {
-            // Share target (system share sheet / 华为分享 / 碰一碰). The
-            // system matches the shared UTD types against this declaration,
-            // so every accepted type MUST be enumerated; maxFileSupported
-            // defaults to 0 (= never listed). See docs/DRAG-DROP-INBOUND.md.
-            "actions": [
-              "ohos.want.action.sendData",
-              "ohos.want.action.sendMultipleData"
-            ],
-            "uris": [
-              {
-                "scheme": "file",
-                "utd": "general.image",
-                "maxFileSupported": 9
-              },
-              {
-                "scheme": "file",
-                "utd": "general.video",
-                "maxFileSupported": 9
-              },
-              {
-                "scheme": "file",
-                "utd": "general.audio",
-                "maxFileSupported": 9
-              },
-              {
-                "scheme": "file",
-                "utd": "general.file",
-                "maxFileSupported": 9
-              },
-              {
-                "scheme": "file",
-                "utd": "general.plain-text",
-                "maxFileSupported": 1
-              },
-              {
-                "scheme": "file",
-                "utd": "general.hyperlink",
-                "maxFileSupported": 1
-              },
-              {
-                "scheme": "file",
-                "utd": "general.html",
-                "maxFileSupported": 1
+                "scheme": "link"
               }
             ]
           }
+        ],
+        "metadata": [
+          {
+            "name": "ohos.ability.shortcuts",
+            "resource": "$profile:shortcuts_config"
+          },
         ],
       },
       {
@@ -122,16 +98,7 @@
         "startWindowIcon": "$media:app_icon",
         "startWindowBackground": "$color:start_window_background",
         "removeMissionAfterTerminate": true,
-        "exported": false,
-        "skills": [
-          {
-            "actions": [
-              "ohos.want.action.viewData"
-            ],
-            "uris": []
-          }
-        ],
-        "process": ':browser'
+        "exported": true,
       },
       {
         "name": "StatelessAbility",
@@ -143,7 +110,27 @@
         "launchType": "specified",
         "removeMissionAfterTerminate": true,
         "exported": true,
-        "process": ':browser'
+      },
+      {
+        "name": "TaskManagerAbility",
+        "srcEntry": "./ets/entryability/TaskManagerAbility.ets",
+        "description": "$string:TaskManagerAbility_desc",
+        "label": "$string:TaskManagerAbility_label",
+        "startWindowIcon": "$media:app_icon",
+        "startWindowBackground": "$color:start_window_background",
+        "launchType": "specified",
+        "removeMissionAfterTerminate": true,
+        "exported": true,
+      },
+      {
+        "name": "HideKeeperAbility",
+        "srcEntry": "./ets/entryability/HideKeeperAbility.ets",
+        "startWindowIcon": "$media:app_icon",
+        "startWindowBackground": "$color:start_window_background",
+        "launchType": "singleton",
+        "excludeFromMissions": true,
+        "removeMissionAfterTerminate": true,
+        "exported": false,
       }
     ],
     "extensionAbilities": [
@@ -159,7 +146,11 @@
         "name": "BrowserEmbeddedAbility",
         "srcEntry": "./ets/extensionAbility/BrowserEmbeddedAbility.ets",
         "type": "embeddedUI",
-        "exported": false,
+      }
+    ],
+    "definePermissions": [
+      {
+        "name": "ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY"
       }
     ]
   }

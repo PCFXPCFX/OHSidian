@@ -1,37 +1,11 @@
-/*
- * Copyright (c) 2023-2025 Haitai FangYuan Co., Ltd.
- * Redistribution and use in source and binary forms, with or without modification,
- * are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice, this list of
- *    conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice, this list
- *    of conditions and the following disclaimer in the documentation and/or other materials
- *    provided with the distribution.
- *
- * 3. Neither the name of the copyright holder nor the names of its contributors may be used
- *    to endorse or promote products derived from this software without specific prior written
- *    permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
- * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
- * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
- * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
- * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
- * OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
- * OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
- * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
+// Copyright (c) 2024 Huawei Device Co., Ltd. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
-import { injectable, inject } from 'inversify';
+import { injectable } from 'inversify';
 import { BusinessError } from '@ohos.base';
 import image from '@ohos.multimedia.image';
 import { Size } from '@kit.ArkUI';
-import { AbilityManager } from '../common/AbilityManager';
 import { BaseAdapter } from '../common/BaseAdapter';
 import LogUtil from '../utils/LogUtil';
 import LogMethod from '../common/LogDecorator';
@@ -46,14 +20,11 @@ export class MediaAdapter extends BaseAdapter {
     width: 320,
     height: 240
   };
-  private abilityManager: AbilityManager;
 
-  constructor(
-    @inject(AbilityManager) abilityManager: AbilityManager) {
+  constructor() {
     super();
     this.previewReceiver =
       image.createImageReceiver(this.defaultSize, image.ImageFormat.JPEG, 8);
-    this.abilityManager = abilityManager;
   }
 
   @LogMethod
@@ -65,17 +36,8 @@ export class MediaAdapter extends BaseAdapter {
     });
   }
 
-  private imageArrivalRegistered: boolean = false;
-
   @LogMethod
   getImageReceiver() {
-    // One receiver, one listener: a second on('imageArrival') would stack
-    // listeners and handle every frame N times (and the second release()
-    // would throw). Re-registration is a no-op.
-    if (this.imageArrivalRegistered) {
-      return;
-    }
-    this.imageArrivalRegistered = true;
     this.previewReceiver.on('imageArrival', () => {
       let img: image.Image = this.nativeContext.readImageFromReceiver(this.previewReceiver);
       if (img) {
@@ -84,21 +46,5 @@ export class MediaAdapter extends BaseAdapter {
         LogUtil.error(TAG, 'image undefined');
       }
     })
-  }
-  
-  getCameraOrientation(): number {
-    let context = getContext(this);
-    let cameraManager = camera.getCameraManager(context);
-    let cameraDevices = cameraManager.getSupportedCameras();
-    if (cameraDevices.length) {
-      return cameraDevices[0].cameraOrientation;
-    }
-    LogUtil.error(TAG, 'cameraDevices is null, get cameraDevices failed');
-    return 0;
-  }
-
-  @LogMethod
-  beep() {
-    LogUtil.info(TAG, 'Beep is called');
   }
 }

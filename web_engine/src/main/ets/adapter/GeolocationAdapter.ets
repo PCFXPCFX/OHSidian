@@ -1,31 +1,6 @@
-/*
- * Copyright (c) 2023-2025 Haitai FangYuan Co., Ltd.
- * Redistribution and use in source and binary forms, with or without modification,
- * are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice, this list of
- *    conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice, this list
- *    of conditions and the following disclaimer in the documentation and/or other materials
- *    provided with the distribution.
- *
- * 3. Neither the name of the copyright holder nor the names of its contributors may be used
- *    to endorse or promote products derived from this software without specific prior written
- *    permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
- * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
- * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
- * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
- * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
- * OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
- * OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
- * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
+// Copyright (c) 2024 Huawei Device Co., Ltd. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import { injectable } from 'inversify';
 import geoLocationManager from '@ohos.geoLocationManager';
@@ -38,33 +13,15 @@ import LogMethod from '../common/LogDecorator';
 @injectable()
 export class GeolocationAdapter extends BaseAdapter {
   private static TAG: string = 'GeolocationAdapter';
-  // The engine may call StartListening more than once (e.g. once per page or
-  // plugin). Each system-level 'locationChange' subscription with a 1s
-  // interval keeps the GNSS at full power, so share ONE subscription among
-  // all engine listeners and forward each fix to all of them.
-  private locationListeners: Array<(location: geoLocationManager.Location) => void> = [];
-  private subscribed: boolean = false;
 
   @LogMethod
   startListening(
     onLocationReport: (location: geoLocationManager.Location) => void,
     onErrorReport: (errorCode: number) => void
   ): void {
-    if (onLocationReport) {
-      this.locationListeners.push(onLocationReport);
-    }
-    if (this.subscribed) {
-      return;
-    }
     let locationChange = (location: geoLocationManager.Location): void => {
       if (location) {
-        for (let i: number = 0; i < this.locationListeners.length; i++) {
-          try {
-            this.locationListeners[i](location);
-          } catch (err) {
-            LogUtil.error(GeolocationAdapter.TAG, 'listener failed: ' + JSON.stringify(err));
-          }
-        }
+        onLocationReport(location);
       }
     };
     let requestInfo: geoLocationManager.LocationRequest = {
@@ -76,7 +33,6 @@ export class GeolocationAdapter extends BaseAdapter {
     };
     try {
       geoLocationManager.on('locationChange', requestInfo, locationChange);
-      this.subscribed = true;
     } catch (err) {
       LogUtil.error(GeolocationAdapter.TAG, 'err:' + JSON.stringify(err));
       onErrorReport((err as BusinessError.BusinessError).code);
@@ -85,15 +41,6 @@ export class GeolocationAdapter extends BaseAdapter {
 
   @LogMethod
   stopListening(): void {
-    this.locationListeners = [];
-    if (!this.subscribed) {
-      return;
-    }
-    this.subscribed = false;
-    try {
-      geoLocationManager.off('locationChange');
-    } catch (err) {
-      LogUtil.error(GeolocationAdapter.TAG, 'off failed: ' + JSON.stringify(err));
-    }
+    geoLocationManager.off('locationChange');
   }
 }

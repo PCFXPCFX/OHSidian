@@ -1,35 +1,13 @@
-/*
- * Copyright (c) 2023-2025 Haitai FangYuan Co., Ltd.
- * Redistribution and use in source and binary forms, with or without modification,
- * are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice, this list of
- *    conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice, this list
- *    of conditions and the following disclaimer in the documentation and/or other materials
- *    provided with the distribution.
- *
- * 3. Neither the name of the copyright holder nor the names of its contributors may be used
- *    to endorse or promote products derived from this software without specific prior written
- *    permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
- * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
- * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
- * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
- * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
- * OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
- * OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
- * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
+// Copyright (c) 2024 Huawei Device Co., Ltd. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import adapter from 'libadapter.so';
+import Inject from '../common/InjectModule';
+import { ContextPathAdapter } from '../adapter/ContextPathAdapter';
 import { ContextType } from '../common/Constants';
 import { NativeContext } from '../interface/CommonInterface';
+import LogUtil from './LogUtil';
 
 export default class JsBindingUtils {
   private static currentContext: NativeContext;
@@ -56,5 +34,29 @@ export default class JsBindingUtils {
       return JsBindingUtils.currentContext;
     }
     return adapter.getNativeContext(contextType);
+  }
+
+  static SetContextPaths() {
+    const contextPathAdapter = Inject.get(ContextPathAdapter);
+    if (!contextPathAdapter) {
+      LogUtil.error('JsBindingUtils', 'SetContextPaths: ContextPathAdapter not available');
+      return;
+    }
+    const safeGet = (fn: () => string, defaultValue: string = ''): string => {
+      try { return fn(); } catch (e) { return defaultValue; }
+    };
+    const paths: Record<string, string> = {
+      "cacheDir": safeGet(() => contextPathAdapter.getCacheDir()),
+      "filesDir": safeGet(() => contextPathAdapter.getFilesDir()),
+      "tempDir": safeGet(() => contextPathAdapter.getTempDir()),
+      "userDocumentDir": safeGet(() => contextPathAdapter.getUserDocumentDir()),
+      "userDesktopDir": safeGet(() => contextPathAdapter.getUserDesktopDir()),
+      "userDownloadDir": safeGet(() => contextPathAdapter.getUserDownloadDir()),
+    };
+    if (adapter.SetContextPaths) {
+      adapter.SetContextPaths(paths);
+    } else {
+      LogUtil.error('JsBindingUtils', 'SetContextPaths: adapter.SetContextPaths not found in C++ module');
+    }
   }
 }

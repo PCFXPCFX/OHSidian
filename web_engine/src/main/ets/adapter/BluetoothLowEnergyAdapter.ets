@@ -1,31 +1,6 @@
-/*
- * Copyright (c) 2023-2025 Haitai FangYuan Co., Ltd.
- * Redistribution and use in source and binary forms, with or without modification,
- * are permitted provided that the following conditions are met:
- *
- * 1. Redistributions of source code must retain the above copyright notice, this list of
- *    conditions and the following disclaimer.
- *
- * 2. Redistributions in binary form must reproduce the above copyright notice, this list
- *    of conditions and the following disclaimer in the documentation and/or other materials
- *    provided with the distribution.
- *
- * 3. Neither the name of the copyright holder nor the names of its contributors may be used
- *    to endorse or promote products derived from this software without specific prior written
- *    permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
- * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
- * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
- * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
- * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
- * OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
- * OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
- * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
+// Copyright (c) 2024 Huawei Device Co., Ltd. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import { injectable } from 'inversify';
 import { BaseAdapter } from '../common/BaseAdapter';
@@ -69,7 +44,6 @@ export class BluetoothLowEnergyAdapter extends BaseAdapter {
   static SERVICE_MAP: HashMap<string, ble.GattService> = new HashMap();
   static DESCRIPTOR_MAP: HashMap<string, ble.BLEDescriptor> = new HashMap();
   static CHARACTERISTIC_CHANGE_MAP: HashMap<string, (arr: ArrayBuffer, error_code: number) => void> = new HashMap();
-  static NOTIFY_LISTENING_DEVICES: HashMap<string, boolean> = new HashMap();
   static PROPERTY_READ: number = 1 << 1;
   static PROPERTY_WRITE_WITHOUT_RESPONSE: number = 1 << 2;
   static PROPERTY_WRITE: number = 1 << 3;
@@ -109,13 +83,6 @@ export class BluetoothLowEnergyAdapter extends BaseAdapter {
   @LogMethod
   startDiscoveryMonitor(onReceiveEvent: (data: ArrayBuffer, scanResult: ble.ScanResult) => void): void {
     try {
-      // Re-registering without dropping the previous listener would stack
-      // system callbacks; stopDiscoveryMonitor only knows the LAST one, so
-      // the stale closure would keep delivering scans forever.
-      const previous = BluetoothLowEnergyAdapter.ON_GATT_CHANGE_CALLBACK;
-      if (previous) {
-        ble.off('BLEDeviceFind', previous);
-      }
       const onTransformReceiveEvent = (scanResults: Array<ble.ScanResult>) => {
         for (let scanResultsElement of scanResults) {
           const buffer: ArrayBuffer = scanResultsElement.data;
@@ -172,25 +139,7 @@ export class BluetoothLowEnergyAdapter extends BaseAdapter {
     try {
       device.disconnect();
       device.off('BLEConnectionStateChange');
-      device.off('BLECharacteristicChange');
       BluetoothLowEnergyAdapter.GATT_MAP.remove(deviceId);
-      // The notify listener is bound to THIS GattClientDevice object; on
-      // reconnect a fresh device object is created, so the per-device flag
-      // and this device's pending callbacks must be dropped too - otherwise
-      // subscribeToNotifications would skip registering on the new object
-      // and notifications would stay dead until app restart.
-      BluetoothLowEnergyAdapter.NOTIFY_LISTENING_DEVICES.remove(deviceId);
-      let staleIds: Array<string> = [];
-      let prefix: string = deviceId + '_';
-      BluetoothLowEnergyAdapter.CHARACTERISTIC_CHANGE_MAP.forEach((value, key) => {
-        // HashMap.forEach types key as possibly undefined; guard before use.
-        if (key !== undefined && key.startsWith(prefix)) {
-          staleIds.push(key);
-        }
-      });
-      staleIds.forEach((key) => {
-        BluetoothLowEnergyAdapter.CHARACTERISTIC_CHANGE_MAP.remove(key);
-      });
     } catch (err) {
       LogUtil.error(BluetoothLowEnergyAdapter.TAG, `createGattClientDevice failed, code is ${err.code}, message is ${err.message}`);
     }
@@ -326,9 +275,6 @@ export class BluetoothLowEnergyAdapter extends BaseAdapter {
 
       })
       callback(ServiceInfos);
-    }).catch((err: BusinessError) => {
-      LogUtil.error(BluetoothLowEnergyAdapter.TAG, `setServicesMap error, err.code is ${err.code} errMessage is ${err.message}`);
-      callback(ServiceInfos);
     })
   }
 
@@ -426,20 +372,15 @@ export class BluetoothLowEnergyAdapter extends BaseAdapter {
     }
     device.setCharacteristicChangeNotification(characteristic, true);
     BluetoothLowEnergyAdapter.CHARACTERISTIC_CHANGE_MAP.set(id, callback);
-    // Register at most one system listener per device: every subscription adds
-    // a new listener otherwise, delivering each notification N times.
-    if (!BluetoothLowEnergyAdapter.NOTIFY_LISTENING_DEVICES.hasKey(deviceId)) {
-      BluetoothLowEnergyAdapter.NOTIFY_LISTENING_DEVICES.set(deviceId, true);
-      device.on('BLECharacteristicChange', (chara) => {
-        let identifier = deviceId + "_" + chara.serviceUuid + "_" + chara.characteristicUuid;
-        if (BluetoothLowEnergyAdapter.CHARACTERISTIC_CHANGE_MAP.hasKey(identifier)) {
-          let callback = BluetoothLowEnergyAdapter.CHARACTERISTIC_CHANGE_MAP.get(identifier);
-          callback(chara.characteristicValue, BluetoothLowEnergyAdapter.ERROR_NULL);
-        } else {
-          LogUtil.info(BluetoothLowEnergyAdapter.TAG, `characteristic not regist , id is ${identifier}`);
-        }
-      });
-    }
+    device.on('BLECharacteristicChange', (chara) => {
+      let identifier = deviceId + "_" + chara.serviceUuid + "_" + chara.characteristicUuid;
+      if (BluetoothLowEnergyAdapter.CHARACTERISTIC_CHANGE_MAP.hasKey(identifier)) {
+        let callback = BluetoothLowEnergyAdapter.CHARACTERISTIC_CHANGE_MAP.get(identifier);
+        callback(chara.characteristicValue, BluetoothLowEnergyAdapter.ERROR_NULL);
+      } else {
+        LogUtil.info(BluetoothLowEnergyAdapter.TAG, `characteristic not regist , id is ${identifier}`);
+      }
+    });
   }
 
   @LogMethod
@@ -454,7 +395,6 @@ export class BluetoothLowEnergyAdapter extends BaseAdapter {
     try {
       if (BluetoothLowEnergyAdapter.CHARACTERISTIC_CHANGE_MAP.isEmpty()) {
         device.off('BLECharacteristicChange');
-        BluetoothLowEnergyAdapter.NOTIFY_LISTENING_DEVICES.remove(deviceId);
       }
       callback(BluetoothLowEnergyAdapter.ERROR_NULL);
     } catch (err) {
@@ -471,7 +411,6 @@ export class BluetoothLowEnergyAdapter extends BaseAdapter {
     if (descriptor === undefined) {
       LogUtil.error(BluetoothLowEnergyAdapter.TAG, `missing  descriptor, id is ${id}`);
       callback(BluetoothLowEnergyAdapter.ERROR_FAILED);
-      return;
     }
     descriptor.descriptorValue = value;
     try {
@@ -504,8 +443,6 @@ export class BluetoothLowEnergyAdapter extends BaseAdapter {
     let service = BluetoothLowEnergyAdapter.SERVICE_MAP.get(serviceId);
     if (service == undefined) {
       LogUtil.error(BluetoothLowEnergyAdapter.TAG, `missing  service, id is ${serviceId}`);
-      callback(new Array<CharacteristicInfo>());
-      return;
     }
     let CharacteristicInfos = new Array<CharacteristicInfo>();
     service.characteristics.forEach((chara) => {
@@ -546,8 +483,6 @@ export class BluetoothLowEnergyAdapter extends BaseAdapter {
     let characteristic = BluetoothLowEnergyAdapter.CHARACTERISTIC_MAP.get(characteristicId);
     if (characteristic == undefined) {
       LogUtil.error(BluetoothLowEnergyAdapter.TAG, `missing  characteristic, id is ${characteristicId}`);
-      callback(DescriptorInfos);
-      return;
     }
     characteristic.descriptors.forEach((des) => {
       let identifier = deviceId + "_" + des.serviceUuid + "_" + des.characteristicUuid + "_" + des.descriptorUuid;
