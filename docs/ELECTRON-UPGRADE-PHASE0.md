@@ -67,3 +67,76 @@
 | L0-4 正式 diff | 🟡 预检完成 | v40 壳已解包，可出双线完整冲突清单与工期校准 |
 
 **结论**：L0-1 双线**通过**（版本、体积、鸿蒙依赖、壳结构全部可验证；版本号自报与发布 tag 差一位属上游打包惯例，按修正后的判据接受）。迁移的第一道硬闸门转移到 **L0-2/L0-3（需真机）** 与 **L0-5（许可）**。
+
+## 5. L0-2 官方壳冒烟（双线，真机通过）
+
+设备：**HUAWEI MatePad Air（BKY-W10）**，OpenHarmony 7.0.0.111（SP16），API 26，tablet。
+本机 DevEco SDK 26.0.0.105 + hvigor/ohpm；签名沿用本机 DevEco 自动生成的 debug profile
+（bundle `com.mikannqaq.obsidian`、UDID 已绑定、7 个 ACL）。
+
+为让 CPF 壳在本机签名材料下可安装，冒烟壳做了 4 处**仅工程侧**调整（不涉及引擎二进制）：
+
+| 调整 | 原因 |
+| --- | --- |
+| `bundleName` 改为 `com.mikannqaq.obsidian`、versionCode 高于已装 2.3.0 | 本机 debug profile 绑定该 bundle + 设备 UDID；升级安装保留应用数据 |
+| `signingConfigs` 换成本机 DevEco 材料；`compatibleSdkVersion 6.0.2(22)` / target `6.1.1(24)` | 壳原始配置指向打包者 Mac 路径（v40 甚至没有 signingConfigs） |
+| 裁剪 `requestPermissions` 中本机 profile 不授予的 ACL 项（如 `WEB_NATIVE_MESSAGING`） | 首次安装报 `9568329`（install failed due to grant request permissions failed）——即计划 D11 的真实复现 |
+| 注入最小 Electron payload 到 `resfile/resources/app/`（含视频测试页与 4 个 mp4） | 壳包内没有 app 负载；注入点与 OHSidian 完全一致 |
+
+两线均 **BUILD SUCCESSFUL → install bundle successfully → EntryAbility 拉起开窗**；壳自报版本正确
+（v37：`electron=37.2.0 chrome=138.0.7204.45 node=22.17.0`；v40：`electron=40.0.1-release chrome=144.0.7559.76 node=24.11.1`，
+`platform=openharmony arch=arm64`）。
+
+## 6. L0-3 硬解定谳（双线均通过，第一验收项）
+
+测试页在 `<video muted autoplay>` 中同时播放 4 路文件，逐路统计 `currentTime / requestVideoFrameCallback 帧数 / waiting+stalled 次数 / 错误`，真机连续 ≥60 s：
+
+| 用例 | v37.2.1（60 s 采样） | v40.0.1（60 s 采样） |
+| --- | --- | --- |
+| HEVC 8-bit 1080p（2 s loop） | frames **1973**，maxT 1.96，errors 0 | frames **1844**，maxT 1.97，errors 0 |
+| HEVC 10-bit 1080p（2 s loop） | frames **1975**，maxT 1.95，errors 0 | frames **1839**，maxT 1.97，errors 0 |
+| HEVC 8-bit 720p（10 s） | 正常播完 `ENDED`（t=10.00） | 正常播完 `ENDED`（t=10.00） |
+| H.264 720p（10 s 对照） | 正常播完 `ENDED`（t=10.00） | 正常播完 `ENDED`（t=10.00） |
+
+**硬解证据（hilog）**：
+- v37：系统 `av_codec_service/VCODEC` 出现 `hevc_get_remain_img` 等 HEVC 解码器日志；chromium `ohos_media_decoder_bridge_impl.cc: StartBridgeDecoder[VideoDecoder] start decoder`、`CodecClient {Start} success`；
+- v40：`av_codec_service/HCODEC: InBufUsToOmx got first input, pts=0, len=43677`（**硬件编解码器 OMX**）+ `CodecClient {Start} success`；
+- 两线 **`Configure invalid argument` 计数 = 0**（旧 132 基座的三层缺陷 L1 症状不再出现）；
+- 观察项：循环/flush 边界会出现 `OhosVideoDecoder::DequeueOutput failed/drained` 警告，未影响持续播放（Phase 1 回归观察项）。
+
+![v37.2.1 HEVC 60s](images/electron-upgrade/spike-v37-hevc-60s.jpg)
+
+![v40.0.1 HEVC 60s](images/electron-upgrade/spike-v40-hevc-60s.jpg)
+
+> 判定：**双线通过**（§8.3 第一分支）→ 目标基座取更新代际 **v40.0.1**；`NativeVideoOverlay` 降为默认关闭的兜底；
+> W 路线（WebCodecs + Canvas）可重估。HEVC 8/10-bit 内联 `<video>` 在两条线上都真实出帧，
+> 旧基座「1 帧后停」未被复现。
+
+## 7. L0-4 合并量（双线实测，修正计划的「40 线冲突更少」假设）
+
+以 OHSidian **2.3.0（rev220）** 为 ours，与两线壳的 web_engine 逐文件对比：
+
+| 子域 | v37 shared / differing / changed lines | v40 shared / differing / changed lines |
+| --- | --- | --- |
+| adapter | 41 / 41 / 4,721 | 44 / 44 / 6,660 |
+| jsbindings | 40 / 40 / 1,239 | 43 / 43 / 1,721 |
+| components | 5 / 5 / 304 | 4 / 4 / 458 |
+| utils | 3 / 3 / 248 | 3 / 3 / 317 |
+| ability | 4 / 4 / 4,252 | 4 / 4 / 4,624 |
+| **合计** | **93 / 10,764** | **98 / 13,780** |
+
+v40 壳相比 v37 更接近我们的 adapter 族（49 vs 43；ours 51 / bindings 49 / components 6），但**共享文件的差异行更多**
+（13.8k vs 10.8k，主要来自 ability/adapters 的上游演进），不能按「代数更新=冲突更少」估算工期；
+计划 §5/R1 的 L2 工作量以 **v40 的 98 文件 / 13.8k 行** 为基线。
+
+v40 壳独有（需决定保留/删除）：`AutoUpdaterAdapter`、`EtsBridgeAdapter`、`NativeMessagingAdapter`、`ShareAdapter`、`WebAppAdapter`；
+OHSidian 独有（必须迁移）：`CloudSyncAdapter`、`PasteBoardApadter`、`PdfInkWriter`、`PopupWindowAdapter`、`ScreenshotAdapter`、`StylusAdapter`、`TrashAdapter` 等 7 个 adapter 与对应 Bind。
+
+## 8. 阶段结论与下一步
+
+- **Go**：L0-1/L0-2/L0-3 全部通过，目标线 = **v40.0.1**；迁移按 §10 进入 Phase 1。
+- **仍阻塞**：L0-5 许可（两包内无 LICENSE/NOTICE，需 CPF 社区确认再分发条款）；
+- 设备已恢复 **OHSidian 2.3.0**（本地为升级安装临时使用 versionCode 2030003，仓库源码保持 2030000，未提交版本变更）；
+  spike 壳 HAP、测试 payload 与证据位于 `.dsh-tmp/electron-ohos/`（未入库）。
+- Phase 1 第一批：以 v40 壳为基替换 `electron/libs/arm64-v8a` 三 so + Chromium 资源族，保留 pandoc/字体/vulkan/asar 负载；
+  同步把 v40 壳的 `requestPermissions` ACL 差异、`account_quick_login` HAR、`web_engine/childProcess` 模块边界纳入 L2-g。
