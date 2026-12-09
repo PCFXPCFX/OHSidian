@@ -45,6 +45,10 @@ export class WebAbility extends WebBaseAbility {
   private restoreHiddenWindowForExternalRelaunch: boolean = false;
 
   onConfigurationUpdate(config: Configuration) {
+    if (config.fontSizeScale !== undefined && config.fontSizeScale > 0) {
+      const fsPatch: Record<string, Object> = { 'fontScale': config.fontSizeScale };
+      this.ohsidianPatchModeField(fsPatch);
+    }
     if (config.colorMode !== undefined) {
       this.nativeThemeAdapter?.setSystemNativeTheme(config.colorMode);
     }
@@ -219,6 +223,14 @@ export class WebAbility extends WebBaseAbility {
       try {
         data.on('keyboardHeightChange', (height) => {
           this.nativeContext.OnKeyboardHeightChange(this.xcomponentId, height);
+          try {
+            const density: number = display.getDefaultDisplaySync().densityPixels;
+            const cssHeight: number = density > 0 ? Math.round(height / density) : 0;
+            const kbPatch: Record<string, Object> = { 'keyboard': cssHeight };
+            this.ohsidianPatchModeField(kbPatch);
+          } catch (kbPublishException) {
+            LogUtil.warn(TAG, 'keyboard publish failed: ' + JSON.stringify(kbPublishException));
+          }
         });
       } catch (exception) {
         LogUtil.error(TAG, 'Failed to listener for keyboard height changes: ' + JSON.stringify(exception));
@@ -590,6 +602,14 @@ export class WebAbility extends WebBaseAbility {
         cfg = {};
       }
       cfg['systemMode'] = deviceInfo.deviceType === 'tablet' ? 'touch' : 'desktop';
+      // System font-size scale: the renderer applies it with webFrame zoom.
+      try {
+        const scaleRaw: number | undefined = this.context.config.fontSizeScale;
+        const fontScale: number = (scaleRaw !== undefined && scaleRaw > 0) ? scaleRaw : 1;
+        cfg['fontScale'] = fontScale;
+      } catch (fontScaleException) {
+        cfg['fontScale'] = 1;
+      }
       cfg['windowDecor'] = this.ohsidianUserDrawsFrame() ? 'none' : 'system';
       // Touch fullscreen (system bars hidden, frame hidden): the renderer pads
       // its own safe area, so stale geometry from an older build (windows[...]
@@ -622,6 +642,33 @@ export class WebAbility extends WebBaseAbility {
         ' windowDecor=' + cfg['windowDecor']);
     } catch (publishException) {
       LogUtil.warn(TAG, 'publish ohsidian-mode failed: ' + JSON.stringify(publishException));
+    }
+  }
+
+  // Read-modify-write one field of the shared mode file (keyboard height,
+  // font scale): the renderer owns other fields and must keep them.
+  private ohsidianPatchModeField(patch: Record<string, Object>): void {
+    try {
+      const filesDir: string = this.context.getApplicationContext().filesDir;
+      const filePath: string = filesDir + "/ohsidian-mode.json";
+      let cfg: Record<string, Object> = {};
+      try {
+        if (fileIo.accessSync(filePath)) {
+          cfg = JSON.parse(fileIo.readTextSync(filePath)) as Record<string, Object>;
+          if (!cfg) {
+            cfg = {};
+          }
+        }
+      } catch (readException) {
+        cfg = {};
+      }
+      const keys: string[] = Object.keys(patch);
+      for (let i = 0; i < keys.length; i++) {
+        cfg[keys[i]] = patch[keys[i]];
+      }
+      this.ohsidianWriteModeFile(filePath, cfg);
+    } catch (patchException) {
+      LogUtil.warn(TAG, 'patch ohsidian-mode failed: ' + JSON.stringify(patchException));
     }
   }
 

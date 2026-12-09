@@ -43,6 +43,7 @@ import { ProcessAdapterBind } from '../jsbindings/ProcessAdapterBind';
 import { RunningLockAdapterBind } from '../jsbindings/RunningLockAdapterBind';
 import { ScreenlockMonitorAdapterBind } from '../jsbindings/ScreenlockMonitorAdapterBind';
 import { ShapeDetectionAdapterBind } from '../jsbindings/ShapeDetectionAdapterBind';
+import { PasteBoardAdapterBind } from './PasteBoardAdapterBind';
 import { ShareAdapterBind } from '../jsbindings/ShareAdapterBind';
 import { ScreenshotAdapterBind } from './ScreenshotAdapterBind';
 import { TrashAdapterBind } from './TrashAdapterBind';
@@ -95,6 +96,7 @@ export class JsBindingMethod {
     RunningLockAdapterBind.bind();
     ScreenlockMonitorAdapterBind.bind();
     ShapeDetectionAdapterBind.bind();
+    PasteBoardAdapterBind.bind();
     ShareAdapterBind.bind();
     ScreenshotAdapterBind.bind();
     TrashAdapterBind.bind();

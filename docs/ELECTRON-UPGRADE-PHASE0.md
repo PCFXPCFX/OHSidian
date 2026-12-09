@@ -295,3 +295,26 @@ padding 一次到位。
 `insets={top:38.67,bottom:0}`、tab header y=39（状态栏下方一行）；真机截图中桌面标题栏、
 系统窗口三键与右上保留空白均消失，仅剩 Obsidian 移动布局自身的标签条与控件。探针已随 rev231
 清理，`verify-asar` 断言同步。
+
+## 16. L2-e 功能恢复：手写笔/PDF 墨迹、粘贴板、视频覆盖层组件与输入法/字体缩放（2026-12-09）
+
+按「恢复以前的功能」清单，把 v40 壳未携带的 OHSidian 组件/适配器接回（均来自 main 2.3.0）：
+
+| 能力 | 文件 | 状态 |
+| --- | --- | --- |
+| 原生视频覆盖层（旧方案） | `components/NativeVideoOverlay.ets` | 已移植并导出（等待窗口页接线，UI 开关已存在） |
+| 手写笔 | `adapter/StylusAdapter.ets` | 已移植并导出 |
+| PDF 墨迹写入/预览 | `adapter/PdfInkWriter.ets` | 已移植并导出 |
+| 粘贴板 | `adapter/PasteBoardApadter.ets` + `PasteBoardAdapterBind` | 已移植，绑定注册进 `JsBindingMethod` |
+| `StringUtil.filterFileDocs` | `utils/StringUtil.ts` | 补回 main 超集版本（粘贴板依赖） |
+
+另外两项「看不见但影响体验」的旧能力也接回：
+
+- **输入法高度发布**：`WebAbility` 的 `keyboardHeightChange` 现在把高度换算成 CSS px 写入
+  `ohsidian-mode.json` 的 `keyboard` 字段；渲染层据此设置 `--keyboard-height`（移动布局的浮动
+  工具栏/编辑区底部避让依赖它）。
+- **系统字体缩放**：启动时读取 `context.config.fontSizeScale`、`onConfigurationUpdate` 时增量
+  更新 `cfg.fontScale`；渲染层用 `webFrame.setZoomFactor` 应用，避免被 Obsidian 自己的样式改写。
+
+构建通过；下一步是把旧 `Index.ets` 里的**墨迹画布 / 视频覆盖层接线 / 状态栏控制**按 v40 的窗口页
+结构合回来（L2-e 主体），再做一次手写笔与视频的真机回归。

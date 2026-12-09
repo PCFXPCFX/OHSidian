@@ -9,3 +9,14 @@ export { ILoginInfo, ILogin, ILoginProviderData } from './src/main/ets/interface
 export { WebNodeHandleWindow } from './src/main/ets/components/WebNodeHandleWindow';
 export { WebNodeHandleSubWindow } from './src/main/ets/components/WebNodeHandleSubWindow';
 export { registerHideKeeperContext } from './src/main/ets/ability/HideKeeperContext';
+export { NativeVideoOverlay } from './src/main/ets/components/NativeVideoOverlay';
+export { NativeVideoTheme } from './src/main/ets/components/NativeVideoOverlay';
+export { StylusAdapter } from './src/main/ets/adapter/StylusAdapter';
+export { StylusKind } from './src/main/ets/adapter/StylusAdapter';
+export { PdfInkWriter } from './src/main/ets/adapter/PdfInkWriter';
+export { PdfInkRequest } from './src/main/ets/adapter/PdfInkWriter';
+export { PdfInkResult } from './src/main/ets/adapter/PdfInkWriter';
+export { PdfInkStroke } from './src/main/ets/adapter/PdfInkWriter';
+export { PdfPreviewProbeResult } from './src/main/ets/adapter/PdfInkWriter';
+export { PdfPreviewResult } from './src/main/ets/adapter/PdfInkWriter';
+export { PdfPreviewPixelResult } from './src/main/ets/adapter/PdfInkWriter';
