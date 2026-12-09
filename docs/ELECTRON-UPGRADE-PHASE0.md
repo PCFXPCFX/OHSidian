@@ -383,3 +383,25 @@ NodeHandle 窗口创建与旧页面叠加共存成立。
 写 `cfg.keyboard` 与 `windows[browser1].keyboard`（CSS px），渲染层两条路径都能拿到真实高度。
 
 **待真机回归**：键盘弹出时浮动工具栏/编辑区是否上移；侧边栏/弹窗返回；旧视频方案；手写笔长按菜单。
+
+## 21. 自由多窗识别 / 窗口尺寸适配 + 长按菜单回归（2026-12-09）
+
+**问题**：真机在「自由多窗」里运行时，布局模式、装饰与几何都还按全屏触屏处理，窗口大小变化不
+重新发布；长按文本无菜单。
+
+**修复（`WebAbility`）**：
+
+- 新增 `ohsidianApplyWindowMode()`：按 `getWindowStatus()` 判定当前是否 `FULL_SCREEN`；
+  平板全屏 → 触屏布局 + 隐藏系统栏 + 按 frameStyle 隐藏装饰；非全屏（自由窗/PC 窗）→
+  `setWindowLayoutFullScreen(false)`、恢复系统状态栏、**强制显示系统 caption 与三键**（BUG-003），
+  `windowDecor` 发布为 `system`，insets 归零；
+- 监听 `windowStatusChange` / `windowSizeChange` / `avoidAreaChange`，任一变化都重新应用并发布
+  `systemMode`、`windowDecor`、`insets` 与 `windows[].{l,t,w,h}`（vp 换算）；
+- 真机读回自由窗状态：`systemMode=desktop`、`windowDecor=system`、`insets={0,0}`、
+  `windows.browser1 = {l:302,t:182,w:875,h:621}`，与屏幕上的浮动窗口一致。
+
+**长按菜单**：页面激活后（§19）真机长按文件行已能弹出 Obsidian 上下文菜单（桌面布局走
+右键语义，移动布局走长按菜单）；此前无菜单的根因是旧 Index 页未加载。
+
+**待回归**：全屏触屏布局下长按编辑器文本的移动端菜单；自由窗 ↔ 全屏来回切换后的布局刷新；
+窗口拖拽缩放后的内容适配。

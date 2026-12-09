@@ -322,25 +322,18 @@ export class WebAbility extends WebBaseAbility {
       }
 
       let window: window.Window = windowStage.getMainWindowSync();
-      // OHSidian: on a tablet in touch mode publish the renderer's layout mode and
-      // apply the frameless style here (this is the only guaranteed window-stage
-      // entry: the pad path below is skipped in PC mode).
+      // OHSidian: the window can run fullscreen (touch) or as a free/PC window.
+      // Layout mode, system decor and published geometry follow the CURRENT
+      // status; status/size changes re-apply and re-publish.
       const isPCStatus: string = settings.getValueSync(this.context, 'isSystemModePc', '', settings.domainName.USER_PROPERTY);
       const ohsidianTouchTablet: boolean = deviceInfo.deviceType === 'tablet' && isPCStatus !== 'true';
       LogUtil.info(TAG, '[OHSidian] touch-tablet=' + ohsidianTouchTablet + ' pc=' + isPCStatus);
-      if (ohsidianTouchTablet) {
-        this.ohsidianPublishSystemMode(window);
-        if (this.ohsidianUserDrawsFrame()) {
-          try {
-            window.setWindowDecorVisible(false);
-            const keep: boolean = this.ohsidianKeepSystemTitleButtons();
-            window.setWindowTitleButtonVisible(keep, keep, keep);
-          } catch (eLoadDecor) {
-            LogUtil.warn(TAG, "ohsidian loadContent frame hide failed: " + JSON.stringify(eLoadDecor));
-          }
-        }
-      } else {
-        window.setWindowDecorVisible(!this.hideTitleBar);
+      this.ohsidianApplyWindowMode(window);
+      try {
+        window.on('windowStatusChange', () => this.ohsidianApplyWindowMode(window));
+        window.on('windowSizeChange', () => this.ohsidianApplyWindowMode(window));
+      } catch (wmListenerException) {
+        LogUtil.warn(TAG, 'window mode listeners failed: ' + JSON.stringify(wmListenerException));
       }
       if (this.useDarkMode) {
         this.setDarkModeButton(window);
@@ -585,6 +578,43 @@ export class WebAbility extends WebBaseAbility {
   // and reserves the desktop titlebar / window-button strip on a tablet even
   // though the system frame is hidden. ArkTS owns systemMode + insets; the
   // renderer owns override (read-modify-write keeps both sides intact).
+  private ohsidianApplyWindowMode(frameWindow: window.Window): void {
+    try {
+      const status = frameWindow.getWindowStatus();
+      const fullscreen: boolean = status === window.WindowStatusType.FULL_SCREEN;
+      if (deviceInfo.deviceType === 'tablet' && fullscreen) {
+        try {
+          frameWindow.setWindowLayoutFullScreen(true);
+          frameWindow.setSpecificSystemBarEnabled('status', false);
+        } catch (fsLayoutException) {
+          LogUtil.warn(TAG, 'fullscreen layout apply failed: ' + JSON.stringify(fsLayoutException));
+        }
+      } else {
+        try {
+          frameWindow.setWindowLayoutFullScreen(false);
+          frameWindow.setSpecificSystemBarEnabled('status', true);
+        } catch (winLayoutException) {
+          LogUtil.warn(TAG, 'window layout restore failed: ' + JSON.stringify(winLayoutException));
+        }
+      }
+      if (fullscreen && this.ohsidianUserDrawsFrame()) {
+        frameWindow.setWindowDecorVisible(false);
+        const keep: boolean = this.ohsidianKeepSystemTitleButtons();
+        frameWindow.setWindowTitleButtonVisible(keep, keep, keep);
+      } else {
+        // Free/PC window: the system caption is the only title bar; keep it
+        // (BUG-003) even when Obsidian's frame style is hidden/custom.
+        frameWindow.setWindowDecorVisible(!this.hideTitleBar);
+        const visible: boolean = !this.hideTitleBar;
+        frameWindow.setWindowTitleButtonVisible(visible, visible, visible);
+        frameWindow.setWindowTitleMoveEnabled(true);
+      }
+      this.ohsidianPublishSystemMode(frameWindow);
+    } catch (windowModeException) {
+      LogUtil.warn(TAG, 'apply window mode failed: ' + JSON.stringify(windowModeException));
+    }
+  }
+
   private ohsidianPublishSystemMode(frameWindow?: window.Window): void {
     try {
       const filesDir: string = this.context.getApplicationContext().filesDir;
@@ -600,7 +630,16 @@ export class WebAbility extends WebBaseAbility {
       } catch (readException) {
         cfg = {};
       }
-      cfg['systemMode'] = deviceInfo.deviceType === 'tablet' ? 'touch' : 'desktop';
+      let isFullscreen: boolean = deviceInfo.deviceType === 'tablet';
+      if (frameWindow) {
+        try {
+          isFullscreen = frameWindow.getWindowStatus() === window.WindowStatusType.FULL_SCREEN;
+        } catch (statusException) {
+          isFullscreen = deviceInfo.deviceType === 'tablet';
+        }
+      }
+      const touchLayout: boolean = deviceInfo.deviceType === 'tablet' && isFullscreen;
+      cfg['systemMode'] = touchLayout ? 'touch' : 'desktop';
       // System font-size scale: the renderer applies it with webFrame zoom.
       try {
         const scaleRaw: number | undefined = this.context.config.fontSizeScale;
@@ -609,7 +648,7 @@ export class WebAbility extends WebBaseAbility {
       } catch (fontScaleException) {
         cfg['fontScale'] = 1;
       }
-      cfg['windowDecor'] = this.ohsidianUserDrawsFrame() ? 'none' : 'system';
+      cfg['windowDecor'] = (touchLayout && this.ohsidianUserDrawsFrame()) ? 'none' : 'system';
       // One avoidance layer only: the renderer pads body by these CSS px; the
       // ArkUI Index padding and the engine drawableRect offset stay at 0.
       let topInset: number = 0;
@@ -623,8 +662,13 @@ export class WebAbility extends WebBaseAbility {
           const avoid = frameWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
           const density: number = display.getDefaultDisplaySync().densityPixels;
           if (density > 0) {
-            topInset = avoid.topRect.height / density;
-            bottomInset = avoid.bottomRect.height / density;
+            if (isFullscreen) {
+              topInset = avoid.topRect.height / density;
+              bottomInset = avoid.bottomRect.height / density;
+            } else {
+              topInset = 0;
+              bottomInset = 0;
+            }
             const prop = frameWindow.getWindowProperties();
             winL = prop.windowRect.left / density;
             winT = prop.windowRect.top / density;
@@ -643,7 +687,7 @@ export class WebAbility extends WebBaseAbility {
       const winEntry: Record<string, Object> = {
         'l': winL, 't': winT, 'w': winW, 'h': winH,
         'insetsTop': topInset, 'insetsBottom': bottomInset,
-        'decor': this.ohsidianUserDrawsFrame() ? 'none' : 'system',
+        'decor': (touchLayout && this.ohsidianUserDrawsFrame()) ? 'none' : 'system',
         'keyboard': 0, 'xcomponentId': this.xcomponentId
       };
       const wins: Record<string, Object> = {};
@@ -770,6 +814,7 @@ export class WebAbility extends WebBaseAbility {
 
       let statusBarHeight = data.area.topRect.height;
       storage.setOrCreate('statusBarHeight', this.ohsidianUserDrawsFrame() ? 0 : statusBarHeight);
+      this.ohsidianPublishSystemMode(windowClass);
       LogUtil.info(TAG, 'Avoidarea changes,statusBarHeight:' + statusBarHeight);
       this.displayAdapter?.setStatusBarHeight(statusBarHeight);
 
