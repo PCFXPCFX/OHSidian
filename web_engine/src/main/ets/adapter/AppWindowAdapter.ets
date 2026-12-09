@@ -497,8 +497,8 @@ export class AppWindowAdapter extends BaseAdapter {
           fullscreen = true;
         }
         if (!fullscreen) {
-          windowClass?.setWindowDecorVisible(true);
-          windowClass?.setWindowTitleButtonVisible(true, true, true);
+          windowClass?.setWindowDecorVisible(false);
+          windowClass?.setWindowTitleButtonVisible(false, false, false);
           windowClass?.setWindowTitleMoveEnabled(true);
           return;
         }

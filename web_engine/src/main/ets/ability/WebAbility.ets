@@ -602,11 +602,11 @@ export class WebAbility extends WebBaseAbility {
         const keep: boolean = this.ohsidianKeepSystemTitleButtons();
         frameWindow.setWindowTitleButtonVisible(keep, keep, keep);
       } else {
-        // Free/PC window: the system caption is the only title bar, and the
-        // close / maximize / minimize trio must be present even when the
-        // frame style is hidden/custom (user requirement).
-        frameWindow.setWindowDecorVisible(true);
-        frameWindow.setWindowTitleButtonVisible(true, true, true);
+        // Free/PC window: the WMS does not draw a caption here, so let the
+        // RENDERER draw Obsidian's own title bar (which carries the
+        // close/maximize/minimize controls) and keep the window draggable.
+        frameWindow.setWindowDecorVisible(false);
+        frameWindow.setWindowTitleButtonVisible(false, false, false);
         frameWindow.setWindowTitleMoveEnabled(true);
         frameWindow.setResizeByDragEnabled(true);
       }
@@ -649,7 +649,7 @@ export class WebAbility extends WebBaseAbility {
       } catch (fontScaleException) {
         cfg['fontScale'] = 1;
       }
-      cfg['windowDecor'] = (touchLayout && this.ohsidianUserDrawsFrame()) ? 'none' : 'system';
+      cfg['windowDecor'] = touchLayout ? (this.ohsidianUserDrawsFrame() ? 'none' : 'system') : 'none';
       // One avoidance layer only: the renderer pads body by these CSS px; the
       // ArkUI Index padding and the engine drawableRect offset stay at 0.
       let topInset: number = 0;
@@ -688,7 +688,7 @@ export class WebAbility extends WebBaseAbility {
       const winEntry: Record<string, Object> = {
         'l': winL, 't': winT, 'w': winW, 'h': winH,
         'insetsTop': topInset, 'insetsBottom': bottomInset,
-        'decor': (touchLayout && this.ohsidianUserDrawsFrame()) ? 'none' : 'system',
+        'decor': touchLayout ? (this.ohsidianUserDrawsFrame() ? 'none' : 'system') : 'none',
         'keyboard': 0, 'xcomponentId': this.xcomponentId
       };
       const wins: Record<string, Object> = {};
