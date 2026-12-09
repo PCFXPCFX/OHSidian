@@ -598,6 +598,7 @@ export class WebAbility extends WebBaseAbility {
             frameWindow.setWindowLayoutFullScreen(true);
             frameWindow.setSpecificSystemBarEnabled('status', false);
             this.ohsidianPublishSystemMode(frameWindow);
+            this.ohsidianPushWindowSize(frameWindow);
           } catch (settleException) {
             LogUtil.warn(TAG, 'layout settle failed: ' + JSON.stringify(settleException));
           }
@@ -624,8 +625,39 @@ export class WebAbility extends WebBaseAbility {
         frameWindow.setResizeByDragEnabled(true);
       }
       this.ohsidianPublishSystemMode(frameWindow);
+      this.ohsidianPushWindowSize(frameWindow);
     } catch (windowModeException) {
       LogUtil.warn(TAG, 'apply window mode failed: ' + JSON.stringify(windowModeException));
+    }
+  }
+
+  // Re-push the window bounds into the engine after a mode/size change. The
+  // NodeHandle content surface keeps the viewport from its creation moment;
+  // without this a fullscreen->free-window switch draws the old fullscreen
+  // viewport (white band right/bottom) and the reverse switch keeps the
+  // free-window viewport (page stretched / clipped on the right).
+  private ohsidianPushWindowSize(frameWindow: window.Window): void {
+    try {
+      const prop = frameWindow.getWindowProperties();
+      const windowRect: WindowBound = {
+        left: prop.windowRect.left,
+        top: prop.windowRect.top,
+        width: prop.windowRect.width,
+        height: prop.windowRect.height
+      };
+      const drawableRect: WindowBound = {
+        left: prop.drawableRect.left,
+        top: prop.drawableRect.top,
+        width: prop.drawableRect.width,
+        height: prop.drawableRect.height
+      };
+      const displayId: number = prop.displayId !== undefined ? prop.displayId : -1;
+      this.nativeContext.OnWindowInitSize(windowRect, drawableRect, displayId);
+      const state = frameWindow.getWindowStatus();
+      this.nativeContext.OnWindowInitState(state);
+      LogUtil.info(TAG, '[OHSidian] window bounds pushed: ' + JSON.stringify(windowRect));
+    } catch (pushSizeException) {
+      LogUtil.warn(TAG, 'push window size failed: ' + JSON.stringify(pushSizeException));
     }
   }
 

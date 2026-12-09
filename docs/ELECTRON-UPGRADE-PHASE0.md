@@ -460,3 +460,19 @@ density 2.25 / virtual 1244×817。
 
 待真机验证：两次方向切换后是否都不再出现白边/拉伸；若自由窗→全屏仍有残留，下一步将改为
 在切换完成后重建窗口 surface（或自动重启窗口进程）作为兜底。
+
+### 22.4 双向切换的真正根因：NodeHandle 内容 surface 的 viewport 未随窗口更新
+
+两次白边/拉伸取证指向同一件事：`ContentSlot` 的引擎 viewport 只在创建时由
+`WebNodeHandleWindow.setDefaultBounds()` 通过 `OnWindowInitSize` 设置一次；之后全屏↔自由窗
+切换时窗口 rect 变了，但**引擎 viewport 没有重新下发**——于是：
+
+- 全屏 → 自由窗：viewport 仍按全屏，内容比窗口大/或页面按旧尺寸排版，窗口右侧/底部露白；
+- 自由窗 → 全屏：viewport 仍是自由窗的尺寸，页面被拉伸、右侧超界（并伴随 DPR 相关比例异常）。
+
+修复：新增 `ohsidianPushWindowSize()`，在每次窗口状态/尺寸/避让变化后按当前
+`getWindowProperties()` 重新调用 `OnWindowInitSize(windowRect, drawableRect, displayId)` 与
+`OnWindowInitState(status)`；全屏延迟 700ms 的 settle 回调里也再推一次。
+
+验证：安装后双向切换观察白边/拉伸是否消失；若仍有残留，将升级为重建 ContentSlot（重新
+OnContentLoaded/runBrowser）兜底。
