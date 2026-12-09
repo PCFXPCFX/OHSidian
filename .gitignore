@@ -65,6 +65,7 @@ web_engine/build/
 
 # Build profile with signing credentials
 build-profile.json5
+!account_quick_login/build-profile.json5
 
 # Obsidian ASAR archive (large binary, distribution-restricted)
 *.asar

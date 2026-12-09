@@ -165,3 +165,23 @@ OHSidian 独有（必须迁移）：`CloudSyncAdapter`、`PasteBoardApadter`、`
 
 **下一步（L2）**：以 v40 壳为基，把 98 文件/13.8k 行的 OHSidian 定制合并回来（窗口族 NodeHandle 挂接、
 touch-mode 补丁、NativeVideoOverlay、IME、弹窗接管等），并按 §7 的 D16–D20 逐项回归。
+
+## 10. L2-d 先行：视频覆盖层改为引擎感知选项（v40 默认关，真机通过）
+
+分支 `rebase/electron-oh40` 上先落地了"旧视频方案降级为选项"（渲染补丁 rev221/rev222）：
+
+- **策略**：默认值由引擎决定——Chromium ≥ 138 或 Electron ≥ 37 → 原生覆盖层**默认关闭**（系统硬解直接播）；
+  旧 132 引擎 → 默认开启（保持 2.3.0 现有行为）。用户偏好 `videoOverlay` 写入 `ohsidian-ui-prefs.json` 后优先。
+- **设置项**：「视频使用原生覆盖层（旧方案）」放在「常规」组，默认状态随引擎；关闭时立即拆掉已打开的覆盖层与入口，
+  开启时重新扫描 `<video>`。
+- **门控点**：`ohsidianScanNativeButtons` / `ohsidianEnsureNativeShell` / `ohsidianOpenNativePlayer` 三处入口全部短路，
+  不会写 `ohsidian-native-video.json` 请求；关闭动作会 `ohsidianStopNativeTracking` 并移除 `.ohsidian-native-shell`。
+
+**v40.0.1 分支真机验证（MatePad Air / API 26）**：Obsidian 媒体标签使用**原生 HTML5 控件**播放，
+hilog 中 `HCODEC` 走 `SurfaceImage-*` 输出、`ohsidian-native-videoSurface` 出现 **0 次**、`Configure invalid argument` **0 次**
+——即覆盖层确实关闭，视频由新 Chromium 的平台硬解直接播放。
+
+![v40: 覆盖层关闭，原生 video + 硬解](images/electron-upgrade/video-overlay-off-v40.jpg)
+
+> 注：v40 分支当前只合并了上游壳，`NativeVideoOverlay` 组件尚未随迁，因此分支上"手动开启"暂时不会出现覆盖层；
+> 该开关在旧 132 引擎（2.3.x）立即生效，待 L2-d 把组件接回 v40 后同样生效。
