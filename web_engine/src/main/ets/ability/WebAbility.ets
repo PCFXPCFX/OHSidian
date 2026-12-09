@@ -602,12 +602,13 @@ export class WebAbility extends WebBaseAbility {
         const keep: boolean = this.ohsidianKeepSystemTitleButtons();
         frameWindow.setWindowTitleButtonVisible(keep, keep, keep);
       } else {
-        // Free/PC window: the system caption is the only title bar; keep it
-        // (BUG-003) even when Obsidian's frame style is hidden/custom.
-        frameWindow.setWindowDecorVisible(!this.hideTitleBar);
-        const visible: boolean = !this.hideTitleBar;
-        frameWindow.setWindowTitleButtonVisible(visible, visible, visible);
+        // Free/PC window: the system caption is the only title bar, and the
+        // close / maximize / minimize trio must be present even when the
+        // frame style is hidden/custom (user requirement).
+        frameWindow.setWindowDecorVisible(true);
+        frameWindow.setWindowTitleButtonVisible(true, true, true);
         frameWindow.setWindowTitleMoveEnabled(true);
+        frameWindow.setResizeByDragEnabled(true);
       }
       this.ohsidianPublishSystemMode(frameWindow);
     } catch (windowModeException) {

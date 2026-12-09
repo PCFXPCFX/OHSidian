@@ -487,6 +487,21 @@ export class AppWindowAdapter extends BaseAdapter {
       // system decor off even when the engine reports useNativeFrame=true
       // (otherwise the caption + close/min/max trio reappears in fullscreen).
       if (useNativeFrame && this.userDrawsFrame()) {
+        // OHSidian: the hidden/custom frame style only hides the system caption
+        // in full-screen touch mode. A free/PC window must keep the system
+        // caption + close/min/max trio even with frameStyle=hidden.
+        let fullscreen: boolean = true;
+        try {
+          fullscreen = windowClass?.getWindowStatus() === window.WindowStatusType.FULL_SCREEN;
+        } catch (statusException) {
+          fullscreen = true;
+        }
+        if (!fullscreen) {
+          windowClass?.setWindowDecorVisible(true);
+          windowClass?.setWindowTitleButtonVisible(true, true, true);
+          windowClass?.setWindowTitleMoveEnabled(true);
+          return;
+        }
         windowClass?.setWindowDecorVisible(false);
         const keep: boolean = this.keepSystemTitleButtonsPref();
         windowClass?.setWindowTitleButtonVisible(keep, keep, keep);

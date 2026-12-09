@@ -405,3 +405,18 @@ NodeHandle 窗口创建与旧页面叠加共存成立。
 
 **待回归**：全屏触屏布局下长按编辑器文本的移动端菜单；自由窗 ↔ 全屏来回切换后的布局刷新；
 窗口拖拽缩放后的内容适配。
+
+## 22. 窗口模式系统三键 + 底部空白排查（2026-12-09）
+
+**窗口控件规则（用户澄清）**：全屏触摸模式不显示系统窗口控件；自由窗 / PC 窗在「窗口边框样式=
+隐藏（默认）」下也要显示系统 caption（关闭/最大化/最小化）。
+
+修复：
+- `AppWindowAdapter.setUseNativeFrame` 的隐藏覆盖加状态判断——只有 `FULL_SCREEN` 才强制隐藏，
+  非全屏窗恢复正常 caption + `setWindowTitleButtonVisible(true,true,true)`；
+- `WebAbility.ohsidianApplyWindowMode` 的非全屏分支同样强制 `setWindowDecorVisible(true)` + 三键可见
+  + 标题栏拖动/窗口拖拽缩放，避免自由窗被 Obsidian 的 `frameStyle=hidden` 连带隐藏系统装饰。
+
+**底部白色空白**：本轮窗口/页面布局核验（layout dump）显示窗口 rect 与 app 内容 bounds 完全一致
+（1922×1214，内容恰好填满，无未覆盖区域），当前自由窗状态下未复现；需要用户补充出现场景
+（全屏触摸模式 / 自由窗、是否键盘弹出/切换后出现）再定位。
