@@ -44,6 +44,8 @@ import { RunningLockAdapterBind } from '../jsbindings/RunningLockAdapterBind';
 import { ScreenlockMonitorAdapterBind } from '../jsbindings/ScreenlockMonitorAdapterBind';
 import { ShapeDetectionAdapterBind } from '../jsbindings/ShapeDetectionAdapterBind';
 import { ShareAdapterBind } from '../jsbindings/ShareAdapterBind';
+import { ScreenshotAdapterBind } from './ScreenshotAdapterBind';
+import { TrashAdapterBind } from './TrashAdapterBind';
 import { SpeechAdapterBind } from '../jsbindings/SpeechAdapterBind';
 import { StatusBarManagerAdapterBind } from '../jsbindings/StatusBarManagerAdapterBind';
 import { SubWindowAdapterBind } from '../jsbindings/SubWindowAdapterBind';
@@ -94,6 +96,8 @@ export class JsBindingMethod {
     ScreenlockMonitorAdapterBind.bind();
     ShapeDetectionAdapterBind.bind();
     ShareAdapterBind.bind();
+    ScreenshotAdapterBind.bind();
+    TrashAdapterBind.bind();
     SpeechAdapterBind.bind();
     StatusBarManagerAdapterBind.bind();
     SubWindowAdapterBind.bind();

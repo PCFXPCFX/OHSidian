@@ -15,6 +15,7 @@ import lazy { MultiInputAdapter } from '../adapter/MultiInputAdapter';
 import lazy { NativeThemeAdapter } from '../adapter/NativeThemeAdapter';
 import lazy { PermissionManagerAdapter } from '../adapter/PermissionManagerAdapter';
 import lazy { ShareAdapter } from '../adapter/ShareAdapter';
+import lazy { TrashAdapter } from '../adapter/TrashAdapter';
 
 // Only the adapters which used in WebAbility or WebWindow should be added here.
 export const adapterModule = new ContainerModule((bind) => {
@@ -28,4 +29,5 @@ export const adapterModule = new ContainerModule((bind) => {
   bind(NativeThemeAdapter).toSelf();
   bind(PermissionManagerAdapter).toSelf();
   bind(ShareAdapter).toSelf();
+  bind(TrashAdapter).toSelf();
 });

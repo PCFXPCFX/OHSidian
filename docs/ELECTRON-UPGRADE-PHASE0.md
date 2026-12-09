@@ -221,3 +221,29 @@ NodeHandle 窗口架构与 Chromium 144 可能已原生修好其中一部分；�
   BrowserWindow、NodeHandle 窗口与 embedded 窗口一次性生效。
 - 构建结果：`assembleHap` 通过（release 模式）；下一步 L2-b 窗口族（NodeHandle 挂接、W1–W10 台账）
   与 L2-d `NativeVideoOverlay` 随迁。
+
+## 13. L2-b/L2-c 进度：窗口/对话框架构差异审计 + 能力适配器移植（2026-12-09）
+
+**窗口/对话框架构对比结论（支持"很多绕行已不必要"的判断）**
+
+- v40 上游的重构：`DialogAdapter.showMessageBox` 直接用 `UIContext.showDialog` 实现（本地分支
+  `MessageBox` 组件、`AbilityManager.addMessageBox`、`WindowShapeMachine`、`SurfaceReady`、
+  `NodeContainer`/`WindowNodeController` 经检索均 **0 引用**）。这些是旧引擎窗口/对话框缺陷的绕行，
+  在 v40 上**确认不需要随迁**（与 §11 台账的"待验证"相比，W1/W2/W3/W4/W6 可降级为"不迁"）。
+- v40 上游已自带 49 adapter / 48 binding；`ExternalProtocolAdapterBind` 已注册，旧 G-1 在 v40 不存在。
+- 旧 `Index.ets` 的 2,028 行定制（NodeContainer、消息框、窗口状态机、IME/覆盖层接线）不应整体搬运；
+  v40 用 XComponent + `CmdArgsHelper`/NodeHandle 的新装配方式，产品能力按需补、绕行不补。
+
+**OHSidian 独有适配器处置表**
+
+| 适配器 | 处置 | 说明 |
+| --- | --- | --- |
+| `CloudSyncAdapter` | **不迁** | main 已注释为 inert（华为云同步已移除，攻击面清理） |
+| `TrashAdapter` | **已迁** | 恢复 `shell.trashItem` 能力（文件删除进回收站） |
+| `ScreenshotAdapter` | **已迁** | 恢复应用截图能力 |
+| `PasteBoardApadter` | 待迁 | 依赖 `OhosPasteDataRecord`，需与剪贴板回归一起验证 |
+| `PopupWindowAdapter` | 待迁 | 依赖旧 `BaseWindowAdapter`/`WindowStyle`，v40 弹窗实现已变，需重估 |
+| `StylusAdapter` / `PdfInkWriter` | 随 L2-d/e | 绑定在旧 Index.ets 的墨迹/PDF 预览 UI 上，随窗口页迁移 |
+
+本轮已提交 `TrashAdapter`/`ScreenshotAdapter` + 两个 Bind + `AdapterModule`/`JsBindingMethod` 注册，
+构建通过；下一步在真机回归删除/截图，再决定 `PasteBoardAdapter` 与 L2-d 视频覆盖层随迁。
