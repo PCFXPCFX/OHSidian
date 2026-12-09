@@ -494,3 +494,17 @@ OnContentLoaded/runBrowser）兜底。
 
 并保留临时 `dbgGeo` 探针（windowRect/drawableRect/avoidArea 原始 px），便于切换后直接读模式文件
 定位；回归通过后移除。
+
+### 22.6 全屏→自由窗残留白边：新窗口初始 viewport 偏小，靠拖拽才纠正
+
+真机现象：自由窗→全屏已正常；全屏→自由窗仍有右侧/底部白边，但**手动拖动窗口改变大小后立刻恢复**
+——说明新自由窗创建时引擎拿到的是偏小的初始视口，之后没有任何 resize 事件去纠正。
+
+修复：
+
+1. `WebNodeHandleWindow` 的初始 `OnWindowInitSize` 改用**完整 windowRect**（此前用 drawableRect
+   并减去 statusBarHeight，导致初始 surface 比窗口小）；
+2. `WebAbility` 在 loadContent 后按 600ms / 1800ms / 3500ms **再应用三次窗口模式**，模拟
+   "拖拽后纠正"的时机；配合每秒轮询，新自由窗在稳定后必然拿到最终 viewport。
+
+若仍有残留，兜底方案是在切换后重建 ContentSlot（重新 OnContentLoaded + runBrowser）。

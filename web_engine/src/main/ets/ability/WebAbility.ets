@@ -333,6 +333,27 @@ export class WebAbility extends WebBaseAbility {
       const ohsidianTouchTablet: boolean = deviceInfo.deviceType === 'tablet' && isPCStatus !== 'true';
       LogUtil.info(TAG, '[OHSidian] touch-tablet=' + ohsidianTouchTablet + ' pc=' + isPCStatus);
       this.ohsidianApplyWindowMode(window);
+      // Window/ability creation delivers no resize event; a fresh free window
+      // keeps its creation-time viewport until the user drags it. Re-apply
+      // after the WMS transition settles.
+      setTimeout(() => {
+        try {
+          this.ohsidianApplyWindowMode(window);
+        } catch (reapplyException1) {
+        }
+      }, 600);
+      setTimeout(() => {
+        try {
+          this.ohsidianApplyWindowMode(window);
+        } catch (reapplyException2) {
+        }
+      }, 1800);
+      setTimeout(() => {
+        try {
+          this.ohsidianApplyWindowMode(window);
+        } catch (reapplyException3) {
+        }
+      }, 3500);
       try {
         window.on('windowStatusChange', () => this.ohsidianApplyWindowMode(window));
         window.on('windowSizeChange', () => this.ohsidianApplyWindowMode(window));

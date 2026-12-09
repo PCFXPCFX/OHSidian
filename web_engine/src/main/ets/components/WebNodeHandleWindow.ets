@@ -102,11 +102,16 @@ export struct WebNodeHandleWindow {
         height: prop.windowRect.height
       }
 
+      // OHSidian: fill the WHOLE window. Using drawableRect (and subtracting
+      // statusBarHeight) made the initial surface smaller than a free window,
+      // leaving white bands right/bottom until a manual resize forced a new
+      // viewport. The page itself expands into safe areas, so full window is
+      // the correct surface here.
       let drawableRect: WindowBound = {
-        left: prop.drawableRect.left,
-        top: prop.drawableRect.top + this.statusBarHeight,
-        width: prop.drawableRect.width,
-        height: prop.drawableRect.height - this.statusBarHeight
+        left: windowRect.left,
+        top: windowRect.top,
+        width: windowRect.width,
+        height: windowRect.height
       }
       let displayId = prop.displayId ?? ConfigData.INVALID_DISPLAY_ID;
       this.nativeContext.OnWindowInitSize(windowRect, drawableRect, displayId);
