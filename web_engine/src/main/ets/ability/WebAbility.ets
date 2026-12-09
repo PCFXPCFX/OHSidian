@@ -47,6 +47,8 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianPollLastW: number = -1;
   private ohsidianPollLastH: number = -1;
   private ohsidianPollTimer: number = -1;
+  private ohsidianNudgeTimer: number = -1;
+  private ohsidianLastAppliedStatus: number = -1;
 
   onConfigurationUpdate(config: Configuration) {
     if (config.fontSizeScale !== undefined && config.fontSizeScale > 0) {
@@ -630,10 +632,55 @@ export class WebAbility extends WebBaseAbility {
     LogUtil.info(TAG, '[OHSidian] window mode poll started');
   }
 
+  // User-requested brute-force correction: after a window-mode switch, for 5s
+  // every 500ms "activate and fix" the window - a 2px resize nudge makes the
+  // engine recompute its viewport/DPR (the same thing a manual drag does), then
+  // the original size is restored 40ms later so nothing visibly moves.
+  private ohsidianStartLayoutBurst(frameWindow: window.Window): void {
+    if (this.ohsidianNudgeTimer >= 0) {
+      clearInterval(this.ohsidianNudgeTimer);
+      this.ohsidianNudgeTimer = -1;
+    }
+    let ticks = 0;
+    this.ohsidianNudgeTimer = setInterval(() => {
+      ticks++;
+      try {
+        this.ohsidianApplyWindowMode(frameWindow);
+      } catch (burstApplyException) {
+      }
+      try {
+        const p = frameWindow.getWindowProperties();
+        const w = Math.round(p.windowRect.width);
+        const h = Math.round(p.windowRect.height);
+        if (w > 2 && h > 2) {
+          frameWindow.resize(w + 2, h + 2).then(() => {
+            setTimeout(() => {
+              try {
+                frameWindow.resize(w, h);
+              } catch (restoreException) {
+              }
+            }, 40);
+          }).catch((nudgeException: Error) => {
+          });
+        }
+      } catch (nudgeException2) {
+      }
+      if (ticks >= 10) {
+        clearInterval(this.ohsidianNudgeTimer);
+        this.ohsidianNudgeTimer = -1;
+      }
+    }, 500);
+    LogUtil.info(TAG, '[OHSidian] layout burst started (5s / 500ms)');
+  }
+
   private ohsidianApplyWindowMode(frameWindow: window.Window): void {
     try {
       const status = frameWindow.getWindowStatus();
       const fullscreen: boolean = status === window.WindowStatusType.FULL_SCREEN;
+      if (status !== this.ohsidianLastAppliedStatus) {
+        this.ohsidianLastAppliedStatus = status;
+        this.ohsidianStartLayoutBurst(frameWindow);
+      }
       if (deviceInfo.deviceType === 'tablet' && fullscreen) {
         try {
           frameWindow.setWindowLayoutFullScreen(true);

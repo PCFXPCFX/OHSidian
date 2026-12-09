@@ -508,3 +508,15 @@ OnContentLoaded/runBrowser）兜底。
    "拖拽后纠正"的时机；配合每秒轮询，新自由窗在稳定后必然拿到最终 viewport。
 
 若仍有残留，兜底方案是在切换后重建 ContentSlot（重新 OnContentLoaded + runBrowser）。
+
+### 22.7 切换后 5 秒暴力修正（每 500ms 一次 resize nudge）
+
+用户建议：切换窗口后 5 秒内每 0.5 秒"激活一次、修正窗口"。实现于 `WebAbility`：
+
+- 监听窗口状态变化（`ohsidianLastAppliedStatus`），变化时启动 burst；
+- burst 每 500ms：重新执行 `ohsidianApplyWindowMode()`（重发模式文件 + 引擎 viewport），并做一次
+  2px 的 `window.resize(w+2,h+2)` → 40ms 后 `resize(w,h)` 复原 —— 效果等同于手动拖拽窗口
+  触发引擎重算，但肉眼不可见；
+- 共 10 次（5 秒）后自动停止，避免持续抖动。
+
+这样可以覆盖"新窗口初始视口偏小 + 之后无 resize 事件"的所有时序，切换后 0.5s 内即恢复。
