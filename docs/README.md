@@ -31,6 +31,7 @@
 | [DRAG-DROP-INBOUND](DRAG-DROP-INBOUND.md) | 拖入/分享/碰一碰的入站管线 |
 | [B-NATIVE-OVERLAY](B-NATIVE-OVERLAY.md) | 内联原生视频覆盖层设计 |
 | [HEVC-HARDWARE-DECODE-ANALYSIS](HEVC-HARDWARE-DECODE-ANALYSIS.md) | HEVC 硬解可行性评估 |
+| [ELECTRON-UPGRADE-PHASE0](ELECTRON-UPGRADE-PHASE0.md) | Electron 基座迁移 Phase 0（L0-1 双线核验） |
 
 ## 历史与问题记录
 
