@@ -43,6 +43,10 @@ export class WebAbility extends WebBaseAbility {
   private contextAdapter: ContextAdapter | undefined = undefined;
   private createElectronWindowForExternalInstance: boolean = false;
   private restoreHiddenWindowForExternalRelaunch: boolean = false;
+  private ohsidianPollLastStatus: number = -1;
+  private ohsidianPollLastW: number = -1;
+  private ohsidianPollLastH: number = -1;
+  private ohsidianPollTimer: number = -1;
 
   onConfigurationUpdate(config: Configuration) {
     if (config.fontSizeScale !== undefined && config.fontSizeScale > 0) {
@@ -335,6 +339,7 @@ export class WebAbility extends WebBaseAbility {
       } catch (wmListenerException) {
         LogUtil.warn(TAG, 'window mode listeners failed: ' + JSON.stringify(wmListenerException));
       }
+      this.ohsidianPollStart(window);
       if (this.useDarkMode) {
         this.setDarkModeButton(window);
       }
@@ -578,6 +583,32 @@ export class WebAbility extends WebBaseAbility {
   // and reserves the desktop titlebar / window-button strip on a tablet even
   // though the system frame is hidden. ArkTS owns systemMode + insets; the
   // renderer owns override (read-modify-write keeps both sides intact).
+  // Some OHOS builds do not deliver windowStatusChange/windowSizeChange events
+  // to ArkTS abilities reliably; poll once per second and re-apply only on a
+  // real shape/size change (fullscreen <-> free window transitions).
+  private ohsidianPollStart(frameWindow: window.Window): void {
+    if (this.ohsidianPollTimer >= 0) {
+      clearInterval(this.ohsidianPollTimer);
+    }
+    this.ohsidianPollTimer = setInterval(() => {
+      try {
+        const st = frameWindow.getWindowStatus();
+        const p = frameWindow.getWindowProperties();
+        const w = p.windowRect.width;
+        const h = p.windowRect.height;
+        if (st !== this.ohsidianPollLastStatus || w !== this.ohsidianPollLastW ||
+          h !== this.ohsidianPollLastH) {
+          this.ohsidianPollLastStatus = st;
+          this.ohsidianPollLastW = w;
+          this.ohsidianPollLastH = h;
+          this.ohsidianApplyWindowMode(frameWindow);
+        }
+      } catch (pollException) {
+      }
+    }, 1000);
+    LogUtil.info(TAG, '[OHSidian] window mode poll started');
+  }
+
   private ohsidianApplyWindowMode(frameWindow: window.Window): void {
     try {
       const status = frameWindow.getWindowStatus();
@@ -645,11 +676,14 @@ export class WebAbility extends WebBaseAbility {
         width: prop.windowRect.width,
         height: prop.windowRect.height
       };
+      // Fill the WHOLE window: in a free window drawableRect can be smaller
+      // than windowRect (system bars that are not actually inside the window),
+      // which left white bands on the right/bottom of the content surface.
       const drawableRect: WindowBound = {
-        left: prop.drawableRect.left,
-        top: prop.drawableRect.top,
-        width: prop.drawableRect.width,
-        height: prop.drawableRect.height
+        left: windowRect.left,
+        top: windowRect.top,
+        width: windowRect.width,
+        height: windowRect.height
       };
       const displayId: number = prop.displayId !== undefined ? prop.displayId : -1;
       this.nativeContext.OnWindowInitSize(windowRect, drawableRect, displayId);
@@ -728,6 +762,34 @@ export class WebAbility extends WebBaseAbility {
       }
       const insets: Record<string, number> = { 'top': topInset, 'bottom': bottomInset };
       cfg['insets'] = insets;
+      // temporary flat geometry probe (raw px + avoid areas)
+      try {
+        const dbg: Record<string, number> = {};
+        if (frameWindow) {
+          const raw = frameWindow.getWindowProperties();
+          dbg['wL'] = raw.windowRect.left;
+          dbg['wT'] = raw.windowRect.top;
+          dbg['wW'] = raw.windowRect.width;
+          dbg['wH'] = raw.windowRect.height;
+          dbg['dL'] = raw.drawableRect.left;
+          dbg['dT'] = raw.drawableRect.top;
+          dbg['dW'] = raw.drawableRect.width;
+          dbg['dH'] = raw.drawableRect.height;
+          const avSys = frameWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
+          dbg['avSysTop'] = avSys.topRect.height;
+          dbg['avSysBottom'] = avSys.bottomRect.height;
+          dbg['avSysLeft'] = avSys.leftRect.width;
+          dbg['avSysRight'] = avSys.rightRect.width;
+          const avCut = frameWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT);
+          dbg['avCutTop'] = avCut.topRect.height;
+          dbg['avCutBottom'] = avCut.bottomRect.height;
+          dbg['avCutLeft'] = avCut.leftRect.width;
+          dbg['avCutRight'] = avCut.rightRect.width;
+        }
+        cfg['dbgGeo'] = dbg;
+      } catch (geoException) {
+        cfg['dbgGeoError'] = JSON.stringify(geoException);
+      }
       // Per-window geometry: the renderer size-matches windows[] to resolve its
       // own entry (overlay identity xcomponentId, keyboard height, focus).
       const winEntry: Record<string, Object> = {

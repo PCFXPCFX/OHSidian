@@ -2040,6 +2040,10 @@ struct Index {
       .opacity(this.opacity_)
       .width('100%')
       .height('100%')
+      // The web surface owns the full window: do not let ArkUI reserve system
+      // safe-area bands (they showed up as white strips in free windows).
+      .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+        [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
 
       if (this.nativeRequest !== null) {
         Stack({ alignContent: Alignment.TopStart }) {

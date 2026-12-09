@@ -476,3 +476,21 @@ density 2.25 / virtual 1244×817。
 
 验证：安装后双向切换观察白边/拉伸是否消失；若仍有残留，将升级为重建 ContentSlot（重新
 OnContentLoaded/runBrowser）兜底。
+
+### 22.5 窗口切换未生效的真正原因：状态事件没送达（改为每秒轮询）
+
+真机实测发现：切换自由窗/全屏后，`ohsidian-mode.json` 里的 `systemMode`/`windows` 完全没变——
+说明 `window.on('windowStatusChange')` / `windowSizeChange` 在该设备/版本上**没有回调**，
+之前所有"切换后重新计算"的逻辑根本没被执行（所以无论怎么修都无变化）。
+
+修复：
+
+- `WebAbility` 增加 **1 秒轮询**：比较 `getWindowStatus()` 与 `windowRect`，变化才触发
+  `ohsidianApplyWindowMode()`（避免空转）。切换后 ≤1s 一定会重新应用布局并发布模式文件；
+- 引擎 viewport 改为按**完整 windowRect** 下发（自由窗的 drawableRect 可能小于 windowRect，
+  正是右侧/底部白边的来源）；
+- Index 页根容器加 `expandSafeArea([SYSTEM, CUTOUT], [TOP,BOTTOM,START,END])`，阻止 ArkUI 预留
+  安全区色带。
+
+并保留临时 `dbgGeo` 探针（windowRect/drawableRect/avoidArea 原始 px），便于切换后直接读模式文件
+定位；回归通过后移除。
