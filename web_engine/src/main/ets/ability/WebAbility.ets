@@ -653,7 +653,10 @@ export class WebAbility extends WebBaseAbility {
         const w = Math.round(p.windowRect.width);
         const h = Math.round(p.windowRect.height);
         if (w > 2 && h > 2) {
-          frameWindow.resize(w + 2, h + 2).then(() => {
+          // 1px only, alternating direction: enough to make the engine recompute,
+          // imperceptible to the eye, and no cumulative drift.
+          const delta: number = (ticks % 2 === 0) ? 1 : -1;
+          frameWindow.resize(w + delta, h + delta).then(() => {
             setTimeout(() => {
               try {
                 frameWindow.resize(w, h);
@@ -664,6 +667,22 @@ export class WebAbility extends WebBaseAbility {
           });
         }
       } catch (nudgeException2) {
+      }
+      // Fullscreen cannot be resized by the app: force a surface/layout recompute
+      // by flashing the system status bar inside the same 40ms window instead.
+      try {
+        if (frameWindow.getWindowStatus() === window.WindowStatusType.FULL_SCREEN) {
+          frameWindow.setSpecificSystemBarEnabled('status', true).then(() => {
+            setTimeout(() => {
+              try {
+                frameWindow.setSpecificSystemBarEnabled('status', false);
+              } catch (barRestoreException) {
+              }
+            }, 40);
+          }).catch((barToggleException: Error) => {
+          });
+        }
+      } catch (barToggleException2) {
       }
       if (ticks >= 10) {
         clearInterval(this.ohsidianNudgeTimer);
