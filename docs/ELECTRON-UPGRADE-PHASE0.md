@@ -208,3 +208,16 @@ NodeHandle 窗口架构与 Chromium 144 可能已原生修好其中一部分；�
 **清理原则**：① 输入/IME/手写/弹窗/安全区这些**产品行为**不因引擎升级而删除；② 只针对
 「旧引擎缺陷」的补丁（W1/W2/W3/W5/W6/W10）在对应真机用例通过后进入删除队列；③ 每删一项都
 先在 `rebase/electron-oh40` 上单独提交 + 回归，不与 L2 合并混在一起。
+
+## 12. L2 进度：协议加固 + 引擎旗标接线（2026-12-09，分支 rebase/electron-oh40）
+
+- **L2-a 外链协议**：v40 上游壳已包含 `ExternalProtocolAdapterBind.bind()` 注册（旧基座 G-1 的
+  "ExternalProtocol 未注册" 在 v40 不存在，无需再修）。已把 main 的**加固版**
+  `ExternalProtocolAdapter` 移植过来：scheme 白名单（http/https/mailto/tel/obsidian）、
+  http(s) 优先 `openLink`（App Linking 语义）、失败回退隐式 Want；Bind 改为同步调用。
+- **L2-f 引擎旗标**：移植 `EngineFlags`（`ohsidian-flags.json` + 用户层 `ohsidian-flags-user.json`），
+  并接到 v40 的**单一命令行装配点** `CmdArgsHelper.buildArgs()`（不再像旧壳那样在每个窗口组件里
+  `appendSwitch`）。`--touch-slop-distance` / `--force-device-scale-factor` / `extraFlags` 对所有
+  BrowserWindow、NodeHandle 窗口与 embedded 窗口一次性生效。
+- 构建结果：`assembleHap` 通过（release 模式）；下一步 L2-b 窗口族（NodeHandle 挂接、W1–W10 台账）
+  与 L2-d `NativeVideoOverlay` 随迁。

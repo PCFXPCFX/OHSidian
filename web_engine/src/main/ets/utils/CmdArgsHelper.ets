@@ -27,6 +27,7 @@
  * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 import LogUtil from "./LogUtil";
+import { EngineFlags } from './EngineFlags';
 import bundleManager from '@ohos.bundle.bundleManager';
 import { BusinessError } from '@ohos.base';
 import { deviceInfo } from '@kit.BasicServicesKit';
@@ -149,6 +150,19 @@ export class CmdArgsHelper {
       if (parsedArg && !vecArgNames.has(parsedArg.name)) {
         vec_args.push(arg);
       }
+    }
+
+    // OHSidian: packaged/user engine tuning flags (touch slop, DPR, extra switches).
+    // Loaded from resources/app/ohsidian-flags.json + filesDir/ohsidian-flags-user.json;
+    // appended here because buildArgs() is the single command-line assembly point.
+    try {
+      const appContext = getContext().getApplicationContext();
+      const tuning = EngineFlags.getFlags(getContext().resourceDir, appContext.filesDir);
+      if (tuning.length > 0) {
+        vec_args = vec_args.concat(tuning);
+      }
+    } catch (eFlags) {
+      LogUtil.warn(TAG, 'engine flags skipped: ' + JSON.stringify(eFlags));
     }
 
     return vec_args;
