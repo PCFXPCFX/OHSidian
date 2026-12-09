@@ -611,17 +611,14 @@ export class WebAbility extends WebBaseAbility {
         cfg['fontScale'] = 1;
       }
       cfg['windowDecor'] = this.ohsidianUserDrawsFrame() ? 'none' : 'system';
-      // Touch fullscreen (system bars hidden, frame hidden): the renderer pads
-      // its own safe area, so stale geometry from an older build (windows[...]
-      // .insetsTop=38.67) must not keep winning resolveGeometry() - it produced
-      // the blank strip above the tab bar on every boot.
-      const noWindows: Record<string, Object> = {};
-      cfg['windows'] = noWindows;
-      cfg['focusedWindow'] = '';
       // One avoidance layer only: the renderer pads body by these CSS px; the
       // ArkUI Index padding and the engine drawableRect offset stay at 0.
       let topInset: number = 0;
       let bottomInset: number = 0;
+      let winW: number = 0;
+      let winH: number = 0;
+      let winL: number = 0;
+      let winT: number = 0;
       if (frameWindow) {
         try {
           const avoid = frameWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
@@ -629,6 +626,11 @@ export class WebAbility extends WebBaseAbility {
           if (density > 0) {
             topInset = avoid.topRect.height / density;
             bottomInset = avoid.bottomRect.height / density;
+            const prop = frameWindow.getWindowProperties();
+            winL = prop.windowRect.left / density;
+            winT = prop.windowRect.top / density;
+            winW = prop.windowRect.width / density;
+            winH = prop.windowRect.height / density;
           }
         } catch (avoidException) {
           topInset = 0;
@@ -637,6 +639,18 @@ export class WebAbility extends WebBaseAbility {
       }
       const insets: Record<string, number> = { 'top': topInset, 'bottom': bottomInset };
       cfg['insets'] = insets;
+      // Per-window geometry: the renderer size-matches windows[] to resolve its
+      // own entry (overlay identity xcomponentId, keyboard height, focus).
+      const winEntry: Record<string, Object> = {
+        'l': winL, 't': winT, 'w': winW, 'h': winH,
+        'insetsTop': topInset, 'insetsBottom': bottomInset,
+        'decor': this.ohsidianUserDrawsFrame() ? 'none' : 'system',
+        'keyboard': 0, 'xcomponentId': this.xcomponentId
+      };
+      const wins: Record<string, Object> = {};
+      wins[this.xcomponentId] = winEntry;
+      cfg['windows'] = wins;
+      cfg['focusedWindow'] = this.xcomponentId;
       this.ohsidianWriteModeFile(filePath, cfg);
       LogUtil.info(TAG, '[OHSidian] mode published: systemMode=' + cfg['systemMode'] +
         ' windowDecor=' + cfg['windowDecor']);

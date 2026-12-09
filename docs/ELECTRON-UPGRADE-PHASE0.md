@@ -339,3 +339,20 @@ padding 一次到位。
 
 **待真机回归**：手写笔书写/橡皮/导出、视频覆盖层（设置里开启旧方案）、返回键 ladder、
 状态栏沉浸式切换。若发现某段旧代码依赖 v40 已移除的 API，会在回归时逐段修正。
+
+## 18. L2-e 接线补全：窗口几何发布（覆盖层/键盘识别的最后一环）
+
+旧 `Index.ets` 的覆盖层、键盘、焦点逻辑都依赖 `ohsidian-mode.json` 里的 `windows[<id>]` 几何条目
+（含 `xcomponentId` 身份）；v40 分支之前只有顶层字段，导致覆盖层请求因"无身份"被静默拒绝。
+现 `WebAbility` 在窗口创建/几何变化时发布：
+
+- `windows[browser1] = { l,t,w,h, insetsTop, insetsBottom, decor, keyboard, xcomponentId }`；
+- `focusedWindow = browser1`；
+  数值按显示密度换算为 CSS px（1244.4×817.8 @ insetsTop 38.67），与渲染层 `outerWidth/Height`
+  的 ±2px 匹配逻辑对齐。
+
+真机读回验证：`windows.browser1.w/h` 与窗口一致、`xcomponentId=browser1`、`focusedWindow=browser1`、
+`keyboard=0`、`fontScale=1`。至此旧 Index 的原生视频覆盖层、键盘高度与焦点识别均具备实际数据源。
+
+**待用户真机回归**：手写笔书写/导出、设置中开启「视频使用原生覆盖层（旧方案）」后播放 HEVC、
+返回手势、复制粘贴。
