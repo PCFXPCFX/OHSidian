@@ -318,3 +318,24 @@ padding 一次到位。
 
 构建通过；下一步是把旧 `Index.ets` 里的**墨迹画布 / 视频覆盖层接线 / 状态栏控制**按 v40 的窗口页
 结构合回来（L2-e 主体），再做一次手写笔与视频的真机回归。
+
+## 17. L2-e 主体：旧 Index 窗口页随迁（2026-12-09）
+
+把 main 2.3.0 的 `electron/pages/Index.ets`（2,028 行：墨迹画布、PDF 预览、原生视频覆盖层
+接线、状态栏/沉浸式控制、返回手势、窗口几何等）整页移植到 v40 分支，并补齐其依赖：
+
+- `web_engine/src/main/ets/common/PenSampleTap.ets`（手写采样，旧 Index 的 `PenSampleTap` 来源）
+- `web_engine/src/main/ets/utils/BackPressBridge.ets`（返回桥）
+- `web_engine/Index.ets` 新增导出：`BackPressBridge`、`PenSampleTap`
+
+**编译**：旧 Index 对 v40 `WebWindow`/`web_engine` 的 import 面全部兼容，一次通过（仅需补上述
+依赖与导出）；构建成功并在真机安装、启动、Obsidian 正常显示。
+
+这意味着以下旧能力在 v40 分支上**代码已接线**：
+
+- 手写笔墨迹画布与笔迹采集（`InkCanvas` + `StylusAdapter` + `PdfInkWriter`）；
+- 原生视频覆盖层（读 `ohsidian-native-video.json`、窗口 rect 叠加、设置开关默认关）；
+- ArkTS 侧窗口/状态栏/返回控制（`BackPressBridge` 等）。
+
+**待真机回归**：手写笔书写/橡皮/导出、视频覆盖层（设置里开启旧方案）、返回键 ladder、
+状态栏沉浸式切换。若发现某段旧代码依赖 v40 已移除的 API，会在回归时逐段修正。

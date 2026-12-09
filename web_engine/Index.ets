@@ -20,3 +20,6 @@ export { PdfInkStroke } from './src/main/ets/adapter/PdfInkWriter';
 export { PdfPreviewProbeResult } from './src/main/ets/adapter/PdfInkWriter';
 export { PdfPreviewResult } from './src/main/ets/adapter/PdfInkWriter';
 export { PdfPreviewPixelResult } from './src/main/ets/adapter/PdfInkWriter';
+
+export { BackPressBridge } from './src/main/ets/utils/BackPressBridge';
+export { PenSampleTap } from './src/main/ets/common/PenSampleTap';
