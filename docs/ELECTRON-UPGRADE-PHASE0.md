@@ -356,3 +356,22 @@ padding 一次到位。
 
 **待用户真机回归**：手写笔书写/导出、设置中开启「视频使用原生覆盖层（旧方案）」后播放 HEVC、
 返回手势、复制粘贴。
+
+## 19. 关键修正：旧 Index 页承载 WebNodeHandleWindow（页面级能力真正生效）
+
+上一轮把旧 Index 整页移植后，页面特性（返回 ladder / 墨迹画布 / 覆盖层）仍不生效。根因：
+v40 引擎 `IsSupportNodeHandleFeature()` 为 true，`getContentPath()` 返回的是
+`pages/NodeHandleWindow`，旧 `pages/Index` 根本不会被加载——所以 back 直接退出、旧视频方案与
+手写笔页面逻辑都没跑。
+
+修复：
+
+- `pages/Index` 的窗口内容由 `WebWindow()` 改为 **`WebNodeHandleWindow()`**，保留旧 Index 页面的
+  Stack 结构（墨迹画布、NativeVideoOverlay、状态栏控制、返回桥）叠在 NodeHandle 窗口之上；
+- `WebBaseAbility.getContentPath()` 统一返回 `pages/Index`（子窗继续走 NodeHandleSubWindow）。
+
+真机验证：安装后 Obsidian 正常启动，内嵌视频（原生控件）正常渲染，页面级 Stack 可见——说明
+NodeHandle 窗口创建与旧页面叠加共存成立。
+
+**待回归**：侧边栏/弹窗打开时返回键先关它们；设置里开启旧视频方案后 HEVC 出现原生覆盖层；
+手写笔书写与长按菜单。这三项此前失败正是"页面未加载"，现在应进入真实回归阶段。

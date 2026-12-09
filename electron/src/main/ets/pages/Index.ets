@@ -27,7 +27,7 @@
  * ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-import { WebWindow, BackPressBridge, NativeVideoOverlay, NativeVideoTheme } from 'web_engine';
+import { WebWindow, WebNodeHandleWindow, BackPressBridge, NativeVideoOverlay, NativeVideoTheme } from 'web_engine';
 import { StylusAdapter, StylusKind, PenSampleTap } from 'web_engine';
 import { InstantShapeGenerator, ShapeInfo, PointPredictor } from '@kit.Penkit';
 import { PdfInkWriter, PdfInkRequest, PdfInkResult, PdfInkStroke, PdfPreviewProbeResult, PdfPreviewResult, PdfPreviewPixelResult } from 'web_engine';
@@ -2003,7 +2003,7 @@ struct Index {
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       Row() {
-        WebWindow()
+        WebNodeHandleWindow()
       }.onKeyEvent((event?: KeyEvent) => {
         if (event) {
           if (event.type == KeyType.Down && event.keyCode == KeyCode.KEYCODE_ESCAPE) {

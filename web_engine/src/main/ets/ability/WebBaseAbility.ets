@@ -129,11 +129,9 @@ export class WebBaseAbility extends UIAbility implements WebProxy {
   }
 
   protected getContentPath(): string {
-    if (this.nativeContext.IsSupportNodeHandleFeature()) {
-      return 'pages/NodeHandleWindow';
-    } else {
-      return 'pages/Index';
-    }
+    // OHSidian: window page hosts WebNodeHandleWindow itself and adds the ink
+    // canvas / native video overlay / back-press ladder on top.
+    return 'pages/Index';
   }
 
   private getContinueAbility(): ContinueAbility {
