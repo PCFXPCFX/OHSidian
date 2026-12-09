@@ -582,19 +582,22 @@ export class WebAbility extends WebBaseAbility {
     try {
       const status = frameWindow.getWindowStatus();
       const fullscreen: boolean = status === window.WindowStatusType.FULL_SCREEN;
+      // IMPORTANT: never toggle setWindowLayoutFullScreen here. v40 keeps the
+      // tablet window in layout-fullscreen permanently; flipping it when entering
+      // a free window left the Chromium screen-info/DPR at the free-window scale,
+      // so after closing the free window the page stayed stretched and clipped
+      // (right edge beyond the display) until the process restarted.
       if (deviceInfo.deviceType === 'tablet' && fullscreen) {
         try {
-          frameWindow.setWindowLayoutFullScreen(true);
           frameWindow.setSpecificSystemBarEnabled('status', false);
         } catch (fsLayoutException) {
-          LogUtil.warn(TAG, 'fullscreen layout apply failed: ' + JSON.stringify(fsLayoutException));
+          LogUtil.warn(TAG, 'fullscreen status bar hide failed: ' + JSON.stringify(fsLayoutException));
         }
       } else {
         try {
-          frameWindow.setWindowLayoutFullScreen(false);
           frameWindow.setSpecificSystemBarEnabled('status', true);
         } catch (winLayoutException) {
-          LogUtil.warn(TAG, 'window layout restore failed: ' + JSON.stringify(winLayoutException));
+          LogUtil.warn(TAG, 'window status bar restore failed: ' + JSON.stringify(winLayoutException));
         }
       }
       if (fullscreen && this.ohsidianUserDrawsFrame()) {

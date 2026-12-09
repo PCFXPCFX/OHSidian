@@ -430,3 +430,19 @@ NodeHandle 窗口创建与旧页面叠加共存成立。
 
 真机截图确认：自由窗口右上角出现 Obsidian 的 **最小化 / 最大化 / 关闭** 三键，窗口可拖动缩放；
 全屏触摸模式不受影响。
+
+### 22.2 自由窗退出后「页面拉伸/右侧超界」根因与修复（2026-12-09）
+
+现象：关闭自由多窗回到全屏后，页面按错误 DPR 渲染（内容放大、右侧超出屏幕、顶部避让变大），
+重启进程后恢复正常。
+
+取证：异常时模式文件 `windows[browser1].w/h = 1464×962`、`insetsTop 45.49`（正常为 1244×818、
+38.67），说明 Chromium 的 screen-info/DPR 停留在自由窗的缩放状态；系统 DisplayManager 仍是
+density 2.25 / virtual 1244×817。
+
+根因：`ohsidianApplyWindowMode` 在窗口模式切换时调用了 `setWindowLayoutFullScreen(false)`，
+再回全屏时 `setWindowLayoutFullScreen(true)`——v40 引擎的 screen-info 在这一次切换后没有刷新
+（切回时只按旧 DPR 重排），进程重启才恢复。
+
+修复：**窗口模式/全屏切换时不再切换 `setWindowLayoutFullScreen`**（平板始终保持布局全屏，
+与 v40 上游一致），只切换系统状态栏的显隐与系统装饰；避免 Chromium 缓存的 DPR 被自由窗污染。
