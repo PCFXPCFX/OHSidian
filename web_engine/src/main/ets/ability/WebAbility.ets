@@ -4,6 +4,7 @@
 
 import LogUtil from '../utils/LogUtil';
 import window from '@ohos.window';
+import fileIo from '@ohos.file.fs';
 import Want from '@ohos.app.ability.Want';
 import AbilityConstant from '@ohos.app.ability.AbilityConstant';
 import { ContextAdapter } from '../adapter/ContextAdapter';
@@ -519,12 +520,53 @@ export class WebAbility extends WebBaseAbility {
     return true;
   }
 
+  // OHSidian: with frameStyle=hidden/custom the web content owns the whole window
+  // and the renderer pads its own safe area; reporting the status-bar inset here
+  // made the page avoid the bar TWICE (Index padding + drawableRect offset), the
+  // reported "顶部避让过度". Native frame keeps the real inset.
+  private ohsidianUserDrawsFrame(): boolean {
+    try {
+      const p: string = this.context.getApplicationContext().filesDir + "/ohsidian-ui-prefs.json";
+      if (!fileIo.accessSync(p)) {
+        return false;
+      }
+      const cfg = JSON.parse(fileIo.readTextSync(p)) as Record<string, Object>;
+      const st: string = cfg["frameStyle"] as string;
+      return st === "hidden" || st === "custom";
+    } catch (e) {
+      return false;
+    }
+  }
+
+  private ohsidianKeepSystemTitleButtons(): boolean {
+    try {
+      const p: string = this.context.getApplicationContext().filesDir + "/ohsidian-ui-prefs.json";
+      if (!fileIo.accessSync(p)) {
+        return false;
+      }
+      const cfg = JSON.parse(fileIo.readTextSync(p)) as Record<string, Object>;
+      return cfg["keepSystemTitleButtons"] === true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   private onPadWindowStageCreate(windowClass: window.Window, storage: LocalStorage) {
     this.updateAvoidAreaStatus(false);
 
+    if (this.ohsidianUserDrawsFrame()) {
+      try {
+        windowClass.setWindowDecorVisible(false);
+        const keep: boolean = this.ohsidianKeepSystemTitleButtons();
+        windowClass.setWindowTitleButtonVisible(keep, keep, keep);
+      } catch (eDecor) {
+        LogUtil.warn(TAG, "ohsidian frame hide failed: " + JSON.stringify(eDecor));
+      }
+    }
+
     let avoidArea = windowClass.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
     let statusBarHeight = avoidArea.topRect.height;
-    storage.setOrCreate('statusBarHeight', statusBarHeight);
+    storage.setOrCreate('statusBarHeight', this.ohsidianUserDrawsFrame() ? 0 : statusBarHeight);
     this.displayAdapter?.setStatusBarHeight(statusBarHeight);
 
     windowClass.on('avoidAreaChange', (data) => {
@@ -533,7 +575,7 @@ export class WebAbility extends WebBaseAbility {
       }
 
       let statusBarHeight = data.area.topRect.height;
-      storage.setOrCreate('statusBarHeight', statusBarHeight);
+      storage.setOrCreate('statusBarHeight', this.ohsidianUserDrawsFrame() ? 0 : statusBarHeight);
       LogUtil.info(TAG, 'Avoidarea changes,statusBarHeight:' + statusBarHeight);
       this.displayAdapter?.setStatusBarHeight(statusBarHeight);
 

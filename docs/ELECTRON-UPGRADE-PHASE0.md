@@ -247,3 +247,23 @@ NodeHandle 窗口架构与 Chromium 144 可能已原生修好其中一部分；�
 
 本轮已提交 `TrashAdapter`/`ScreenshotAdapter` + 两个 Bind + `AdapterModule`/`JsBindingMethod` 注册，
 构建通过；下一步在真机回归删除/截图，再决定 `PasteBoardAdapter` 与 L2-d 视频覆盖层随迁。
+
+## 14. L2-b 真机修复：无边框样式顶部避让过度 + 系统窗口按钮残留（2026-12-09）
+
+真机反馈（MatePad Air / API 26，v40 分支）：**窗口边框样式 = 隐藏（默认）** 时
+① 页面顶部避让过大；② 右上角仍显示系统窗口控件（关闭/最小化/最大化）。切到原生样式正常。
+
+根因与修复：
+
+1. **顶部避让过度（双计）**：v40 壳在平板上已 `setWindowLayoutFullScreen(true)` 并隐藏状态栏，
+   但仍把 `avoidArea.topRect.height` 写入 `statusBarHeight`；`Index.ets` 用它做顶部 padding，
+   `WebWindow.setDefaultBounds` 又把它加进 `drawableRect.top` —— 无边框模式下内容被避让两次。
+   修复：`WebAbility` 读取渲染层 `ohsidian-ui-prefs.json` 的 `frameStyle`，**hidden/custom 时
+   `statusBarHeight` 发布为 0**（安全区交给渲染层 CSS 处理），原生样式仍发布真实内边距。
+2. **系统窗口控件残留**：引擎在窗口显示后调用 `AppWindowAdapter.setUseNativeFrame(true)`，
+   无论渲染层怎么隐藏标题栏，系统 caption 和窗口三键都会回来。
+   修复：在 v40 的 `setUseNativeFrame` 里加入 OHSidian 覆盖——`frameStyle=hidden/custom` 时强制
+   `setWindowDecorVisible(false)` + `setWindowTitleButtonVisible(keep,keep,keep)`（`keep` 读取
+   设置项「隐藏模式下保留系统窗口按钮」，默认 false），并保持标题栏拖动可用。
+
+两项修复均在本文件 §14 提交的真机包中生效；原生样式路径保持不变。

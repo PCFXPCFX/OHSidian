@@ -5,6 +5,7 @@
 import bundleManager from '@ohos.bundle.bundleManager';
 import { inject, injectable } from 'inversify';
 import { BusinessError } from '@ohos.base';
+import fileIo from '@ohos.file.fs';
 import common from '@ohos.app.ability.common';
 import { display, NodeContent, window } from '@kit.ArkUI';
 import { deviceInfo } from '@kit.BasicServicesKit';
@@ -481,6 +482,18 @@ export class AppWindowAdapter extends BaseAdapter {
   setUseNativeFrame(id: number, useNativeFrame: boolean) {
     let windowClass = this.getWindow(id);
     try {
+      // OHSidian: the renderer publishes 窗口边框样式 into ohsidian-ui-prefs.json.
+      // "hidden"/"custom" means Obsidian draws its own title bar, so force the
+      // system decor off even when the engine reports useNativeFrame=true
+      // (otherwise the caption + close/min/max trio reappears in fullscreen).
+      if (useNativeFrame && this.userDrawsFrame()) {
+        windowClass?.setWindowDecorVisible(false);
+        const keep: boolean = this.keepSystemTitleButtonsPref();
+        windowClass?.setWindowTitleButtonVisible(keep, keep, keep);
+        windowClass?.setWindowTitleMoveEnabled(true);
+        LogUtil.info(TAG, '[OHSidian] setUseNativeFrame overridden by frameStyle=hidden, buttons=' + keep);
+        return;
+      }
       windowClass?.setWindowDecorVisible(useNativeFrame);
       if (!this.ctxAdapter.isPadNormalModel()) {
         windowClass?.setWindowTitleButtonVisible(useNativeFrame, useNativeFrame, useNativeFrame);
@@ -491,6 +504,32 @@ export class AppWindowAdapter extends BaseAdapter {
     } catch (exception) {
       LogUtil.error(TAG, `Failed to set the visibility of window decor. Cause code: ${exception.code}, message: ${exception.message}`);
     }
+  }
+
+  private readUiPrefs(): Record<string, Object> {
+    try {
+      const ctx = this.ctxAdapter.getActiveContext() || this.ctxAdapter.getContext();
+      if (!ctx) {
+        return {};
+      }
+      const p: string = ctx.filesDir + '/ohsidian-ui-prefs.json';
+      if (!fileIo.accessSync(p)) {
+        return {};
+      }
+      const cfg = JSON.parse(fileIo.readTextSync(p)) as Record<string, Object>;
+      return cfg !== null && cfg !== undefined ? cfg : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  private userDrawsFrame(): boolean {
+    const st: string = this.readUiPrefs()['frameStyle'] as string;
+    return st === 'hidden' || st === 'custom';
+  }
+
+  private keepSystemTitleButtonsPref(): boolean {
+    return this.readUiPrefs()['keepSystemTitleButtons'] === true;
   }
 
   @LogMethod
