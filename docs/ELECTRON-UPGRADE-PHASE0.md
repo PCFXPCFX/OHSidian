@@ -375,3 +375,11 @@ NodeHandle 窗口创建与旧页面叠加共存成立。
 
 **待回归**：侧边栏/弹窗打开时返回键先关它们；设置里开启旧视频方案后 HEVC 出现原生覆盖层；
 手写笔书写与长按菜单。这三项此前失败正是"页面未加载"，现在应进入真实回归阶段。
+
+## 20. 键盘高度写入 per-window 条目（浮动工具栏/编辑区避让）
+
+渲染层 `resolveKeyboardEntry()` 优先使用 `windows[<id>].keyboard`；此前只更新顶层 `keyboard`，
+窗口条目里的 `keyboard` 恒为 0，浮动工具栏因此"不响应键盘"。现 `keyboardHeightChange` 同时
+写 `cfg.keyboard` 与 `windows[browser1].keyboard`（CSS px），渲染层两条路径都能拿到真实高度。
+
+**待真机回归**：键盘弹出时浮动工具栏/编辑区是否上移；侧边栏/弹窗返回；旧视频方案；手写笔长按菜单。

@@ -226,8 +226,7 @@ export class WebAbility extends WebBaseAbility {
           try {
             const density: number = display.getDefaultDisplaySync().densityPixels;
             const cssHeight: number = density > 0 ? Math.round(height / density) : 0;
-            const kbPatch: Record<string, Object> = { 'keyboard': cssHeight };
-            this.ohsidianPatchModeField(kbPatch);
+            this.ohsidianPublishKeyboard(cssHeight);
           } catch (kbPublishException) {
             LogUtil.warn(TAG, 'keyboard publish failed: ' + JSON.stringify(kbPublishException));
           }
@@ -661,6 +660,37 @@ export class WebAbility extends WebBaseAbility {
 
   // Read-modify-write one field of the shared mode file (keyboard height,
   // font scale): the renderer owns other fields and must keep them.
+  private ohsidianPublishKeyboard(cssHeight: number): void {
+    try {
+      const filesDir: string = this.context.getApplicationContext().filesDir;
+      const filePath: string = filesDir + "/ohsidian-mode.json";
+      let cfg: Record<string, Object> = {};
+      try {
+        if (fileIo.accessSync(filePath)) {
+          cfg = JSON.parse(fileIo.readTextSync(filePath)) as Record<string, Object>;
+          if (!cfg) {
+            cfg = {};
+          }
+        }
+      } catch (readException) {
+        cfg = {};
+      }
+      cfg['keyboard'] = cssHeight;
+      const winsRaw = cfg['windows'];
+      if (winsRaw !== undefined && winsRaw !== null) {
+        const wins = winsRaw as Record<string, Object>;
+        const entryRaw = wins[this.xcomponentId];
+        if (entryRaw !== undefined && entryRaw !== null) {
+          const entry = entryRaw as Record<string, Object>;
+          entry['keyboard'] = cssHeight;
+        }
+      }
+      this.ohsidianWriteModeFile(filePath, cfg);
+    } catch (keyboardException) {
+      LogUtil.warn(TAG, 'keyboard publish failed: ' + JSON.stringify(keyboardException));
+    }
+  }
+
   private ohsidianPatchModeField(patch: Record<string, Object>): void {
     try {
       const filesDir: string = this.context.getApplicationContext().filesDir;
