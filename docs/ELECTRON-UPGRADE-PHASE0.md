@@ -267,3 +267,31 @@ NodeHandle 窗口架构与 Chromium 144 可能已原生修好其中一部分；�
    设置项「隐藏模式下保留系统窗口按钮」，默认 false），并保持标题栏拖动可用。
 
 两项修复均在本文件 §14 提交的真机包中生效；原生样式路径保持不变。
+
+## 15. L2-b 真机二轮修复：无边框触屏布局的「右上空白」与避让层级（2026-12-09）
+
+真机反馈（隐藏边框、触摸全屏）：顶部仍有一段空白，尤其右上角（窗口按钮区域）留空；
+切原生边框正常。逐层定位到三个独立原因，全部修复：
+
+1. **渲染层不知道自己是触屏布局**：v40 壳不再写 `ohsidian-mode.json`，`resolveWant()` 只能
+   把系统模式当未知 → Obsidian 保持桌面布局，桌面标题栏/窗口按钮区域被保留。
+   修复：v40 `WebAbility` 在 window stage 发布 `systemMode=touch`、`windowDecor`、`insets` 与
+   `focusedWindow`；并**清空旧版本遗留的 `windows[].insetsTop=38.67` 几何**，否则它会在
+   `resolveGeometry()` 里继续压过新值。
+2. **桌面 frameless 的右侧保留位**：`body.is-frameless` 生效时 Obsidian 的 app.css 写入
+   `--frame-right-space: calc(126px - 0px)`，`.workspace-tab-header-container` 的 padding-right
+   变成 134px——这正是右上那片空白的来源。修复：touch-mode 在移动布局下把
+   `--frame-right-space` 归零、tab header 右 padding 收回 8px（rev231 起）。
+3. **系统装饰被引擎重新打开**：引擎在窗口显示后调 `setUseNativeFrame(true)`，重建系统 caption/
+   窗口三键。修复见 §14（`AppWindowAdapter.setUseNativeFrame` 读到 `frameStyle=hidden/custom`
+   时强制关闭，保留「隐藏模式下保留系统窗口按钮」开关的语义）。
+
+**避让层级收敛**：调试数据证明同一份 38.67 曾同时出现在 ArkUI Index padding、WebWindow
+`drawableRect` 偏移、渲染层 body CSS 三处（三重避让 → 顶部留白）。现统一为**一层**：
+ArkTS 只发布 `insets`（CSS px，38.67），Index padding 与 drawable 偏移保持 0，渲染层 body
+padding 一次到位。
+
+**验证**：调试探针显示 `bodyFrameRight=0px`、tab header padding-right=8px、`windows={}`、
+`insets={top:38.67,bottom:0}`、tab header y=39（状态栏下方一行）；真机截图中桌面标题栏、
+系统窗口三键与右上保留空白均消失，仅剩 Obsidian 移动布局自身的标签条与控件。探针已随 rev231
+清理，`verify-asar` 断言同步。

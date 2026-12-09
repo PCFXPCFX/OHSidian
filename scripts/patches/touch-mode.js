@@ -649,7 +649,14 @@ function applyWindowDecor(){
     if(system)css+=".titlebar{display:none!important}";
     if(mobile)css+="body.is-mobile .titlebar{display:none!important}"+
       "body.is-mobile.is-frameless{padding-top:0!important}"+
-      "body.is-mobile .titlebar-button-container{display:none!important}";
+      "body.is-mobile .titlebar-button-container{display:none!important}"+
+      /* Mobile layout has no window buttons at all, but Obsidian keeps the
+         desktop frameless reservation (--frame-right-space: calc(126px - 0px),
+         tab-header padding-right 134px) whenever body.is-frameless is set -
+         the blank strip at the top-right of the tab bar. Zero it out. */
+      "body.is-mobile.is-frameless{--frame-right-space:0px!important}"+
+      "body.is-mobile .workspace-tab-header-container{padding-right:8px!important}"+
+      "body.is-mobile .titlebar-button,body.is-mobile .titlebar-button-container{display:none!important}";
     var el=document.getElementById(DECOR_STYLE_ID);
     if(css&&!el&&document.head){
       el=document.createElement("style");
@@ -3150,7 +3157,8 @@ try{
     }catch(e0){}
   },true);
 }catch(e1){}
-document.addEventListener("DOMContentLoaded",function(){applySafeArea();applyWindowDecor();applySystemFonts();applyToolbarHitFix();applyPlatformClassFix();try{ohsidianPublishFrameStyle()}catch(eFs2){}hookTrash();applyKeyboard()});
+document.addEventListener("DOMContentLoaded",function(){applySafeArea();applyWindowDecor();
+applySystemFonts();applyToolbarHitFix();applyPlatformClassFix();try{ohsidianPublishFrameStyle()}catch(eFs2){}hookTrash();applyKeyboard()});
 pollTick();
 /* Frame style can change WITHOUT a reload: Obsidian applies 窗口边框样式到 DOM
    immediately (frameDom created/removed), but ArkTS only knows what we publish.
@@ -6184,7 +6192,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="223";
+var OHSIDIAN_PATCH_REV="231";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

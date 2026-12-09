@@ -4,6 +4,7 @@
 
 import LogUtil from '../utils/LogUtil';
 import window from '@ohos.window';
+import { display } from '@kit.ArkUI';
 import fileIo from '@ohos.file.fs';
 import Want from '@ohos.app.ability.Want';
 import AbilityConstant from '@ohos.app.ability.AbilityConstant';
@@ -310,8 +311,26 @@ export class WebAbility extends WebBaseAbility {
       }
 
       let window: window.Window = windowStage.getMainWindowSync();
-      // hide title bar
-      window.setWindowDecorVisible(!this.hideTitleBar);
+      // OHSidian: on a tablet in touch mode publish the renderer's layout mode and
+      // apply the frameless style here (this is the only guaranteed window-stage
+      // entry: the pad path below is skipped in PC mode).
+      const isPCStatus: string = settings.getValueSync(this.context, 'isSystemModePc', '', settings.domainName.USER_PROPERTY);
+      const ohsidianTouchTablet: boolean = deviceInfo.deviceType === 'tablet' && isPCStatus !== 'true';
+      LogUtil.info(TAG, '[OHSidian] touch-tablet=' + ohsidianTouchTablet + ' pc=' + isPCStatus);
+      if (ohsidianTouchTablet) {
+        this.ohsidianPublishSystemMode(window);
+        if (this.ohsidianUserDrawsFrame()) {
+          try {
+            window.setWindowDecorVisible(false);
+            const keep: boolean = this.ohsidianKeepSystemTitleButtons();
+            window.setWindowTitleButtonVisible(keep, keep, keep);
+          } catch (eLoadDecor) {
+            LogUtil.warn(TAG, "ohsidian loadContent frame hide failed: " + JSON.stringify(eLoadDecor));
+          }
+        }
+      } else {
+        window.setWindowDecorVisible(!this.hideTitleBar);
+      }
       if (this.useDarkMode) {
         this.setDarkModeButton(window);
       }
@@ -325,8 +344,7 @@ export class WebAbility extends WebBaseAbility {
         LogUtil.error(TAG, `Failed to set initial window focusable. Cause: ${JSON.stringify(err)}`);
       });
 
-      let isPCStatus = settings.getValueSync(this.context, 'isSystemModePc', '', settings.domainName.USER_PROPERTY);
-      if (deviceInfo.deviceType === 'tablet' && isPCStatus !== 'true') {
+      if (ohsidianTouchTablet) {
         this.onPadWindowStageCreate(window, storage);
       }
 
@@ -551,8 +569,93 @@ export class WebAbility extends WebBaseAbility {
     }
   }
 
+  // OHSidian: hand the renderer its layout mode. Without this file the touch
+  // patch can not resolve 跟随系统, so the app stays in Obsidian desktop layout
+  // and reserves the desktop titlebar / window-button strip on a tablet even
+  // though the system frame is hidden. ArkTS owns systemMode + insets; the
+  // renderer owns override (read-modify-write keeps both sides intact).
+  private ohsidianPublishSystemMode(frameWindow?: window.Window): void {
+    try {
+      const filesDir: string = this.context.getApplicationContext().filesDir;
+      const filePath: string = filesDir + "/ohsidian-mode.json";
+      let cfg: Record<string, Object> = {};
+      try {
+        if (fileIo.accessSync(filePath)) {
+          cfg = JSON.parse(fileIo.readTextSync(filePath)) as Record<string, Object>;
+          if (!cfg) {
+            cfg = {};
+          }
+        }
+      } catch (readException) {
+        cfg = {};
+      }
+      cfg['systemMode'] = deviceInfo.deviceType === 'tablet' ? 'touch' : 'desktop';
+      cfg['windowDecor'] = this.ohsidianUserDrawsFrame() ? 'none' : 'system';
+      // Touch fullscreen (system bars hidden, frame hidden): the renderer pads
+      // its own safe area, so stale geometry from an older build (windows[...]
+      // .insetsTop=38.67) must not keep winning resolveGeometry() - it produced
+      // the blank strip above the tab bar on every boot.
+      const noWindows: Record<string, Object> = {};
+      cfg['windows'] = noWindows;
+      cfg['focusedWindow'] = '';
+      // One avoidance layer only: the renderer pads body by these CSS px; the
+      // ArkUI Index padding and the engine drawableRect offset stay at 0.
+      let topInset: number = 0;
+      let bottomInset: number = 0;
+      if (frameWindow) {
+        try {
+          const avoid = frameWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
+          const density: number = display.getDefaultDisplaySync().densityPixels;
+          if (density > 0) {
+            topInset = avoid.topRect.height / density;
+            bottomInset = avoid.bottomRect.height / density;
+          }
+        } catch (avoidException) {
+          topInset = 0;
+          bottomInset = 0;
+        }
+      }
+      const insets: Record<string, number> = { 'top': topInset, 'bottom': bottomInset };
+      cfg['insets'] = insets;
+      this.ohsidianWriteModeFile(filePath, cfg);
+      LogUtil.info(TAG, '[OHSidian] mode published: systemMode=' + cfg['systemMode'] +
+        ' windowDecor=' + cfg['windowDecor']);
+    } catch (publishException) {
+      LogUtil.warn(TAG, 'publish ohsidian-mode failed: ' + JSON.stringify(publishException));
+    }
+  }
+
+  private ohsidianWriteModeFile(filePath: string, cfg: Record<string, Object>): void {
+    const json: string = JSON.stringify(cfg);
+    const tmpPath: string = filePath + ".tmp";
+    try {
+      const tmp = fileIo.openSync(tmpPath,
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+      try {
+        fileIo.writeSync(tmp.fd, json);
+      } finally {
+        fileIo.closeSync(tmp);
+      }
+      fileIo.renameSync(tmpPath, filePath);
+    } catch (renameException) {
+      const direct = fileIo.openSync(filePath,
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+      try {
+        fileIo.writeSync(direct.fd, json);
+      } finally {
+        fileIo.closeSync(direct);
+      }
+      try {
+        fileIo.unlinkSync(tmpPath);
+      } catch (unlinkException) {
+      }
+    }
+  }
+
   private onPadWindowStageCreate(windowClass: window.Window, storage: LocalStorage) {
     this.updateAvoidAreaStatus(false);
+
+    this.ohsidianPublishSystemMode(windowClass);
 
     if (this.ohsidianUserDrawsFrame()) {
       try {
