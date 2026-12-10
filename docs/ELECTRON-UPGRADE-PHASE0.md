@@ -520,3 +520,38 @@ OnContentLoaded/runBrowser）兜底。
 - 共 10 次（5 秒）后自动停止，避免持续抖动。
 
 这样可以覆盖"新窗口初始视口偏小 + 之后无 resize 事件"的所有时序，切换后 0.5s 内即恢复。
+
+## 23. 去掉窗口切换抖动 + 迁移缺口清单（2026-12-10）
+
+### 23.1 抖动修正已移除
+
+自动修正的 resize nudge / 状态栏闪烁全部移除（切换后的 600ms/1800ms/3500ms 重应用与每秒轮询保留，
+它们不产生可见抖动）。窗口切换的残余观感问题留待后续逐 bug 处理。
+
+### 23.2 相对 main 2.3.0 还没迁过来的文件（11 个）
+
+| 文件 | 处置 |
+| --- | --- |
+| `adapter/CloudSyncAdapter.ets`、`jsbindings/CloudSyncAdapterBind.ets` | 不迁（华为云同步已废弃） |
+| `adapter/PopupWindowAdapter.ets`、`jsbindings/PopupWindowAdapterBind.ets`、`common/BaseWindowAdapter.ets` | **待迁**（引擎弹层/系统级弹窗接管） |
+| `jsbindings/DeviceInfoAdapterBind.ets` | 低优先级（main 里也未注册） |
+| `common/WindowShapeMachine.ets`、`common/WindowDecorCapability.ets`、`utils/SurfaceReady.ets`、`components/MessageBox.ets` | 确认不需要（旧引擎窗口绕行 / v40 原生对话框替代） |
+| `electron/pages/QuickLoginButtonComponent.ets` | 由 v40 的 `account_quick_login` HAR 覆盖，待确认 |
+
+### 23.3 共享文件里的定制差异（未完全回移）
+
+- `WebAbility`：main 的窗口形态机/PC 模式判定/深链/权限授予/沙箱探测/字体扫描等大段逻辑尚未逐段回移
+  （v40 壳对应的原生能力已部分替代）；
+- `AppWindowAdapter`：只回移了 `setUseNativeFrame` 的 frameStyle 覆盖；其余窗口特性待核对；
+- `pages/WindowNode`（BrowserAbility 的内容页）仍是 v40 版，未接 OHSidian 的返回/墨迹/覆盖层逻辑；
+- 渲染层 asar 补丁（touch-mode 等）与 main 完全一致，已全部生效。
+
+### 23.4 运行时编译 / JIT 的性能选项
+
+- **Electron(V8) JIT**：`libelectron` 内嵌 V8 默认启用 JIT/优化编译器，应用层无需开关；
+  我们的 `ohsidian-flags.json` 没有加 `--jitless` 之类禁用项；
+- **ArkTS JSVM JIT**：OpenHarmony 5.1.0.51 起 JSVM JIT 默认关闭，需 AGC 受限权限
+  `ohos.permission.kernel.ALLOW_EXECUTABLE_FORT_MEMORY` 才能启用（只影响 ArkTS JSVM，不影响 Electron 的 V8）；
+- **ArkTS AOT**：可在 release 包通过模块级 `buildOption.arkOptions.apPath` + 空 `.ap` 文件 +
+  设备 `hdc shell param set ark.profile true` 触发热点 AOT；对 OHSidian 收益主要在壳层（窗口/绑定），
+  远小于 Obsidian 渲染本身，优先级低，可留作性能实验项。

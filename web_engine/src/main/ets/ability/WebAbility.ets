@@ -47,8 +47,6 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianPollLastW: number = -1;
   private ohsidianPollLastH: number = -1;
   private ohsidianPollTimer: number = -1;
-  private ohsidianNudgeTimer: number = -1;
-  private ohsidianLastAppliedStatus: number = -1;
 
   onConfigurationUpdate(config: Configuration) {
     if (config.fontSizeScale !== undefined && config.fontSizeScale > 0) {
@@ -632,74 +630,11 @@ export class WebAbility extends WebBaseAbility {
     LogUtil.info(TAG, '[OHSidian] window mode poll started');
   }
 
-  // User-requested brute-force correction: after a window-mode switch, for 5s
-  // every 500ms "activate and fix" the window - a 2px resize nudge makes the
-  // engine recompute its viewport/DPR (the same thing a manual drag does), then
-  // the original size is restored 40ms later so nothing visibly moves.
-  private ohsidianStartLayoutBurst(frameWindow: window.Window): void {
-    if (this.ohsidianNudgeTimer >= 0) {
-      clearInterval(this.ohsidianNudgeTimer);
-      this.ohsidianNudgeTimer = -1;
-    }
-    let ticks = 0;
-    this.ohsidianNudgeTimer = setInterval(() => {
-      ticks++;
-      try {
-        this.ohsidianApplyWindowMode(frameWindow);
-      } catch (burstApplyException) {
-      }
-      try {
-        const p = frameWindow.getWindowProperties();
-        const w = Math.round(p.windowRect.width);
-        const h = Math.round(p.windowRect.height);
-        if (w > 2 && h > 2) {
-          // 1px only, alternating direction: enough to make the engine recompute,
-          // imperceptible to the eye, and no cumulative drift.
-          const delta: number = (ticks % 2 === 0) ? 1 : -1;
-          frameWindow.resize(w + delta, h + delta).then(() => {
-            setTimeout(() => {
-              try {
-                frameWindow.resize(w, h);
-              } catch (restoreException) {
-              }
-            }, 40);
-          }).catch((nudgeException: Error) => {
-          });
-        }
-      } catch (nudgeException2) {
-      }
-      // Fullscreen cannot be resized by the app: force a surface/layout recompute
-      // by flashing the system status bar inside the same 40ms window instead.
-      try {
-        if (frameWindow.getWindowStatus() === window.WindowStatusType.FULL_SCREEN) {
-          frameWindow.setSpecificSystemBarEnabled('status', true).then(() => {
-            setTimeout(() => {
-              try {
-                frameWindow.setSpecificSystemBarEnabled('status', false);
-              } catch (barRestoreException) {
-              }
-            }, 40);
-          }).catch((barToggleException: Error) => {
-          });
-        }
-      } catch (barToggleException2) {
-      }
-      if (ticks >= 10) {
-        clearInterval(this.ohsidianNudgeTimer);
-        this.ohsidianNudgeTimer = -1;
-      }
-    }, 500);
-    LogUtil.info(TAG, '[OHSidian] layout burst started (5s / 500ms)');
-  }
 
   private ohsidianApplyWindowMode(frameWindow: window.Window): void {
     try {
       const status = frameWindow.getWindowStatus();
       const fullscreen: boolean = status === window.WindowStatusType.FULL_SCREEN;
-      if (status !== this.ohsidianLastAppliedStatus) {
-        this.ohsidianLastAppliedStatus = status;
-        this.ohsidianStartLayoutBurst(frameWindow);
-      }
       if (deviceInfo.deviceType === 'tablet' && fullscreen) {
         try {
           frameWindow.setWindowLayoutFullScreen(true);
@@ -849,34 +784,6 @@ export class WebAbility extends WebBaseAbility {
       }
       const insets: Record<string, number> = { 'top': topInset, 'bottom': bottomInset };
       cfg['insets'] = insets;
-      // temporary flat geometry probe (raw px + avoid areas)
-      try {
-        const dbg: Record<string, number> = {};
-        if (frameWindow) {
-          const raw = frameWindow.getWindowProperties();
-          dbg['wL'] = raw.windowRect.left;
-          dbg['wT'] = raw.windowRect.top;
-          dbg['wW'] = raw.windowRect.width;
-          dbg['wH'] = raw.windowRect.height;
-          dbg['dL'] = raw.drawableRect.left;
-          dbg['dT'] = raw.drawableRect.top;
-          dbg['dW'] = raw.drawableRect.width;
-          dbg['dH'] = raw.drawableRect.height;
-          const avSys = frameWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
-          dbg['avSysTop'] = avSys.topRect.height;
-          dbg['avSysBottom'] = avSys.bottomRect.height;
-          dbg['avSysLeft'] = avSys.leftRect.width;
-          dbg['avSysRight'] = avSys.rightRect.width;
-          const avCut = frameWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT);
-          dbg['avCutTop'] = avCut.topRect.height;
-          dbg['avCutBottom'] = avCut.bottomRect.height;
-          dbg['avCutLeft'] = avCut.leftRect.width;
-          dbg['avCutRight'] = avCut.rightRect.width;
-        }
-        cfg['dbgGeo'] = dbg;
-      } catch (geoException) {
-        cfg['dbgGeoError'] = JSON.stringify(geoException);
-      }
       // Per-window geometry: the renderer size-matches windows[] to resolve its
       // own entry (overlay identity xcomponentId, keyboard height, focus).
       const winEntry: Record<string, Object> = {
