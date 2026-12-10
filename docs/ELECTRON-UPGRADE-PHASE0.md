@@ -570,3 +570,20 @@ OnContentLoaded/runBrowser）兜底。
 **暂缓**：`PopupWindowAdapter` 的移植遇到 v40 接口差异（`WindowType`/`WindowPreferences`/`NewWindowParam.is_modal`
 在 v40 `CommonInterface.ts` 中不存在，`WebProxy` 也多了 v40 新方法），需要先把这些类型/接口对齐再迁。
 `QuickLoginButtonComponent` 由 v40 `account_quick_login` HAR 覆盖，待确认是否需要。
+
+## 25. PopupWindowAdapter 移植完成（弹层/子窗接管）
+
+对 v40 接口做兼容对齐后，main 2.3.0 的弹层适配器已接回：
+
+- `CommonInterface.ts` 补回 `WindowType`、`WindowPreferences`，并给 `NewWindowParam` 增加
+  `show/minimizable/maximizable/closable/always_on_top/resizable/is_modal/is_panel/is_stateless`
+  可选字段（v40 主线的同名接口已精简掉这些）；
+- `BaseWindowAdapter` 补齐 v40 `WebProxy` 的新增方法（`getAbilityId`、`closeWindow`、`hideWindow`、
+  `isUIAbility`、`updateAvoidAreaStatus`、`setDeviceModeChangeEvent`），`createSubWindow` 签名对齐；
+- `PopupWindowAdapter` 的 `closeWindow/hideWindow` 因与 v40 `WebProxy` 无参版本冲突，内部改名为
+  `closePopupWindow/hidePopupWindow`（JSBind 名 `PopupWindow.CloseWindow/HideWindow` 不变），
+  子窗内容页改用 `pages/NodeHandleSubWindow`；
+- `PopupWindowAdapterBind` 已注册进 `JsBindingMethod`。
+
+构建通过、真机启动正常。弹层（下拉/日期/颜色/系统子窗）的实际行为需要真机回归；若某类弹层异常，
+优先检查 `PopupWindow.CreateWindow` 的 native 调用参数与 `pages/NodeHandleSubWindow` 的内容加载。

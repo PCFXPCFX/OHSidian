@@ -339,7 +339,16 @@ export interface NewWindowParam {
   status: WindowStatus,
   window_limit: WinLimits,
   display_id: number
-}
+  // OHSidian parity: fields the ported popup adapter reads.
+  show?: boolean,
+  minimizable?: boolean,
+  maximizable?: boolean,
+  closable?: boolean,
+  always_on_top?: boolean,
+  resizable?: boolean,
+  is_modal?: boolean,
+  is_panel?: boolean,
+  is_stateless?: boolean,}
 
 export interface ISubWindowInfo {
   id: string,
@@ -453,4 +462,20 @@ export enum AdapterType {
   kAppWindow = 0,
   kSubWindow,
   kSystemFloatingWindow,
+}
+
+// OHSidian: window kinds used by the ported PopupWindowAdapter/BaseWindowAdapter
+// (v40 removed these from the mainline shell interfaces).
+export enum WindowType {
+  INVALID = -1,
+  MAIN_WINDOW = 0,
+  SUB_WINDOW,
+  FLOAT_WINDOW
+}
+
+export interface WindowPreferences {
+  hideTitleBar: boolean,
+  minimizable: boolean,
+  maximizable: boolean,
+  closable: boolean,
 }
