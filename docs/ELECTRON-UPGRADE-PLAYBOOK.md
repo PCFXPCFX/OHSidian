@@ -162,6 +162,8 @@ git show rebase/electron-oh40:web_engine/src/main/ets/adapter/TrashAdapter.ets >
 | `adapter/PasteBoardApadter.ets` | 粘贴板 | `StringUtil.filterFileDocs` |
 | `adapter/PopupWindowAdapter.ets` | 弹层/子窗 | `BaseWindowAdapter` + `WindowType`/`WindowPreferences`/`is_modal` |
 | `common/BaseWindowAdapter.ets` | 子窗基类 | 需实现完整 `WebProxy` 接口 |
+| `jsbindings/PopupWindowAdapterBind.ets` | 弹层 JSBind | 内部方法名 `closePopupWindow/hidePopupWindow`（避免与 `WebProxy` 冲突） |
+| `jsbindings/PasteBoardAdapterBind.ets` | 粘贴板 JSBind | 无 |
 | `common/PenSampleTap.ets` | 笔采样 | 无 |
 | `utils/EngineFlags.ets` | 引擎旗标 | `CmdArgsHelper` 挂载点 |
 | `utils/BackPressBridge.ets` | 返回桥 | `pages/Index` / `pages/WindowNode` 调用 |
@@ -173,12 +175,15 @@ git show rebase/electron-oh40:web_engine/src/main/ets/adapter/TrashAdapter.ets >
 
 | 文件 | 我们的改动 | 定位关键词 |
 | --- | --- | --- |
-| `ability/WebAbility.ets` | 模式文件发布（`systemMode`/`windowDecor`/`insets`/`windows`/`keyboard`/`fontScale`）、frameStyle 覆盖、窗口模式应用、Documents/沙箱/字体发布 | `ohsidian` 前缀方法 |
+| `ability/WebAbility.ets` | 模式文件发布（`systemMode`/`windowDecor`/`insets`/`windows`/`keyboard`/`fontScale`/`documentsDir`/`pandocDir`/`sandbox`/字体三件套）、窗口模式应用与轮询、`obsidian://` 深链队列、系统分享入站、前后台钩子 | 所有定制以 `ohsidian` 前缀方法存在，升级时 `git grep -n ohsidian` 可一次看全 |
 | `ability/WebBaseAbility.ets` | `getContentPath()` 指向 `pages/Index` | `OHSidian legacy page` |
 | `adapter/AppWindowAdapter.ets` | `setUseNativeFrame` 的 frameStyle 抑制（仅全屏） | `OHSidian` |
 | `jsbindings/JsBindingMethod.ets` | 注册 Trash/Screenshot/PasteBoard/PopupWindow | `Bind();` |
 | `common/AdapterModule.ets` | 注册 `TrashAdapter` | `bind(TrashAdapter)` |
 | `utils/CmdArgsHelper.ets` | 追加 `EngineFlags` | `EngineFlags.getFlags` |
+| `adapter/DragDropAdapter.ets` | `ingestExternalContent`（分享入站的合成拖放）+ `ctxAdapter` 注入 | `ohsidianDrawableCenter` |
+| `adapter/RunningLockAdapter.ets` | 前后台通知（常亮/保活随可见性释放） | `notifyAppForeground` |
+| `adapter/ContextAdapter.ets` | `getActiveWindow()` | 入站内容目标窗口 |
 | `interface/CommonInterface.ts` | `WindowType`/`WindowPreferences`/`NewWindowParam` 扩展字段 | `OHSidian parity` |
 
 ### 5.4 合并时的编译兜底
@@ -362,3 +367,40 @@ node scripts/check-docs.cjs        # 文档链接门禁
 | 日期 | 内容 |
 | --- | --- |
 | 2026-12-10 | 初版：从 132→v40（Chromium 144）迁移的实践沉淀，含分类处理法、回归矩阵、回滚三档 |
+
+---
+
+## 13. 当前迁移状态（2026-12-11，rebase/electron-oh40）
+
+下面是 132→v40 迁移完成度的快照，下次升级时可直接当"ours 基线清单"使用。
+
+**已完成**
+
+- 引擎层：libelectron/libadapter/libffmpeg + Chromium 资源族整体替换；
+- 窗口页：`pages/Index`（承载 `WebNodeHandleWindow` + 墨迹/覆盖层/返回/状态栏）、
+  `pages/WindowNode`（浏览器窗口返回 ladder）；
+- 窗口模式：全屏触屏 ↔ 自由窗切换（布局/装饰/几何发布 + 每秒轮询 + 载入后重应用）；
+- 能力适配器：Trash / Screenshot / PasteBoard / PopupWindow / Stylus / PdfInkWriter /
+  NativeVideoOverlay / BackPressBridge / EngineFlags；
+- 启动发布：Documents 目录、pandoc 目录、沙箱字段、系统字体（282 字族 + 沙箱拷贝 +
+  指纹跳过 + 重试）、样式字体、主题字体、`fontScale`、键盘高度、`obsidian://` 深链队列；
+- 入站：系统分享/打开方式（Share Kit + 启发式回退 + 合成拖放）；
+- 运行锁：前台/后台随可见性释放与恢复；
+- 渲染层：asar 补丁与 main 完全一致（rev231+），含视频覆盖层引擎感知开关。
+
+**已知遗留（下次或之后处理）**
+
+- 全屏↔自由窗切换后的布局残留：已去掉自动 resize 抖动，保留 600/1800/3500ms 重应用 +
+  每秒轮询；如需彻底修，考虑重建 ContentSlot；
+- `PopupWindowAdapter` 子窗内容页用的是 `pages/NodeHandleSubWindow`，真机弹层体验待回归；
+- `QuickLoginButtonComponent`：v40 `account_quick_login` HAR 已覆盖，待确认是否还需要；
+- `CloudSyncAdapter`：不迁（华为云同步已废弃）；
+- `WindowShapeMachine` / `WindowDecorCapability` / `SurfaceReady` / `MessageBox`：旧引擎窗口绕行，
+  确认不需要随迁；
+- 性能：V8 JIT 默认开启，无需应用层开关；ArkTS AOT 属实验项。
+
+**升级时最重要的三个动作**
+
+1. 引擎层整组替换（so + Chromium 资源）；
+2. `web_engine`/`electron` 壳三方合并，`git grep -n ohsidian` 核对所有定制；
+3. 按 §7 回归矩阵逐项真机验收。
