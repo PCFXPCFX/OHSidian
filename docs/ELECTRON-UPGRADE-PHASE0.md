@@ -605,3 +605,20 @@ OnContentLoaded/runBrowser）兜底。
 
 真机结果：`systemFonts` 282 项、`fontFiles` 282 项（含楷体-简/仿宋-简/书宋-简/方正小标宋-简/
 FZXiaoBS-SC/ShuS-SC 等样式字体），指纹 `6:d75aee29`；应用启动与界面无异常。
+
+## 27. 启动发布补齐：pandoc 目录 / obsidian 深链 / 样式字体与主题字体 / 系统配置监听
+
+这些字段渲染层一直在读，但 v40 壳此前从不发布（老设备上还能读到旧构建留下的值，新装设备会静默
+退化）。本轮按 main 2.3.0 的语义补齐，并合并成一次 `ohsidianDeferredStartupPublishes()`（窗口起来后
+800ms 执行一次；字体族那一组每进程一次）：
+
+| 字段 | 作用 | 真机结果 |
+| --- | --- | --- |
+| `pandocDir` / `pandocDirTried` / `resourceDir` / `bundleCodeDir` | Pandoc WASM 资源目录（按实际安装布局探测 `pandoc-service.cjs`） | `/data/storage/el1/bundle/electron/resources/resfile/pandoc`，首次候选即命中 |
+| `ohsidian-protocol.json`（items/seq） | `obsidian://` 深链队列（OAuth 回调）：`openURL` 拦截后入队，渲染层轮询消费 | `aa start -U "obsidian://open?vault=q"` → 队列 seq=3 正确追加 |
+| `fontId` + `styleFonts` | 系统「字体样式」→ CSS family 映射（`fontId` 由 `onFontIdUpdated` 推送） | `fontId=22200001`，`styleFonts` 6 条 |
+| `themeFontPath` | 主题字体（ArkUI 注册为 `OhosThemeFont`，Skia 不可见）→ 复制进沙箱后发布路径 | 默认样式为 stub，正确发布空值（回落 HarmonyOS Sans） |
+| `onSystemConfigurationUpdated` | 运行期字体样式/字号变化推送 | 监听注册成功（进程内一次） |
+
+主题字体探测顺序与 main 一致：`/data/themes/<a|b>/app/fonts/manifest.json`（ArkUI 自己也读这个）→
+`CUSTOMIZED` 路径 → `ALL` 描述符扫描（上限 60 次、每次 3s 超时，避免无限等待）。

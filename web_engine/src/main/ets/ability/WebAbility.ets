@@ -49,8 +49,11 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianPollLastStatus: number = -1;
   private ohsidianSandboxCopyCount: number = 0;
   private static ohsidianFontsPublished: boolean = false;
+  private static ohsidianBootPublishesDone: boolean = false;
+  private static ohsidianConfigListenerRegistered: boolean = false;
   private ohsidianFontRetries: number = 0;
   private ohsidianKnownFontCount: number = -1;
+  private ohsidianManifestFontIsStub: boolean = false;
   private ohsidianPollLastW: number = -1;
   private ohsidianPollLastH: number = -1;
   private ohsidianPollTimer: number = -1;
@@ -340,40 +343,33 @@ export class WebAbility extends WebBaseAbility {
       const ohsidianTouchTablet: boolean = deviceInfo.deviceType === 'tablet' && isPCStatus !== 'true';
       LogUtil.info(TAG, '[OHSidian] touch-tablet=' + ohsidianTouchTablet + ' pc=' + isPCStatus);
       this.ohsidianApplyWindowMode(window);
-      this.ohsidianPublishDocumentsDir();
-      // The font service is often not ready at window-stage time: try now, then
-      // retry a few times until the family list comes back non-empty.
-      this.ohsidianScheduleFontPublish(1500);
+      // Deferred startup publishes (documents dir, pandoc dir, sandbox, fonts,
+      // style/theme fonts) run once the window is up and the services answer.
+      setTimeout(() => {
+        try {
+          this.ohsidianDeferredStartupPublishes();
+        } catch (deferredException) {
+          LogUtil.warn(TAG, 'deferred publishes failed: ' + JSON.stringify(deferredException));
+        }
+      }, 800);
       // Window/ability creation delivers no resize event; a fresh free window
       // keeps its creation-time viewport until the user drags it. Re-apply
-      // after the WMS transition settles.
+      // after the WMS transition settles (layout only - no republishing).
       setTimeout(() => {
         try {
           this.ohsidianApplyWindowMode(window);
-      this.ohsidianPublishDocumentsDir();
-      // The font service is often not ready at window-stage time: try now, then
-      // retry a few times until the family list comes back non-empty.
-      this.ohsidianScheduleFontPublish(1500);
         } catch (reapplyException1) {
         }
       }, 600);
       setTimeout(() => {
         try {
           this.ohsidianApplyWindowMode(window);
-      this.ohsidianPublishDocumentsDir();
-      // The font service is often not ready at window-stage time: try now, then
-      // retry a few times until the family list comes back non-empty.
-      this.ohsidianScheduleFontPublish(1500);
         } catch (reapplyException2) {
         }
       }, 1800);
       setTimeout(() => {
         try {
           this.ohsidianApplyWindowMode(window);
-      this.ohsidianPublishDocumentsDir();
-      // The font service is often not ready at window-stage time: try now, then
-      // retry a few times until the family list comes back non-empty.
-      this.ohsidianScheduleFontPublish(1500);
         } catch (reapplyException3) {
         }
       }, 3500);
@@ -968,6 +964,436 @@ export class WebAbility extends WebBaseAbility {
     }
   }
 
+  // One-shot startup publishes that need the window alive and the font/pandoc
+  // services answering. Documents/pandoc/sandbox run on every window (cheap and
+  // idempotent); the font family/style work runs once per process.
+  private ohsidianDeferredStartupPublishes(): void {
+    try {
+      this.ohsidianPublishDocumentsDir();
+    } catch (documentsException) {
+      LogUtil.warn(TAG, 'deferred documents publish failed: ' + JSON.stringify(documentsException));
+    }
+    try {
+      this.ohsidianPublishPandocDir();
+    } catch (pandocException) {
+      LogUtil.warn(TAG, 'deferred pandoc publish failed: ' + JSON.stringify(pandocException));
+    }
+    try {
+      this.ohsidianRegisterSystemConfigListener();
+    } catch (configException) {
+      LogUtil.warn(TAG, 'config listener failed: ' + JSON.stringify(configException));
+    }
+    if (WebAbility.ohsidianBootPublishesDone) {
+      return;
+    }
+    WebAbility.ohsidianBootPublishesDone = true;
+    this.ohsidianScheduleFontPublish(1200);
+    try {
+      const initialFontId: string | undefined = this.context.config.fontId;
+      if (initialFontId !== undefined && initialFontId.length > 0) {
+        this.ohsidianPublishFontId(initialFontId);
+      }
+    } catch (fontIdException) {
+      LogUtil.warn(TAG, 'initial fontId read failed: ' + JSON.stringify(fontIdException));
+    }
+    this.ohsidianPublishStyleFonts();
+    this.ohsidianPublishThemeFontPath().catch((themeFontException: Error) => {
+      LogUtil.warn(TAG, 'theme font publish failed: ' + JSON.stringify(themeFontException));
+    });
+  }
+
+  // The renderer needs the REAL directory holding pandoc-service.cjs; resourceDir
+  // semantics differ between install layouts, so probe candidates and publish the
+  // one that resolves (plus the tried list for diagnostics).
+  private ohsidianPublishPandocDir(): void {
+    let resourceDir: string = '';
+    let bundleCodeDir: string = '';
+    try {
+      resourceDir = this.context.resourceDir || '';
+    } catch (resException) {
+      LogUtil.warn(TAG, 'resourceDir read failed: ' + JSON.stringify(resException));
+    }
+    try {
+      bundleCodeDir = this.context.getApplicationContext().bundleCodeDir || '';
+    } catch (bundleException) {
+      LogUtil.warn(TAG, 'bundleCodeDir read failed: ' + JSON.stringify(bundleException));
+    }
+    const roots: Array<string> = [];
+    if (resourceDir.length > 0) {
+      roots.push(resourceDir);
+    }
+    if (bundleCodeDir.length > 0 && roots.indexOf(bundleCodeDir) < 0) {
+      roots.push(bundleCodeDir);
+    }
+    const suffixes: Array<string> = ['', '/resources/resfile', '/resources'];
+    const tried: Array<string> = [];
+    let chosen: string = '';
+    for (let ri = 0; ri < roots.length && chosen.length === 0; ri++) {
+      for (let si = 0; si < suffixes.length; si++) {
+        const dir: string = roots[ri] + suffixes[si] + '/pandoc';
+        tried.push(dir);
+        try {
+          if (fileIo.accessSync(dir + '/pandoc-service.cjs')) {
+            chosen = dir;
+            break;
+          }
+        } catch (probeException) {
+        }
+      }
+    }
+    if (chosen.length === 0) {
+      const fallback: string = '/data/storage/el1/bundle/resources/resfile/pandoc';
+      tried.push(fallback);
+      try {
+        if (fileIo.accessSync(fallback + '/pandoc-service.cjs')) {
+          chosen = fallback;
+        }
+      } catch (fallbackException) {
+      }
+    }
+    const patch: Record<string, Object> = {};
+    patch['pandocDir'] = chosen;
+    patch['pandocDirTried'] = JSON.stringify(tried);
+    patch['resourceDir'] = resourceDir;
+    patch['bundleCodeDir'] = bundleCodeDir;
+    this.ohsidianPatchModeField(patch);
+    LogUtil.info(TAG, 'pandoc dir published: ' + (chosen.length > 0 ? chosen : '(not found)'));
+  }
+
+  // obsidian:// deep links (OAuth callbacks from Remotely Save / 坚果云 etc.) must
+  // reach the RUNNING instance. Queue them in a small JSON file the renderer
+  // polls; the native kOpenURL path would open a browser window instead.
+  private ohsidianWriteProtocolUri(uri: string): void {
+    try {
+      const filesDir: string = this.context.getApplicationContext().filesDir;
+      const filePath: string = filesDir + '/ohsidian-protocol.json';
+      let cfg: Record<string, Object> = {};
+      try {
+        if (fileIo.accessSync(filePath)) {
+          cfg = JSON.parse(fileIo.readTextSync(filePath)) as Record<string, Object>;
+          if (!cfg) {
+            cfg = {};
+          }
+        }
+      } catch (readException) {
+        cfg = {};
+      }
+      let items: Array<Record<string, Object>> = [];
+      const rawItems = cfg['items'];
+      if (rawItems !== undefined && rawItems !== null) {
+        items = rawItems as Array<Record<string, Object>>;
+      }
+      let seq: number = 0;
+      const rawSeq = cfg['seq'];
+      if (rawSeq !== undefined && typeof rawSeq === 'number') {
+        seq = rawSeq as number;
+      }
+      seq = seq + 1;
+      const entry: Record<string, Object> = {};
+      entry['uri'] = uri;
+      entry['seq'] = seq;
+      items.push(entry);
+      while (items.length > 5) {
+        items.shift();
+      }
+      cfg['items'] = items;
+      cfg['seq'] = seq;
+      this.ohsidianWriteModeFile(filePath, cfg);
+      const queryIndex: number = uri.indexOf('?');
+      const logSafe: string = queryIndex > 0 ? uri.substring(0, queryIndex) + '?…' : uri;
+      LogUtil.info(TAG, 'protocol uri queued: ' + logSafe);
+    } catch (protocolException) {
+      LogUtil.warn(TAG, 'protocol uri write failed: ' + JSON.stringify(protocolException));
+    }
+  }
+
+  private ohsidianPublishFontId(fontId: string): void {
+    const patch: Record<string, Object> = {};
+    patch['fontId'] = fontId;
+    this.ohsidianPatchModeField(patch);
+    LogUtil.info(TAG, 'font id published: ' + fontId);
+  }
+
+  // [{id, family}] for the STYLISH (系统设置里选的字体样式) families: the renderer
+  // resolves cfg.fontId to a CSS family name with this table.
+  private ohsidianPublishStyleFonts(): void {
+    text.getSystemFontFullNamesByType(text.SystemFontType.STYLISH)
+      .then((names: Array<string>) => {
+        const limited: Array<string> = names.slice(0, 40);
+        const jobs: Array<Promise<Record<string, string> | null>> = [];
+        for (let i = 0; i < limited.length; i++) {
+          const name: string = limited[i];
+          jobs.push(new Promise<Record<string, string> | null>((resolve) => {
+            try {
+              text.getFontDescriptorByFullName(name, text.SystemFontType.STYLISH)
+                .then((desc: text.FontDescriptor) => {
+                  const entry: Record<string, string> = {};
+                  entry['id'] = name;
+                  entry['family'] = desc.fontFamily !== undefined && desc.fontFamily.length > 0
+                    ? desc.fontFamily : name;
+                  resolve(entry);
+                })
+                .catch(() => {
+                  const fallback: Record<string, string> = {};
+                  fallback['id'] = name;
+                  fallback['family'] = name;
+                  resolve(fallback);
+                });
+            } catch (descriptorException) {
+              const thrown: Record<string, string> = {};
+              thrown['id'] = name;
+              thrown['family'] = name;
+              resolve(thrown);
+            }
+          }));
+        }
+        Promise.all(jobs).then((resolved: Array<Record<string, string> | null>) => {
+          const entries: Array<Record<string, string>> = [];
+          for (let i = 0; i < resolved.length; i++) {
+            const item = resolved[i];
+            if (item !== null) {
+              entries.push(item);
+            }
+          }
+          const patch: Record<string, Object> = {};
+          patch['styleFonts'] = JSON.stringify(entries);
+          this.ohsidianPatchModeField(patch);
+          LogUtil.info(TAG, 'style fonts published: ' + entries.length);
+        }).catch((allException: Error) => {
+          LogUtil.warn(TAG, 'style font resolve failed: ' + JSON.stringify(allException));
+        });
+      })
+      .catch((listException: Error) => {
+        LogUtil.warn(TAG, 'STYLISH list failed: ' + JSON.stringify(listException));
+      });
+  }
+
+  // Theme font (设置 → 显示与字体 → 字体样式) is registered by ArkUI as family
+  // "OhosThemeFont" and is invisible to Skia, so the renderer loads the FILE as a
+  // FontFace. Copy it into the app sandbox (readable by the web process) and keep
+  // the published path UNIQUE per font so the renderer reloads on a style change.
+  private ohsidianPublishThemeFont(sourcePath: string): void {
+    try {
+      const st = fileIo.statSync(sourcePath);
+      if (st.size < 8192) {
+        // Default style ships a stub that even Ace cannot load - publish none.
+        LogUtil.warn(TAG, 'theme font is a stub (' + st.size + 'B), resetting');
+        this.ohsidianWriteThemeFontPath('');
+        return;
+      }
+    } catch (statException) {
+      LogUtil.warn(TAG, 'theme font stat failed, publishing anyway: ' + JSON.stringify(statException));
+    }
+    let published: string = sourcePath;
+    try {
+      const filesDir: string = this.context.getApplicationContext().filesDir;
+      const destDir: string = filesDir + '/fonts';
+      if (!fileIo.accessSync(destDir)) {
+        fileIo.mkdirSync(destDir);
+      }
+      const sep: number = Math.max(sourcePath.lastIndexOf('/'), sourcePath.lastIndexOf('\\'));
+      const base: string = sep >= 0 ? sourcePath.substring(sep + 1) : sourcePath;
+      const dot: number = base.lastIndexOf('.');
+      const stem: string = dot > 0 ? base.substring(0, dot) : base;
+      const suffix: string = dot > 0 ? base.substring(dot) : '.ttf';
+      const dest: string = destDir + '/theme-font-' + stem + suffix;
+      fileIo.copyFileSync(sourcePath, dest);
+      published = dest;
+      LogUtil.info(TAG, 'theme font copied: ' + sourcePath + ' -> ' + dest);
+      try {
+        const names: Array<string> = fileIo.listFileSync(destDir);
+        for (let i = 0; i < names.length; i++) {
+          const nm: string = names[i];
+          if (nm.startsWith('theme-font') && destDir + '/' + nm !== dest) {
+            try {
+              fileIo.unlinkSync(destDir + '/' + nm);
+            } catch (unlinkException) {
+            }
+          }
+        }
+      } catch (listException) {
+      }
+    } catch (copyException) {
+      LogUtil.warn(TAG, 'theme font copy failed: ' + JSON.stringify(copyException));
+    }
+    this.ohsidianWriteThemeFontPath(published);
+  }
+
+  private ohsidianWriteThemeFontPath(fontPath: string): void {
+    const patch: Record<string, Object> = {};
+    patch['themeFontPath'] = fontPath;
+    this.ohsidianPatchModeField(patch);
+    LogUtil.info(TAG, 'theme font path published: ' + (fontPath.length > 0 ? fontPath : '(reset)'));
+  }
+
+  // /data/themes/<a|b>/app/fonts/manifest.json is what ArkUI itself renders with;
+  // the public enumeration APIs never expose it (CUSTOMIZED=[], ALL=static only).
+  private ohsidianProbeThemeManifestFont(): string {
+    this.ohsidianManifestFontIsStub = false;
+    let slot: string = '';
+    try {
+      if (fileIo.accessSync('/data/themes/a/app/flag') &&
+        fileIo.accessSync('/data/themes/a/app/fonts')) {
+        slot = '/data/themes/a/app';
+      }
+    } catch (slotAException) {
+      slot = '';
+    }
+    if (slot.length === 0) {
+      try {
+        if (fileIo.accessSync('/data/themes/b/app/flag') &&
+          fileIo.accessSync('/data/themes/b/app/fonts')) {
+          slot = '/data/themes/b/app';
+        }
+      } catch (slotBException) {
+        slot = '';
+      }
+    }
+    if (slot.length === 0) {
+      return '';
+    }
+    const fontsDir: string = slot + '/fonts';
+    try {
+      const manifestPath: string = fontsDir + '/manifest.json';
+      if (!fileIo.accessSync(manifestPath)) {
+        return '';
+      }
+      const manifest = JSON.parse(fileIo.readTextSync(manifestPath)) as Record<string, Object>;
+      const entries: Array<string> = [];
+      const mainSrc = manifest['ttfFileSrc'];
+      if (typeof mainSrc === 'string' && (mainSrc as string).length > 0) {
+        entries.push(mainSrc as string);
+      }
+      const extSrcs = manifest['ttfFileSrcExt'];
+      if (Array.isArray(extSrcs)) {
+        const extList = extSrcs as Array<Object>;
+        for (let i = 0; i < extList.length; i++) {
+          const item = extList[i];
+          if (typeof item === 'string' && (item as string).length > 0) {
+            entries.push(item as string);
+          }
+        }
+      }
+      for (let i = 0; i < entries.length; i++) {
+        const entry: string = entries[i];
+        const sep: number = Math.max(entry.lastIndexOf('/'), entry.lastIndexOf('\\'));
+        const name: string = sep >= 0 ? entry.substring(sep + 1) : entry;
+        const lower: string = name.toLowerCase();
+        if (!lower.endsWith('.ttf') && !lower.endsWith('.otf')) {
+          continue;
+        }
+        const candidate: string = fontsDir + '/' + name;
+        try {
+          if (fileIo.accessSync(candidate) && fileIo.statSync(candidate).size >= 8192) {
+            return candidate;
+          }
+        } catch (candidateException) {
+        }
+        if (entry !== candidate && entry.startsWith('/data/themes/')) {
+          try {
+            if (fileIo.accessSync(entry) && fileIo.statSync(entry).size >= 8192) {
+              return entry;
+            }
+          } catch (absoluteException) {
+          }
+        }
+      }
+      this.ohsidianManifestFontIsStub = true;
+      LogUtil.info(TAG, 'theme manifest fonts all stubs (default style)');
+    } catch (manifestException) {
+      LogUtil.warn(TAG, 'theme manifest read failed: ' + JSON.stringify(manifestException));
+    }
+    return '';
+  }
+
+  private async ohsidianPublishThemeFontPath(): Promise<void> {
+    const manifestFont: string = this.ohsidianProbeThemeManifestFont();
+    if (manifestFont.length > 0) {
+      this.ohsidianPublishThemeFont(manifestFont);
+      return;
+    }
+    if (this.ohsidianManifestFontIsStub) {
+      this.ohsidianWriteThemeFontPath('');
+      return;
+    }
+    let fontPath: string = '';
+    try {
+      const custom = text.getFontPathsByType(text.SystemFontType.CUSTOMIZED);
+      if (Array.isArray(custom)) {
+        const paths = custom as Array<string>;
+        for (let i = 0; i < paths.length; i++) {
+          const candidate: string = paths[i];
+          if (candidate.endsWith('.ttf') || candidate.endsWith('.otf')) {
+            fontPath = candidate;
+            break;
+          }
+        }
+      }
+    } catch (customException) {
+      LogUtil.warn(TAG, 'CUSTOMIZED paths failed: ' + JSON.stringify(customException));
+    }
+    if (fontPath.length > 0) {
+      this.ohsidianPublishThemeFont(fontPath);
+      return;
+    }
+    // Last resort: sweep ALL descriptors for a non-static font file (bounded).
+    try {
+      const names = await this.ohsidianWithTimeout<Array<string>>(
+        text.getSystemFontFullNamesByType(text.SystemFontType.ALL), 5000, []);
+      const limit: number = Math.min(names.length, 60);
+      for (let i = 0; i < limit && fontPath.length === 0; i++) {
+        const pending: Promise<text.FontDescriptor | null> =
+          text.getFontDescriptorByFullName(names[i], text.SystemFontType.ALL)
+            .then((d: text.FontDescriptor): text.FontDescriptor | null => d)
+            .catch((err: Error): text.FontDescriptor | null => null);
+        const desc = await this.ohsidianWithTimeout<text.FontDescriptor | null>(pending, 3000, null);
+        if (desc === null || desc.path === undefined || desc.path.length === 0) {
+          continue;
+        }
+        const candidate: string = desc.path;
+        const isStatic: boolean = candidate.startsWith('/system/fonts') ||
+          candidate.startsWith('/sys_prod');
+        if (!isStatic && (candidate.endsWith('.ttf') || candidate.endsWith('.otf'))) {
+          fontPath = candidate;
+        }
+      }
+    } catch (sweepException) {
+      LogUtil.warn(TAG, 'theme font sweep failed: ' + JSON.stringify(sweepException));
+    }
+    if (fontPath.length > 0) {
+      this.ohsidianPublishThemeFont(fontPath);
+    } else {
+      this.ohsidianWriteThemeFontPath('');
+    }
+  }
+
+  // API-24 system configuration pushes (font style id / font size scale).
+  private ohsidianRegisterSystemConfigListener(): void {
+    if (WebAbility.ohsidianConfigListenerRegistered) {
+      return;
+    }
+    try {
+      const appContext = this.context.getApplicationContext();
+      appContext.onSystemConfigurationUpdated({
+        onFontIdUpdated: (fontId: string) => {
+          this.ohsidianPublishFontId(fontId);
+          this.ohsidianPublishStyleFonts();
+          this.ohsidianPublishThemeFontPath().catch((themeException: Error) => {
+          });
+        },
+        onFontSizeScaleUpdated: (fontSizeScale: number) => {
+          const patch: Record<string, Object> = {};
+          patch['fontScale'] = fontSizeScale > 0 ? fontSizeScale : 1;
+          this.ohsidianPatchModeField(patch);
+        },
+      });
+      WebAbility.ohsidianConfigListenerRegistered = true;
+      LogUtil.info(TAG, 'system configuration listener registered');
+    } catch (listenerException) {
+      LogUtil.warn(TAG, 'onSystemConfigurationUpdated failed: ' + JSON.stringify(listenerException));
+    }
+  }
+
   // Publish the user-visible Documents directory (and its grant state) so the
   // renderer can default new vaults / the local trash there instead of the
   // app sandbox (which is wiped on uninstall).
@@ -1279,6 +1705,12 @@ export class WebAbility extends WebBaseAbility {
 
   private openURL(url: string) {
     LogUtil.debug(TAG, 'openURL is called, url: ' + url);
+    // obsidian:// deep links (OAuth callbacks) belong to the RUNNING app: queue
+    // them for the renderer instead of opening a browser window.
+    if (url.startsWith('obsidian://')) {
+      this.ohsidianWriteProtocolUri(url);
+      return;
+    }
     this.nativeContext.ExecuteCommand(CommandType.kOpenURL, { url: url });
   }
 
