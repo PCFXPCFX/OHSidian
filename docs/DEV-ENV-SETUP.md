@@ -83,6 +83,47 @@ hvigorw assembleHap --mode module -p product=default
 | 触摸触发范围 | 按钮更容易按中;若还难按,把 ohsidian-flags.json 的 touchSlopDistance 调大(见 docs/CHANGES-2026-09.md) |
 | 触屏模式 | Ctrl+Shift+P 或侧栏命令面板搜"触屏"或 "touch mode",执行后切换为移动布局 |
 
+## 第 6 步:远程仓库与分支追踪
+
+本仓库是 fork 结构,两个 remote:
+
+| remote | 地址 | 用途 |
+|--------|------|------|
+| `origin` | `git@github.com:PCFXPCFX/OHSidian.git` | 自己的仓库:推分支、推 tag、发版资产 |
+| `upstream` | `git@github.com:HanversionOvO/OHSidian.git` | 原作者仓库:只 fetch,用来同步上游改动 |
+
+分支追踪(已配置,新克隆的机器照做一遍):
+
+```powershell
+# 每个工作分支都追踪 origin 上的同名分支
+git config branch.main.remote origin
+git config branch.main.merge refs/heads/main
+git config branch.rebase/electron-oh40.remote origin
+git config branch.rebase/electron-oh40.merge refs/heads/rebase/electron-oh40
+# 裸 git push 推当前分支到 origin 的同名分支(首次会自动创建)
+git config push.default current
+# 同步上游时顺手清掉已删除的分支
+git config remote.upstream.prune true
+```
+
+首次推送(远程还没有该分支时 `git status` 会显示 `[gone]`,属正常):
+
+```powershell
+git push -u origin rebase/electron-oh40   # 迁移分支
+git push origin main                      # 主分支
+```
+
+同步原作者仓库的改动(可选,注意本仓库已大幅定制,rebase 冲突要人工判断):
+
+```powershell
+git fetch upstream
+git log --oneline HEAD..upstream/main     # 先看上游多了什么
+git rebase upstream/main                  # 只在自己的工作分支上做
+```
+
+> 注意:CI/agent 环境里没有 GitHub 的 SSH 私钥(`Permission denied (publickey)`),
+> 推送和打 tag 必须在有凭据的机器上执行。
+
 ## 常见问题
 
 - **hvigor 下载依赖很慢**:Settings > Build 找到 Hvigor 配置,可在
