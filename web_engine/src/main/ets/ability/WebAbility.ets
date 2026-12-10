@@ -29,6 +29,10 @@ import { ConfigurationConstant } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import lazy { GlobalThisHelper } from '../utils/GlobalThisHelper';
 import { CmdArgsHelper } from '../utils/CmdArgsHelper';
+import { systemShare } from '@kit.ShareKit';
+import wantConstant from '@ohos.ability.wantConstant';
+import lazy { DragDropAdapter } from '../adapter/DragDropAdapter';
+import { RunningLockAdapter } from '../adapter/RunningLockAdapter';
 
 const TAG: string = 'WebAbility';
 
@@ -492,6 +496,11 @@ export class WebAbility extends WebBaseAbility {
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     LogUtil.info(TAG, `[ohoswindow] in WebAbility onNewWant, want is ${JSON.stringify(want)}, param is ${JSON.stringify(launchParam)}.`);
+    try {
+      this.ohsidianIngestSharedWant(want);
+    } catch (warmShareException) {
+      LogUtil.warn(TAG, 'warm share ingest failed: ' + JSON.stringify(warmShareException));
+    }
     super.onNewWant(want, launchParam);
     this.handleContinueRestore(want, launchParam);
     let uriNotNull = want["uri"] !== undefined && want["uri"] !== '';
@@ -1058,6 +1067,133 @@ export class WebAbility extends WebBaseAbility {
     patch['bundleCodeDir'] = bundleCodeDir;
     this.ohsidianPatchModeField(patch);
     LogUtil.info(TAG, 'pandoc dir published: ' + (chosen.length > 0 ? chosen : '(not found)'));
+  }
+
+  private static ohsidianIsShareWant(want: Want): boolean {
+    if (!want) {
+      return false;
+    }
+    const action = want.action;
+    return action === wantConstant.Action.ACTION_SEND_DATA ||
+      action === wantConstant.Action.ACTION_SEND_MULTIPLE_DATA;
+  }
+
+  // Mount root of OUR sandbox: a sender-supplied URI under it is a private-file
+  // exfil attempt, never legitimate share content.
+  private ohsidianOwnSandboxBase(): string {
+    try {
+      const filesDir: string = this.context.getApplicationContext().filesDir;
+      const idx: number = filesDir.lastIndexOf('/files');
+      return idx > 0 ? filesDir.substring(0, idx) : filesDir;
+    } catch (sandboxException) {
+      return '';
+    }
+  }
+
+  private static ohsidianIsAcceptableSharedUri(value: string, sandboxBase: string): boolean {
+    if (!value) {
+      return false;
+    }
+    const uri: string = value.trim();
+    if (!uri.startsWith('file://')) {
+      return false;
+    }
+    const path: string = uri.substring('file://'.length);
+    if (uri.startsWith('file:///')) {
+      if (path.startsWith('/data/storage/')) {
+        return false;
+      }
+      if (sandboxBase.length > 0 && (path === sandboxBase || path.startsWith(sandboxBase + '/'))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // Standard share-parameter keys only (a scan over every parameter turned any
+  // path-shaped value into an exfil channel).
+  private static ohsidianWantSharedFileUris(want: Want, sandboxBase: string): Array<string> {
+    const uris: Array<string> = [];
+    if (!want || !want.parameters) {
+      return uris;
+    }
+    const keys: Array<string> = ['uris', 'uriList', 'ability.want.params.uris',
+      'ability.want.params.uriList', 'fileUris'];
+    for (let i = 0; i < keys.length; i++) {
+      const value = want.parameters[keys[i]];
+      if (Array.isArray(value)) {
+        const list = value as Array<Object>;
+        for (let j = 0; j < list.length; j++) {
+          const item = list[j];
+          if (typeof item === 'string' &&
+            WebAbility.ohsidianIsAcceptableSharedUri(item as string, sandboxBase)) {
+            uris.push(item as string);
+          }
+        }
+      } else if (typeof value === 'string' && value.length > 0) {
+        if (WebAbility.ohsidianIsAcceptableSharedUri(value as string, sandboxBase)) {
+          uris.push(value as string);
+        }
+      }
+    }
+    return uris;
+  }
+
+  private static ohsidianWantSharedText(want: Want): string {
+    if (!want || !want.parameters) {
+      return '';
+    }
+    const keys: Array<string> = ['content', 'ability.want.params.content', 'text'];
+    for (let i = 0; i < keys.length; i++) {
+      const value = want.parameters[keys[i]];
+      if (typeof value === 'string' && value.length > 0) {
+        return value as string;
+      }
+    }
+    return '';
+  }
+
+  private ohsidianIngestSharedWantHeuristics(want: Want): void {
+    const sandboxBase: string = this.ohsidianOwnSandboxBase();
+    const uris = WebAbility.ohsidianWantSharedFileUris(want, sandboxBase);
+    const text: string = WebAbility.ohsidianWantSharedText(want);
+    if (uris.length > 0 || text.length > 0) {
+      Inject.getOrCreate(DragDropAdapter).ingestExternalContent('', uris, text, '');
+    }
+  }
+
+  private ohsidianIngestSharedWant(want: Want): void {
+    if (!WebAbility.ohsidianIsShareWant(want)) {
+      this.ohsidianIngestSharedWantHeuristics(want);
+      return;
+    }
+    try {
+      systemShare.getSharedData(want).then((data: systemShare.SharedData) => {
+        const uris: Array<string> = [];
+        let text: string = '';
+        const records = data.getRecords();
+        for (let i = 0; i < records.length; i++) {
+          const record = records[i];
+          if (record.uri !== undefined && record.uri.length > 0) {
+            uris.push(record.uri);
+          } else if (text.length === 0 && record.content !== undefined && record.content.length > 0) {
+            text = record.content;
+          }
+        }
+        LogUtil.info(TAG, 'shared data: uris=' + uris.length + ', text=' + text.length);
+        if (uris.length > 0 || text.length > 0) {
+          Inject.getOrCreate(DragDropAdapter).ingestExternalContent('', uris, text, '');
+        } else {
+          this.ohsidianIngestSharedWantHeuristics(want);
+        }
+      }).catch((shareException: Error) => {
+        LogUtil.info(TAG, 'getSharedData failed, heuristics: ' + JSON.stringify(shareException));
+        this.ohsidianIngestSharedWantHeuristics(want);
+      });
+    } catch (shareException) {
+      LogUtil.info(TAG, 'getSharedData threw, heuristics: ' + JSON.stringify(shareException));
+      this.ohsidianIngestSharedWantHeuristics(want);
+    }
   }
 
   // obsidian:// deep links (OAuth callbacks from Remotely Save / 坚果云 etc.) must

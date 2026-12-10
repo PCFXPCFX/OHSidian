@@ -26,8 +26,10 @@ export class RunningLockAdapter extends BaseAdapter {
   @LogMethod
   start(lockType: string) {
     if (lockType === 'prevent-app-suspension') {
+      this.ohsidianWantsAppAwake = true;
       this.holdRunningLock(true);
     } else if (lockType === 'prevent-display-sleep') {
+      this.ohsidianWantsDisplayOn = true;
       this.keepScreenOn(true);
     }
   }
@@ -35,8 +37,10 @@ export class RunningLockAdapter extends BaseAdapter {
   @LogMethod
   stop(lockType: string) {
     if (lockType === 'prevent-app-suspension') {
+      this.ohsidianWantsAppAwake = false;
       this.holdRunningLock(false);
     } else if (lockType === 'prevent-display-sleep') {
+      this.ohsidianWantsDisplayOn = false;
       this.keepScreenOn(false);
     }
   }
@@ -98,6 +102,38 @@ export class RunningLockAdapter extends BaseAdapter {
           LogUtil.error(TAG, 'hold running unlock failed, err: ' + err);
         }
       }
+    }
+  }
+
+  // OHSidian (main 2.3.0 parity): the engine can hold "keep screen on" / an app
+  // suspension lock; those must not outlive app visibility. Recorded here so a
+  // backgrounded window releases them, and foreground re-applies the ones the
+  // renderer asked for.
+  private ohsidianWantsDisplayOn: boolean = false;
+  private ohsidianWantsAppAwake: boolean = false;
+  private ohsidianAppForeground: boolean = true;
+
+  notifyAppForeground(): void {
+    this.ohsidianAppForeground = true;
+    if (this.ohsidianWantsDisplayOn) {
+      this.keepScreenOn(true);
+    }
+    if (this.ohsidianWantsAppAwake) {
+      this.holdRunningLock(true);
+    }
+  }
+
+  notifyAppBackground(): void {
+    this.ohsidianAppForeground = false;
+    try {
+      this.keepScreenOn(false);
+    } catch (displayException) {
+      LogUtil.warn(TAG, 'background keepScreenOn(false) failed: ' + JSON.stringify(displayException));
+    }
+    try {
+      this.holdRunningLock(false);
+    } catch (lockException) {
+      LogUtil.warn(TAG, 'background runningLock release failed: ' + JSON.stringify(lockException));
     }
   }
 }

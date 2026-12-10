@@ -622,3 +622,23 @@ FZXiaoBS-SC/ShuS-SC 等样式字体），指纹 `6:d75aee29`；应用启动与�
 
 主题字体探测顺序与 main 一致：`/data/themes/<a|b>/app/fonts/manifest.json`（ArkUI 自己也读这个）→
 `CUSTOMIZED` 路径 → `ALL` 描述符扫描（上限 60 次、每次 3s 超时，避免无限等待）。
+
+## 28. 系统分享/打开方式入站 + 前后台运行锁（main 2.3.0 对齐）
+
+本轮补齐"其它应用把文件/文字分享给 OHSidian"的入站管线，以及屏幕常亮/后台保活随可见性释放：
+
+| 组件 | 作用 |
+| --- | --- |
+| `ContextAdapter.getActiveWindow()` | 入站内容需要当前活动窗口 id |
+| `DragDropAdapter.ingestExternalContent()` | 把外部内容按 **enter → move → drop** 合成拖放序列注入引擎（引擎只为活动拖拽会话物化 drop） |
+| `WebAbility.ohsidianIngestSharedWant()` | Share Kit `getSharedData` → `SharedData` 记录；失败回退到 want 参数启发式 |
+| `ohsidianWantSharedFileUris / ohsidianIsAcceptableSharedUri` | 只接受标准分享键的 `file://` URI；拒绝指向自身沙箱的 URI（防私有文件外泄） |
+| 冷启动分享 | `onCreate` 记住分享 want，窗口就绪后 4s 投递一次 |
+| 热分享 | `onNewWant` 立即投递 |
+| `RunningLockAdapter.notifyAppForeground/Background` | 引擎持有的常亮/保活锁在应用退后台时释放，回前台按需重新应用 |
+
+真机验证：`aa start -A ohos.want.action.sendData --ps ability.want.params.content hello` 触发
+`onNewWant` → Share Kit 解析失败（非 Share Kit 负载，`1003703001`）→ 启发式回退 →
+`ingestExternalContent into browser1, files=0` 成功进入拖放管线。
+
+**待真机回归**：从文件管理器分享一个文件到 OHSidian（冷启动 + 热启动各一次），确认编辑器收到 drop。

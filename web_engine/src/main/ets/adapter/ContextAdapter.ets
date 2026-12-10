@@ -39,7 +39,11 @@ export class ContextAdapter extends BaseAdapter {
     }
 
     @LogMethod
-    public setActiveWindow(activeWindow: string) {
+    public getActiveWindow(): string {
+    return this.activeWindow;
+  }
+
+  public setActiveWindow(activeWindow: string) {
         LogUtil.info(TAG, 'set current active window:' + activeWindow);
         this.activeWindow = activeWindow;
         let webProxy = this.abilityManager.getProxy(activeWindow);
