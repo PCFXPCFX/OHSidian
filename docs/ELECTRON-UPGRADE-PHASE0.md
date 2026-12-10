@@ -587,3 +587,21 @@ OnContentLoaded/runBrowser）兜底。
 
 构建通过、真机启动正常。弹层（下拉/日期/颜色/系统子窗）的实际行为需要真机回归；若某类弹层异常，
 优先检查 `PopupWindow.CreateWindow` 的 native 调用参数与 `pages/NodeHandleSubWindow` 的内容加载。
+
+## 26. 系统字体发布补全（descriptor 扫描，282 个字族可映射）
+
+上一轮的简化版只能拿到 `font.getFontByName` 能解析的静态字体（6 个），字体选择器会缺绝大多数
+条目。本轮按 main 2.3.0 的完整管线补齐：
+
+1. `font.getSystemFontList()`（为空时回退 `text.getSystemFontFullNamesByType(ALL)`）；
+2. 静态 pass：`getFontByName` → 路径；
+3. descriptor pass ×2（`STYLISH` + `ALL`）：`text.getFontDescriptorByFullName` 拿到
+   `/sys_prod` 样式字体等 Skia 看不见的字体，同时登记 `fontFamily` 与 `fullName` 两个键；
+4. **沙箱拷贝**：`/sys_prod`、`/data/` 下的字体复制到 `filesDir/fonts/font-<family>.ttf`（按体积缓存、
+   上限 24 个），因为 Web 渲染进程的 Node fs 读不到这些原始目录；`/system/fonts` 原样透传；
+5. **指纹跳过**：家族列表指纹不变时跳过 280+ 次查找（指纹含 SDK 版本）；
+6. **重试**：字体服务未就绪时每 2s 重试，最多 5 次；
+7. **运行期变化**：1s 轮询里比较家族数量，用户新装字体后自动重发。
+
+真机结果：`systemFonts` 282 项、`fontFiles` 282 项（含楷体-简/仿宋-简/书宋-简/方正小标宋-简/
+FZXiaoBS-SC/ShuS-SC 等样式字体），指纹 `6:d75aee29`；应用启动与界面无异常。

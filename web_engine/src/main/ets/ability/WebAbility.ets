@@ -8,6 +8,7 @@ import { display } from '@kit.ArkUI';
 import fileIo from '@ohos.file.fs';
 import environment from '@ohos.file.environment';
 import font from '@ohos.font';
+import text from '@ohos.graphics.text';
 import Want from '@ohos.app.ability.Want';
 import AbilityConstant from '@ohos.app.ability.AbilityConstant';
 import { ContextAdapter } from '../adapter/ContextAdapter';
@@ -46,6 +47,10 @@ export class WebAbility extends WebBaseAbility {
   private createElectronWindowForExternalInstance: boolean = false;
   private restoreHiddenWindowForExternalRelaunch: boolean = false;
   private ohsidianPollLastStatus: number = -1;
+  private ohsidianSandboxCopyCount: number = 0;
+  private static ohsidianFontsPublished: boolean = false;
+  private ohsidianFontRetries: number = 0;
+  private ohsidianKnownFontCount: number = -1;
   private ohsidianPollLastW: number = -1;
   private ohsidianPollLastH: number = -1;
   private ohsidianPollTimer: number = -1;
@@ -336,12 +341,9 @@ export class WebAbility extends WebBaseAbility {
       LogUtil.info(TAG, '[OHSidian] touch-tablet=' + ohsidianTouchTablet + ' pc=' + isPCStatus);
       this.ohsidianApplyWindowMode(window);
       this.ohsidianPublishDocumentsDir();
-      setTimeout(() => {
-        try {
-          this.ohsidianPublishSystemFonts();
-        } catch (fontsDelayException) {
-        }
-      }, 1500);
+      // The font service is often not ready at window-stage time: try now, then
+      // retry a few times until the family list comes back non-empty.
+      this.ohsidianScheduleFontPublish(1500);
       // Window/ability creation delivers no resize event; a fresh free window
       // keeps its creation-time viewport until the user drags it. Re-apply
       // after the WMS transition settles.
@@ -349,12 +351,9 @@ export class WebAbility extends WebBaseAbility {
         try {
           this.ohsidianApplyWindowMode(window);
       this.ohsidianPublishDocumentsDir();
-      setTimeout(() => {
-        try {
-          this.ohsidianPublishSystemFonts();
-        } catch (fontsDelayException) {
-        }
-      }, 1500);
+      // The font service is often not ready at window-stage time: try now, then
+      // retry a few times until the family list comes back non-empty.
+      this.ohsidianScheduleFontPublish(1500);
         } catch (reapplyException1) {
         }
       }, 600);
@@ -362,12 +361,9 @@ export class WebAbility extends WebBaseAbility {
         try {
           this.ohsidianApplyWindowMode(window);
       this.ohsidianPublishDocumentsDir();
-      setTimeout(() => {
-        try {
-          this.ohsidianPublishSystemFonts();
-        } catch (fontsDelayException) {
-        }
-      }, 1500);
+      // The font service is often not ready at window-stage time: try now, then
+      // retry a few times until the family list comes back non-empty.
+      this.ohsidianScheduleFontPublish(1500);
         } catch (reapplyException2) {
         }
       }, 1800);
@@ -375,12 +371,9 @@ export class WebAbility extends WebBaseAbility {
         try {
           this.ohsidianApplyWindowMode(window);
       this.ohsidianPublishDocumentsDir();
-      setTimeout(() => {
-        try {
-          this.ohsidianPublishSystemFonts();
-        } catch (fontsDelayException) {
-        }
-      }, 1500);
+      // The font service is often not ready at window-stage time: try now, then
+      // retry a few times until the family list comes back non-empty.
+      this.ohsidianScheduleFontPublish(1500);
         } catch (reapplyException3) {
         }
       }, 3500);
@@ -653,6 +646,7 @@ export class WebAbility extends WebBaseAbility {
           this.ohsidianPollLastW = w;
           this.ohsidianPollLastH = h;
           this.ohsidianApplyWindowMode(frameWindow);
+          this.ohsidianMaybeRepublishFonts();
         }
       } catch (pollException) {
       }
@@ -714,11 +708,49 @@ export class WebAbility extends WebBaseAbility {
     }
   }
 
-  // Simplified system-font publication (main 2.3.0 parity): the renderer needs
-  // the system family list + a family->file map to offer the font picker and
-  // FontFace-load families Skia cannot resolve. Static fonts only here; the
-  // style-font descriptor passes can be added later if the picker needs them.
-  private ohsidianPublishSystemFonts(): void {
+  // System font publication (main 2.3.0 parity). Two passes:
+  //  1) static fonts via font.getSystemFontList + font.getFontByName;
+  //  2) style fonts (/sys_prod) + remaining families via the text engine
+  //     descriptor API, which is the only source that sees them.
+  // Families without a resolvable file are dropped from the picker: Obsidian
+  // probes every entry and warns 系统中不存在此字体 when the bridge cannot load it.
+  // A cheap fingerprint of the (system-owned) family list lets later launches
+  // skip the expensive 150+ lookups entirely.
+  // Called from the window-mode poll: a user-installed font changes the list
+  // size, which is the only cheap signal available without a font observer.
+  private ohsidianMaybeRepublishFonts(): void {
+    try {
+      const list = font.getSystemFontList();
+      if (!Array.isArray(list) || list.length === 0) {
+        return;
+      }
+      if (this.ohsidianKnownFontCount < 0) {
+        this.ohsidianKnownFontCount = list.length;
+        return;
+      }
+      if (list.length !== this.ohsidianKnownFontCount) {
+        this.ohsidianKnownFontCount = list.length;
+        WebAbility.ohsidianFontsPublished = false;
+        this.ohsidianScheduleFontPublish(500);
+        LogUtil.info(TAG, 'font list changed, republishing (' + list.length + ')');
+      }
+    } catch (fontWatchException) {
+    }
+  }
+
+  private ohsidianScheduleFontPublish(ms: number): void {
+    setTimeout(() => {
+      this.ohsidianPublishSystemFonts().catch((fontPublishException: Error) => {
+        LogUtil.warn(TAG, 'font publish rejected: ' + JSON.stringify(fontPublishException));
+      });
+    }, ms);
+  }
+
+  private async ohsidianPublishSystemFonts(): Promise<void> {
+    if (WebAbility.ohsidianFontsPublished) {
+      return;
+    }
+    WebAbility.ohsidianFontsPublished = true;
     try {
       let families: Array<string> = [];
       try {
@@ -730,7 +762,48 @@ export class WebAbility extends WebBaseAbility {
         LogUtil.warn(TAG, 'getSystemFontList failed: ' + JSON.stringify(listException));
       }
       if (families.length === 0) {
+        // Early-startup race: the font service may not be ready; the text
+        // engine enumeration is the proven fallback (~154 names on device).
+        try {
+          const all = await this.ohsidianWithTimeout<Array<string>>(
+            text.getSystemFontFullNamesByType(text.SystemFontType.ALL), 5000, []);
+          if (Array.isArray(all)) {
+            families = all;
+            LogUtil.info(TAG, 'font list fallback: ' + families.length + ' names');
+          }
+        } catch (fallbackException) {
+          LogUtil.warn(TAG, 'font fallback failed: ' + JSON.stringify(fallbackException));
+        }
+      }
+      if (families.length === 0) {
+        WebAbility.ohsidianFontsPublished = false;
+        if (this.ohsidianFontRetries < 5) {
+          this.ohsidianFontRetries++;
+          LogUtil.info(TAG, 'font list still empty, retry ' + this.ohsidianFontRetries);
+          this.ohsidianScheduleFontPublish(2000);
+        } else {
+          LogUtil.warn(TAG, 'font publish gave up after retries');
+        }
         return;
+      }
+      this.ohsidianFontRetries = 0;
+      const fingerprint: string = this.ohsidianFontFingerprint(families);
+      const filePath: string = this.context.getApplicationContext().filesDir +
+        '/ohsidian-mode.json';
+      try {
+        if (fileIo.accessSync(filePath)) {
+          const prev = JSON.parse(fileIo.readTextSync(filePath)) as Record<string, Object>;
+          const prevList = prev['systemFonts'] as string | undefined;
+          const prevMap = prev['fontFiles'] as string | undefined;
+          if (prev['systemFontsFingerprint'] === fingerprint &&
+            prevList !== undefined && prevList.length > 2 &&
+            prevMap !== undefined && prevMap.length > 2) {
+            LogUtil.info(TAG, 'fonts unchanged, skipping lookups');
+            return;
+          }
+        }
+      } catch (fingerprintException) {
+        LogUtil.warn(TAG, 'font fingerprint read failed: ' + JSON.stringify(fingerprintException));
       }
       const mappings: Array<Record<string, string>> = [];
       const seen: Set<string> = new Set<string>();
@@ -741,31 +814,157 @@ export class WebAbility extends WebBaseAbility {
           if (info !== undefined && info.path !== undefined && info.path.length > 0) {
             const entry: Record<string, string> = {};
             entry['f'] = family;
-            entry['p'] = info.path;
+            entry['p'] = this.ohsidianSandboxFontCopy(family, info.path);
             mappings.push(entry);
             seen.add(family);
           }
         } catch (fontInfoException) {
         }
       }
+      LogUtil.info(TAG, 'font static pass: ' + mappings.length);
+      await this.ohsidianAppendDescriptorFonts(mappings, seen, text.SystemFontType.STYLISH);
+      await this.ohsidianAppendDescriptorFonts(mappings, seen, text.SystemFontType.ALL);
       const pickable: Array<string> = [];
       for (let i = 0; i < families.length; i++) {
         if (seen.has(families[i])) {
           pickable.push(families[i]);
         }
       }
-      let fingerprint: string = pickable.length + ':';
-      for (let i = 0; i < pickable.length; i++) {
-        fingerprint += pickable[i].length + ',';
+      for (let i = 0; i < mappings.length; i++) {
+        const nm = mappings[i]['f'];
+        if (pickable.indexOf(nm) < 0) {
+          pickable.push(nm);
+        }
       }
       const patch: Record<string, Object> = {};
       patch['systemFonts'] = JSON.stringify(pickable);
       patch['fontFiles'] = JSON.stringify(mappings);
-      patch['systemFontsFingerprint'] = fingerprint + 'sdk' + deviceInfo.sdkApiVersion;
+      patch['systemFontsFingerprint'] = fingerprint;
       this.ohsidianPatchModeField(patch);
-      LogUtil.info(TAG, 'system fonts published: families=' + pickable.length);
+      LogUtil.info(TAG, 'fonts published: mappings=' + mappings.length +
+        ', pickable=' + pickable.length);
     } catch (fontsException) {
-      LogUtil.warn(TAG, 'publish system fonts failed: ' + JSON.stringify(fontsException));
+      LogUtil.warn(TAG, 'publish fonts failed: ' + JSON.stringify(fontsException));
+    }
+  }
+
+  // Cheap, stable fingerprint of the system family list (order-independent set).
+  private ohsidianFontFingerprint(families: Array<string>): string {
+    let hash: number = 0;
+    const joined: string = families.join('|') + '|sdk' + deviceInfo.sdkApiVersion;
+    for (let i = 0; i < joined.length; i++) {
+      hash = ((hash * 31) + joined.charCodeAt(i)) >>> 0;
+    }
+    return families.length + ':' + hash.toString(16);
+  }
+
+  private async ohsidianWithTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+    return Promise.race<T>([
+      promise,
+      new Promise<T>((resolve: (v: T) => void) => {
+        setTimeout(() => resolve(fallback), ms);
+      }),
+    ]);
+  }
+
+  // Family/full-name -> file map for fonts the static query cannot see.
+  private async ohsidianAppendDescriptorFonts(fontFiles: Array<Record<string, string>>,
+    seen: Set<string>, fontType: text.SystemFontType): Promise<void> {
+    let names: Array<string> = [];
+    try {
+      const resolved = await this.ohsidianWithTimeout<Array<string>>(
+        text.getSystemFontFullNamesByType(fontType), 5000, []);
+      if (Array.isArray(resolved)) {
+        names = resolved;
+      }
+    } catch (namesException) {
+      LogUtil.warn(TAG, 'descriptor names failed: ' + JSON.stringify(namesException));
+      return;
+    }
+    if (names.length === 0) {
+      return;
+    }
+    const lookups: Array<Promise<text.FontDescriptor | null>> = [];
+    for (let i = 0; i < names.length; i++) {
+      lookups.push(text.getFontDescriptorByFullName(names[i], fontType)
+        .then((d: text.FontDescriptor): text.FontDescriptor | null => d)
+        .catch((err: Error): text.FontDescriptor | null => null));
+    }
+    let descs: Array<text.FontDescriptor | null> = [];
+    try {
+      descs = await this.ohsidianWithTimeout<Array<text.FontDescriptor | null>>(
+        Promise.all(lookups), 8000, []);
+    } catch (descriptorException) {
+      LogUtil.warn(TAG, 'descriptor batch failed: ' + JSON.stringify(descriptorException));
+      return;
+    }
+    let added: number = 0;
+    for (let i = 0; i < descs.length; i++) {
+      const d = descs[i];
+      if (d === null || d.path === undefined || d.path.length === 0) {
+        continue;
+      }
+      const lower: string = d.path.toLowerCase();
+      if (!lower.endsWith('.ttf') && !lower.endsWith('.otf')) {
+        continue;
+      }
+      const family: string = d.fontFamily !== undefined ? d.fontFamily : '';
+      const fullName: string = d.fullName !== undefined ? d.fullName : '';
+      const resolvedPath: string = this.ohsidianSandboxFontCopy(family, d.path);
+      const keys: Array<string> = [family, fullName];
+      for (let k = 0; k < keys.length; k++) {
+        const key: string = keys[k];
+        if (key.length > 0 && !seen.has(key)) {
+          seen.add(key);
+          const entry: Record<string, string> = {};
+          entry['f'] = key;
+          entry['p'] = resolvedPath;
+          fontFiles.push(entry);
+          added++;
+        }
+      }
+    }
+    LogUtil.info(TAG, 'descriptor pass: +' + added + ' (total ' + fontFiles.length + ')');
+  }
+
+  // Web-renderer fs cannot read /sys_prod or app-private raw font dirs, so copy
+  // them into the app sandbox once (cached by size). /system fonts resolve
+  // natively and pass through untouched.
+  private ohsidianSandboxFontCopy(family: string, sourcePath: string): string {
+    if (sourcePath.startsWith('/system/fonts')) {
+      return sourcePath;
+    }
+    const copyable: boolean = sourcePath.startsWith('/sys_prod') ||
+      sourcePath.startsWith('/data/');
+    if (!copyable) {
+      return sourcePath;
+    }
+    try {
+      const filesDir: string = this.context.getApplicationContext().filesDir;
+      const destDir: string = filesDir + '/fonts';
+      if (!fileIo.accessSync(destDir)) {
+        fileIo.mkdirSync(destDir);
+      }
+      const safe: string = family.replace(/[^0-9A-Za-z.\-\u4e00-\u9fa5]/g, '_');
+      const dest: string = destDir + '/font-' + safe + '.ttf';
+      try {
+        if (fileIo.accessSync(dest) &&
+          fileIo.statSync(sourcePath).size === fileIo.statSync(dest).size) {
+          return dest;
+        }
+      } catch (statException) {
+      }
+      if (this.ohsidianSandboxCopyCount >= 24) {
+        LogUtil.warn(TAG, 'font copy cap reached: ' + family);
+        return sourcePath;
+      }
+      fileIo.copyFileSync(sourcePath, dest);
+      this.ohsidianSandboxCopyCount++;
+      LogUtil.info(TAG, 'font copied: ' + family + ' -> ' + dest);
+      return dest;
+    } catch (copyException) {
+      LogUtil.warn(TAG, 'font copy failed (' + family + '): ' + JSON.stringify(copyException));
+      return sourcePath;
     }
   }
 
