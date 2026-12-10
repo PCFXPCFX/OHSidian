@@ -167,6 +167,39 @@ function getWindowId(id: number): number {
   return implAppWindowAdapter().getWindowId(id);
 }
 
+// ===== OHSidian parity bridges =====
+function setMinimizable(id: number, minimizable: boolean) {
+  implAppWindowAdapter().ohsidian_setMinimizable(id, minimizable);
+}
+
+function setMaximizable(id: number, maximizable: boolean) {
+  implAppWindowAdapter().ohsidian_setMaximizable(id, maximizable);
+}
+
+function setClosable(id: number, closable: boolean) {
+  implAppWindowAdapter().ohsidian_setClosable(id, closable);
+}
+
+function setAlwaysOnTop(id: number, onTop: boolean) {
+  implAppWindowAdapter().ohsidian_setAlwaysOnTop(id, onTop);
+}
+
+function setContentProtection(id: number, enable: boolean) {
+  implAppWindowAdapter().ohsidian_setContentProtection(id, enable);
+}
+
+function setWindowModal(modal: boolean, id: number) {
+  implAppWindowAdapter().ohsidian_setWindowModal(modal, id);
+}
+
+function getWindowStatus(id: number): number {
+  return implAppWindowAdapter().ohsidian_getWindowStatus(id) as number;
+}
+
+function shiftWindowEvent(sourceId: number, targetId: number, callback: (result: boolean) => void): void {
+  implAppWindowAdapter().ohsidian_shiftWindowEvent(sourceId, targetId, callback);
+}
+
 export class AppWindowAdapterBind {
   static bind() {
     JsBindingUtils.bindFunction("AppWindow.CreateWindow", createWindow);
@@ -204,6 +237,14 @@ export class AppWindowAdapterBind {
     JsBindingUtils.bindFunction("AppWindow.SetMovable", setMovable);
     JsBindingUtils.bindFunction("AppWindow.SetResizable", setResizable);
     JsBindingUtils.bindFunction("AppWindow.SetFocusable", setFocusable);
-    JsBindingUtils.bindFunction("AppWindow.GetWindowId", getWindowId);
+    JsBindingUtils.bindFunction("AppWindow.GetWindowId", getWindowId);    JsBindingUtils.bindFunction("AppWindow.SetMinimizable", setMinimizable);
+    JsBindingUtils.bindFunction("AppWindow.SetMaximizable", setMaximizable);
+    JsBindingUtils.bindFunction("AppWindow.SetClosable", setClosable);
+    JsBindingUtils.bindFunction("AppWindow.SetAlwaysOnTop", setAlwaysOnTop);
+    JsBindingUtils.bindFunction("AppWindow.SetContentProtection", setContentProtection);
+    JsBindingUtils.bindFunction("AppWindow.SetWindowModal", setWindowModal);
+    JsBindingUtils.bindFunction("AppWindow.GetWindowStatus", getWindowStatus);
+    JsBindingUtils.bindFunction("AppWindow.ShiftWindowEvent", shiftWindowEvent);
+
   }
 }

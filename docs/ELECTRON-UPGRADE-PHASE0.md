@@ -687,3 +687,37 @@ main 有而分支没有的方法（按用途）：
 **D. 上游演进文件（148 个 `web_engine/src` 文件无 OHSidian 标记）**：v40 上游重构（NodeHandle、
 `CmdArgsHelper`、`AutoUpdater`/`Share`/`WebApp`/`EtsBridge`/`NativeMessaging` 适配器、登录窗口等），
 属于正常升级差异，不需要"迁回"。
+
+## 30. AppWindowAdapter 窗口 API 补齐（main 2.3.0 对齐，v40 接口重写）
+
+main 的 `AppWindowAdapter` 有约 20 个 v40 上游没有的窗口方法/守卫。本轮按 v40 接口重建（不依赖已删除的
+`WindowShapeMachine` / `WindowDecorCapability`，用实时状态判定替代）并接上 JSBind：
+
+**新增 JSBind（Obsidian 可调）**
+
+| Bridge | 行为 |
+| --- | --- |
+| `AppWindow.SetMinimizable / SetMaximizable / SetClosable` | 更新窗口偏好并同步系统三键可见性（`setMaximizable` 同时调整支持的窗口模式） |
+| `AppWindow.SetAlwaysOnTop` | 系统置顶（失败降级为 warn） |
+| `AppWindow.SetContentProtection` | 隐私模式（截屏防泄露） |
+| `AppWindow.SetWindowModal` | 窗口级模态 |
+| `AppWindow.GetWindowStatus` | 返回实时窗口状态（读失败返回 UNDEFINED，不抛异常） |
+| `AppWindow.ShiftWindowEvent` | 跨窗口指针事件转移（API ≥ 15） |
+
+**行为守卫（修复 main 已修过的 bug 类）**
+
+- `setBounds`：触摸全屏窗（窗口即整屏）直接跳过引擎的"记忆矩形恢复"（之前每次都被 WMS 拒绝，导致引擎尺寸
+  模型与真实窗口发散）；空几何 `{}` 请求保持当前矩形；**每侧边框换算**（原生边框只有顶部标题栏，
+  对称 "+2x" 会让保存的高度每次多一截——"宽度记得住、高度漂移"的根因）；
+- `setWindowLimits`：同样的每侧边框换算；
+- `setFullscreen`：触摸形态下窗口已是整屏时忽略（避免无意义的 MAXIMIZE/FULL_SCREEN 事件→模式文件→重载）；
+- `restore`：触摸形态下仅当窗口确实 MINIMIZE 时才恢复（否则会把本应是全屏的窗口变回浮动窗）。
+
+**接口适配**：`WebProxy` 增加 `getWindowPreferences/setWindowPreferences`（v40 删除了窗口偏好面，
+`WebBaseAbility`/`WebBaseExtensionAbility` 以内存偏好实现），`CommonInterface.WindowPreferences` 已补。
+
+真机：安装、启动正常，`setUseNativeFrame`、`setTitle`、`setBackgroundColor` 调用链无错误。
+
+**仍待评估（影响小）**：`launchContext`（从稳定窗口拉起新窗口）、`isClosing/pruneClosingWindows`（关闭中
+不再拉起的保护）、`SystemFloatingWindowAdapter` 的每侧边框换算。v40 的窗口创建链路与 main 不同，
+这三项需要在真机复现"打开新仓库跳转/关闭后拉起失败"时再决定是否移植。

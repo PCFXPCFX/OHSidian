@@ -4,7 +4,7 @@
 
 import { common } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
-import { ChangeEventType } from '../interface/CommonInterface';
+import { ChangeEventType, WindowPreferences } from '../interface/CommonInterface';
 
 export interface WebProxy {
   getWindowStage: () => window.WindowStage | undefined;
@@ -20,6 +20,8 @@ export interface WebProxy {
   isUIAbility: () => boolean;
   updateAvoidAreaStatus: (isFullScreen: boolean) => void;
   setDeviceModeChangeEvent: (deviceModeChangeEvent: ChangeEventType | undefined) => void;
+  getWindowPreferences: () => WindowPreferences | undefined;
+  setWindowPreferences: (preferences: WindowPreferences) => void;
 };
 
 export class FakeWebProxy implements WebProxy {
@@ -66,4 +68,10 @@ export class FakeWebProxy implements WebProxy {
   getAbilityId(): string {
     return '';
   }
+  getWindowPreferences(): WindowPreferences | undefined {
+    return undefined;
+  }
+
+  setWindowPreferences(preferences: WindowPreferences) {}
+
 }

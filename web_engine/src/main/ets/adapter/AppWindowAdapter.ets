@@ -8,7 +8,7 @@ import { BusinessError } from '@ohos.base';
 import fileIo from '@ohos.file.fs';
 import common from '@ohos.app.ability.common';
 import { display, NodeContent, window } from '@kit.ArkUI';
-import { deviceInfo } from '@kit.BasicServicesKit';
+import { deviceInfo, settings } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
 import Want from '@ohos.app.ability.Want';
 import { BaseAdapter } from '../common/BaseAdapter';
@@ -16,7 +16,7 @@ import LogUtil from '../utils/LogUtil';
 import { AbilityManager } from '../common/AbilityManager';
 import LogMethod from '../common/LogDecorator';
 import { contextConstant, StartOptions } from '@kit.AbilityKit';
-import { ILogin, ILoginInfo, NewWindowParam, PointCoordinate, WindowBound, kAbilityMap,
+import { ILogin, ILoginInfo, NewWindowParam, PointCoordinate, WindowBound, WindowPreferences, kAbilityMap,
   AbilityType, NotificationAdapterImage } from '../interface/CommonInterface';
 import LaunchHelper from '../utils/LaunchHelper';
 import { ContextAdapter } from './ContextAdapter';
@@ -244,6 +244,13 @@ export class AppWindowAdapter extends BaseAdapter {
       LogUtil.error(TAG, 'Failed to obtain the main window.');
       return;
     }
+    // OHSidian (main WM-2): a touch window that already IS the display has
+    // nothing to add - ENTER_IMMERSIVE would only produce a status event that
+    // the publish path then has to interpret (event -> mode file -> reload).
+    if (this.touchWindowAlreadyDisplay(windowClass)) {
+      LogUtil.info(TAG, 'setFullscreen ignored: window ' + id + ' is already the display');
+      return;
+    }
 
     if (this.deviceInfoAdapter.isNormalWindowMode()) {
       this.abilityManager.getProxy(id)?.updateAvoidAreaStatus(true);
@@ -270,13 +277,42 @@ export class AppWindowAdapter extends BaseAdapter {
       return;
     }
 
+    // OHSidian (main 2.3.0 parity): a touch fullscreen window IS the display, so
+    // the engine's remembered-rect restore must be dropped instead of being
+    // rejected by the WMS on every push.
+    if (this.isTouchFullscreen(windowClass)) {
+      LogUtil.info(TAG, 'setBounds skipped: touch fullscreen window ' + id);
+      return;
+    }
     const windowProp = windowClass.getWindowProperties();
+    // Geometry guard: mobile-emulated requests can carry no geometry at all ({}).
+    if (!(bounds.width > 0) || !(bounds.height > 0)) {
+      LogUtil.error(TAG, 'setBounds without usable geometry, keeping current rect');
+      return;
+    }
+    if (!(bounds.left >= 0)) {
+      bounds.left = windowProp?.windowRect.left || 0;
+    }
+    if (!(bounds.top >= 0)) {
+      bounds.top = windowProp?.windowRect.top || 0;
+    }
+    // per-side borders (round 95, Bug 2): native frames carry only the TOP
+    // caption; the old symmetric "+2x left / +2x top" grew the saved height by
+    // one caption on every restore ("width remembers, height drifts").
     let xComBorder: number = windowProp?.drawableRect.left || 0;
     let xComTop: number = windowProp?.drawableRect.top || 0;
+    let xComRight: number = 0;
+    let xComBottom: number = 0;
+    if (windowProp && windowProp.drawableRect.width > 0 && windowProp.drawableRect.height > 0) {
+      xComRight = Math.max(0, windowProp.windowRect.width -
+        windowProp.drawableRect.left - windowProp.drawableRect.width);
+      xComBottom = Math.max(0, windowProp.windowRect.height -
+        windowProp.drawableRect.top - windowProp.drawableRect.height);
+    }
     bounds.left -= xComBorder;
     bounds.top -= xComTop;
-    bounds.width = bounds.width + xComBorder + xComBorder;
-    bounds.height = bounds.height + xComBorder + xComTop;
+    bounds.width = bounds.width + xComBorder + xComRight;
+    bounds.height = bounds.height + xComTop + xComBottom;
 
     try {
       if (windowClass.getWindowStatus() !== window.WindowStatusType.MAXIMIZE &&
@@ -692,6 +728,13 @@ export class AppWindowAdapter extends BaseAdapter {
       LogUtil.error(TAG, 'Failed to obtain the main window.');
       return;
     }
+    // OHSidian (main Round 111): restore() means "come back from MINIMIZE". On
+    // the touch regime a NON-minimized window would be turned back into a
+    // floating window while the app is supposed to BE the display.
+    if (this.isTouchFormFactorStrict() && !this.windowIsMinimized(windowClass)) {
+      LogUtil.info(TAG, 'restore ignored: window ' + id + ' is not minimized in the touch regime');
+      return;
+    }
     windowClass.restore().then(() => {
       LogUtil.info(TAG, 'Succeeded in restoring the window.');
     }).catch((err: BusinessError) => {
@@ -1082,5 +1125,264 @@ export class AppWindowAdapter extends BaseAdapter {
       return;
     }
     this.applyShadow(windowClass, id, hasShadow);
+  }
+
+  // ===== OHSidian parity (main 2.3.0) =====
+  // Window-form helpers and window-state bridges the upstream v40 shell
+  // dropped. Rebuilt on the v40 surface (no WindowShapeMachine /
+  // WindowDecorCapability: the live-status predicates replace them).
+
+  private isFullscreenWindow(windowClass: window.Window | undefined): boolean {
+    if (!windowClass) {
+      return false;
+    }
+    try {
+      return windowClass.getWindowStatus() === window.WindowStatusType.FULL_SCREEN;
+    } catch (exception) {
+      return false;
+    }
+  }
+
+  private isTouchFullscreen(windowClass: window.Window | undefined): boolean {
+    if (!this.isFullscreenWindow(windowClass)) {
+      return false;
+    }
+    return this.isTouchFormFactorStrict();
+  }
+
+  private touchWindowAlreadyDisplay(windowClass: window.Window | undefined): boolean {
+    if (!windowClass || !this.isTouchFormFactorStrict()) {
+      return false;
+    }
+    try {
+      const st: number = windowClass.getWindowStatus() as number;
+      return st === window.WindowStatusType.FULL_SCREEN || st === window.WindowStatusType.MAXIMIZE;
+    } catch (exception) {
+      LogUtil.warn(TAG, 'fullscreen guard status read failed: ' + JSON.stringify(exception));
+      return false;
+    }
+  }
+
+  private windowIsMinimized(windowClass: window.Window | undefined): boolean {
+    if (!windowClass) {
+      return false;
+    }
+    try {
+      return windowClass.getWindowStatus() === window.WindowStatusType.MINIMIZE;
+    } catch (exception) {
+      LogUtil.warn(TAG, 'minimize status read failed: ' + JSON.stringify(exception));
+      return false;
+    }
+  }
+
+  private isTouchFormFactorStrict(): boolean {
+    if (deviceInfo.deviceType === 'phone') {
+      return true;
+    }
+    if (deviceInfo.deviceType !== 'tablet') {
+      return false;
+    }
+    try {
+      const ctx = this.ctxAdapter.getActiveContext() || this.ctxAdapter.getContext();
+      const value: string = settings.getValueSync(ctx, 'window_pcmode_switch_status',
+        'true', settings.domainName.USER_PROPERTY);
+      return value === 'false';
+    } catch (exception) {
+      LogUtil.warn(TAG, 'touch form factor read failed, not skipping setBounds: ' +
+        JSON.stringify(exception));
+      return false;
+    }
+  }
+
+  private getDisplayDensity(): number {
+    try {
+      let d = display.getDefaultDisplaySync().densityPixels;
+      if (d && d > 0) {
+        return d;
+      }
+    } catch (exception) {
+      LogUtil.warn(TAG, 'getDisplayDensity failed: ' + JSON.stringify(exception));
+    }
+    return 1;
+  }
+
+  private isTabletPcMode(): boolean {
+    try {
+      let ctx = this.ctxAdapter.getActiveContext() || this.ctxAdapter.getContext();
+      let value = settings.getValueSync(ctx, 'window_pcmode_switch_status', 'false',
+        settings.domainName.USER_PROPERTY);
+      return value === 'true';
+    } catch (exception) {
+      LogUtil.warn(TAG, 'isTabletPcMode read failed: ' + JSON.stringify(exception));
+      return false;
+    }
+  }
+
+  private applyWindowTitleButtonVisible(id: number) {
+    let proxy = this.abilityManager.getProxy(id);
+    let preferences: WindowPreferences | undefined = proxy?.getWindowPreferences();
+    if (!preferences) {
+      return;
+    }
+    const win = proxy?.getWindow();
+    const preferenceSnapshot: WindowPreferences = preferences;
+    try {
+      win?.setWindowTitleButtonVisible(preferenceSnapshot.maximizable,
+        preferenceSnapshot.minimizable, preferenceSnapshot.closable);
+    } catch (e) { LogUtil.warn(TAG, 'titleButtons failed: ' + JSON.stringify(e)); }
+  }
+
+  private showWindowTitleButtons(id: number) {
+    let proxy = this.abilityManager.getProxy(id);
+    let preferences: WindowPreferences | undefined = proxy?.getWindowPreferences();
+    if (preferences) {
+      preferences.maximizable = true;
+      preferences.minimizable = true;
+      preferences.closable = true;
+      proxy?.setWindowPreferences(preferences);
+    }
+    const titleButtonWin = proxy?.getWindow();
+    try {
+      titleButtonWin?.setWindowTitleButtonVisible(true, true, true);
+    } catch (e) { LogUtil.warn(TAG, 'titleButtons failed: ' + JSON.stringify(e)); }
+  }
+
+  @LogMethod
+  ohsidian_setMaximizable(id: number, maximizable: boolean) {
+    let proxy = this.abilityManager.getProxy(id);
+    let preferences: WindowPreferences | undefined = proxy?.getWindowPreferences();
+    if (preferences) {
+      preferences.maximizable = maximizable;
+      proxy?.setWindowPreferences(preferences);
+      this.applyWindowTitleButtonVisible(id);
+    }
+    let windowStage = proxy?.getWindowStage();
+    if (!maximizable) {
+      windowStage?.setSupportedWindowModes([bundleManager.SupportWindowMode.FLOATING]);
+    } else {
+      windowStage?.setSupportedWindowModes([bundleManager.SupportWindowMode.FLOATING, bundleManager.SupportWindowMode.SPLIT, bundleManager.SupportWindowMode.FULL_SCREEN]);
+    }
+  }
+
+  @LogMethod
+  ohsidian_setMinimizable(id: number, minimizable: boolean) {
+    let proxy = this.abilityManager.getProxy(id);
+    let preferences: WindowPreferences | undefined = proxy?.getWindowPreferences();
+    if (preferences) {
+      preferences.minimizable = minimizable;
+      proxy?.setWindowPreferences(preferences);
+      this.applyWindowTitleButtonVisible(id);
+    }
+  }
+
+  @LogMethod
+  ohsidian_setClosable(id: number, closable: boolean) {
+    let proxy = this.abilityManager.getProxy(id);
+    let preferences: WindowPreferences | undefined = proxy?.getWindowPreferences();
+    if (preferences) {
+      preferences.closable = closable;
+      proxy?.setWindowPreferences(preferences);
+      this.applyWindowTitleButtonVisible(id);
+    }
+  }
+
+  @LogMethod
+  ohsidian_setAlwaysOnTop(id: number, onTop: boolean) {
+    let windowClass = this.getWindow(id);
+    try {
+      let promise = windowClass?.setWindowTopmost(onTop);
+      promise?.then(() => {
+        LogUtil.info(TAG, `Succeeded in setting the window to be topmost.`);
+      }).catch((err: BusinessError) => {
+        LogUtil.warn(TAG, 'topmost failed: ' + JSON.stringify(err));
+      });
+    } catch (exception) {
+      LogUtil.warn(TAG, 'topmost failed: ' + JSON.stringify(exception));
+    }
+  }
+
+  @LogMethod
+  ohsidian_setContentProtection(id: number, enable: boolean) {
+    let windowClass = this.getWindow(id);
+    try {
+      windowClass?.setWindowPrivacyMode(enable, (err: BusinessError) => {
+        const errCode: number = err.code;
+        if (errCode) {
+          LogUtil.error(TAG, `Failed to set the window to privacy mode. Cause code: ${err.code}, message: ${err.message}`);
+          return;
+        }
+        LogUtil.info(TAG, 'Succeeded in setting the window to privacy mode.');
+      });
+    } catch (exception) {
+      LogUtil.error(TAG, `Failed to set the window to privacy mode. Cause code: ${exception.code}, message: ${exception.message}`);
+    }
+  }
+
+  @LogMethod
+  ohsidian_setWindowModal(modal: boolean, id: number) {
+    let windowStage = this.abilityManager.getProxy(id)?.getWindowStage();
+    try {
+      windowStage?.setWindowModal(modal);
+    } catch (e) { LogUtil.warn(TAG, 'modal failed: ' + JSON.stringify(e)); }
+  }
+
+  @LogMethod
+  ohsidian_getWindowStatus(id: number): window.WindowStatusType {
+    // Handover I7: this is a bridge the engine calls directly, so a throw here
+    // would surface as an engine-side failure; answer UNDEFINED instead (the
+    // engine already handles "unknown" by not changing anything).
+    try {
+      let windowClass = this.getWindow(id);
+      let type = windowClass?.getWindowStatus();
+      if (type !== undefined) {
+        return type;
+      }
+    } catch (statusException) {
+      LogUtil.warn(TAG, 'getWindowStatus bridge read failed: ' + JSON.stringify(statusException));
+    }
+    return window.WindowStatusType.UNDEFINED;
+  }
+
+  @LogMethod
+  ohsidian_shiftWindowEvent(sourceId: number, targetId: number,
+    callback: (result: boolean) => void): void {
+    if (deviceInfo.sdkApiVersion >= 15) {
+      try {
+        let sourceOriginWindowId = this.abilityManager.getProxy(sourceId)?.getOriginWindowId();
+        let targetOriginWindowId = this.abilityManager.getProxy(targetId)?.getOriginWindowId();
+        window.shiftAppWindowPointerEvent(sourceOriginWindowId, targetOriginWindowId).then(() => {
+          LogUtil.info(TAG, 'shiftWindowEvent success.');
+          callback(true);
+        }).catch((err: BusinessError) => {
+          LogUtil.error(TAG, 'Failed to shiftWindowEvent. Cause: ' + JSON.stringify(err));
+          callback(false);
+        })
+      } catch (err) {
+        let message = (err as BusinessError).message;
+        LogUtil.error(TAG, `shiftWindowEvent failed.: ${message}`);
+        callback(false);
+      }
+    } else {
+      LogUtil.error(TAG, 'shiftWindowEvent fail, sdkApiVersion is less than 15');
+      callback(false);
+    }
+  }
+
+  private bringWindowToFront(windowClass: window.Window): void {
+    try {
+      windowClass.restore()
+        .catch((restoreError: BusinessError) => {
+          LogUtil.warn(TAG, 'restore minimised window failed: ' + JSON.stringify(restoreError));
+        })
+        .then(() => windowClass.show())
+        .then(() => {
+          LogUtil.info(TAG, 'showAbility rejected; minimised window restored and shown');
+        })
+        .catch((err: BusinessError) => {
+          LogUtil.warn(TAG, 'bring window to front failed: ' + JSON.stringify(err));
+        });
+    } catch (exception) {
+      LogUtil.warn(TAG, 'bring window to front threw: ' + JSON.stringify(exception));
+    }
   }
 };

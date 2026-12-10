@@ -6,7 +6,7 @@ import LogUtil from '../utils/LogUtil';
 import window from '@ohos.window';
 import Want from '@ohos.app.ability.Want';
 import JsBindingUtils from '../utils/JsBindingUtils';
-import { ChangeEventType, NativeContext } from '../interface/CommonInterface';
+import { ChangeEventType, NativeContext, WindowPreferences } from '../interface/CommonInterface';
 import { CommandType, ConfigData, ContextType } from '../common/Constants';
 import CheckEmptyUtils from '../utils/CheckEmptyUtils';
 import { WebProxy } from '../interface/WebProxy';
@@ -129,6 +129,22 @@ export class WebBaseExtensionAbility extends EmbeddedUIExtensionAbility implemen
   updateAvoidAreaStatus(isFullScreen: boolean) {}
 
   setDeviceModeChangeEvent(deviceModeChangeEvent: ChangeEventType | undefined) {}
+
+  // OHSidian: per-window frame preferences (max/min/closable), kept in memory.
+  private ohsidianWindowPreferences: WindowPreferences = {
+    hideTitleBar: true,
+    minimizable: true,
+    maximizable: true,
+    closable: true
+  };
+
+  getWindowPreferences(): WindowPreferences | undefined {
+    return this.ohsidianWindowPreferences;
+  }
+
+  setWindowPreferences(preferences: WindowPreferences) {
+    this.ohsidianWindowPreferences = preferences;
+  }
 
   getAbilityId(): string {
     return '';
