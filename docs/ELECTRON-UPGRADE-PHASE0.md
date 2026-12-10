@@ -642,3 +642,48 @@ FZXiaoBS-SC/ShuS-SC 等样式字体），指纹 `6:d75aee29`；应用启动与�
 `ingestExternalContent into browser1, files=0` 成功进入拖放管线。
 
 **待真机回归**：从文件管理器分享一个文件到 OHSidian（冷启动 + 热启动各一次），确认编辑器收到 drop。
+
+## 29. 与 main 的完整差异盘点（2026-12-11）
+
+`git diff main HEAD`：**220 个文件**，其中带 OHSidian 标记的定制文件 14 个、无标记的上游/资源文件 196 个、
+相对 main 删除 8 个、重命名 2 个。按目录：`web_engine/src` 163 文件（+8,979 / −13,370），`electron/src` 24 文件。
+
+### 29.1 已经完全一致（无需再迁）
+
+- 渲染层补丁四件套：`touch-mode.js`（仅多出移动布局右保留位归零 + rev231）、`main-process.js`、
+  `ohsidian-ink.js`、`pandoc-wasm.js`，以及 `update-obsidian.mjs`；
+- 整文件移植的适配器/组件：Trash、Screenshot、Stylus、PdfInkWriter、PasteBoard、ExternalProtocol、
+  PenSampleTap、EngineFlags、BackPressBridge、NativeVideoOverlay、StringUtil、`pages/WindowNode`（与 main 逐字节一致）；
+  PopupWindow/BaseWindowAdapter/JsBindingMethod/AdapterModule 只有 v40 接口适配的最小改动。
+
+### 29.2 刻意不迁（确认过的）
+
+- `CloudSyncAdapter` + Bind（华为云同步已废弃）、`WindowShapeMachine`、`WindowDecorCapability`、
+  `SurfaceReady`、`MessageBox`（旧引擎窗口绕行，v40 原生能力替代）；
+- `libextractor.so`、`libc++_shared.so`（v40 引擎不再携带）。
+
+### 29.3 仍有实质差异的地方
+
+**A. `AppWindowAdapter.ets`（main 1,511 行，分支 1,087 行）—— 差异最大的一处**
+
+main 有而分支没有的方法（按用途）：
+
+| 用途 | main 独有方法 | 说明 |
+| --- | --- | --- |
+| 全屏/简单全屏/窗口状态查询 | `setFullScreen`、`setSimpleFullScreen`、`isFullscreenWindow`、`getWindowStatus`、`touchWindowAlreadyDisplay`、`windowIsMinimized` | 分支用 v40 自带的 `setFullscreen`/`maximize`/`minimize`，语义接近但缺少触摸形态下的状态判定 |
+| 三键可用性 | `setMinimizable`、`setMaximizable`、`setClosable`、`showWindowTitleButtons`、`applyWindowTitleButtonVisible` | 渲染层 Obsidian 调 `setMinimizable` 等时分支侧无对应实现 |
+| 置顶/模态 | `setAlwaysOnTop`、`setWindowModal` | 分支缺失 |
+| 窗口恢复/前置 | `bringWindowToFront`、`launchContext`、`isTabletPcMode`、`isTouchFormFactorStrict`、`getDisplayDensity`、`shiftWindowEvent` | 最小化恢复、窗口事件转发等行为差异 |
+| 关闭流程 | `isClosing`、`pruneClosingWindows` | Round 106 的"关闭中不再拉起"保护 |
+
+**B. `SystemFloatingWindowAdapter.ets`**：main 有"每侧边框"换算修正（round 95 Bug 2：原生边框只有顶部标题栏，
+对称扣减会让视口每次 resize 缩一截）；分支是上游版本。
+
+**C. `WebAbility.ets`**：方法数已对齐甚至超过 main（175 vs 168 处标记），但 main 的窗口形态机
+（`repairTouchWindowState`、`repushViewportBounds`、`scheduleViewportReconcile`、`forceFullscreenWindow`、
+`enforceFrameStyle`、`captionForm` 等约 20 个方法）由分支的 `ohsidianApplyWindowMode` + 轮询 +
+载入后重应用替代，**行为不完全等价**（这是切换残留的来源）。
+
+**D. 上游演进文件（148 个 `web_engine/src` 文件无 OHSidian 标记）**：v40 上游重构（NodeHandle、
+`CmdArgsHelper`、`AutoUpdater`/`Share`/`WebApp`/`EtsBridge`/`NativeMessaging` 适配器、登录窗口等），
+属于正常升级差异，不需要"迁回"。
