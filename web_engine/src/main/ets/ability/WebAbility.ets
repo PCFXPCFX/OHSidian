@@ -6,6 +6,8 @@ import LogUtil from '../utils/LogUtil';
 import window from '@ohos.window';
 import { display } from '@kit.ArkUI';
 import fileIo from '@ohos.file.fs';
+import environment from '@ohos.file.environment';
+import font from '@ohos.font';
 import Want from '@ohos.app.ability.Want';
 import AbilityConstant from '@ohos.app.ability.AbilityConstant';
 import { ContextAdapter } from '../adapter/ContextAdapter';
@@ -333,24 +335,52 @@ export class WebAbility extends WebBaseAbility {
       const ohsidianTouchTablet: boolean = deviceInfo.deviceType === 'tablet' && isPCStatus !== 'true';
       LogUtil.info(TAG, '[OHSidian] touch-tablet=' + ohsidianTouchTablet + ' pc=' + isPCStatus);
       this.ohsidianApplyWindowMode(window);
+      this.ohsidianPublishDocumentsDir();
+      setTimeout(() => {
+        try {
+          this.ohsidianPublishSystemFonts();
+        } catch (fontsDelayException) {
+        }
+      }, 1500);
       // Window/ability creation delivers no resize event; a fresh free window
       // keeps its creation-time viewport until the user drags it. Re-apply
       // after the WMS transition settles.
       setTimeout(() => {
         try {
           this.ohsidianApplyWindowMode(window);
+      this.ohsidianPublishDocumentsDir();
+      setTimeout(() => {
+        try {
+          this.ohsidianPublishSystemFonts();
+        } catch (fontsDelayException) {
+        }
+      }, 1500);
         } catch (reapplyException1) {
         }
       }, 600);
       setTimeout(() => {
         try {
           this.ohsidianApplyWindowMode(window);
+      this.ohsidianPublishDocumentsDir();
+      setTimeout(() => {
+        try {
+          this.ohsidianPublishSystemFonts();
+        } catch (fontsDelayException) {
+        }
+      }, 1500);
         } catch (reapplyException2) {
         }
       }, 1800);
       setTimeout(() => {
         try {
           this.ohsidianApplyWindowMode(window);
+      this.ohsidianPublishDocumentsDir();
+      setTimeout(() => {
+        try {
+          this.ohsidianPublishSystemFonts();
+        } catch (fontsDelayException) {
+        }
+      }, 1500);
         } catch (reapplyException3) {
         }
       }, 3500);
@@ -684,6 +714,87 @@ export class WebAbility extends WebBaseAbility {
     }
   }
 
+  // Simplified system-font publication (main 2.3.0 parity): the renderer needs
+  // the system family list + a family->file map to offer the font picker and
+  // FontFace-load families Skia cannot resolve. Static fonts only here; the
+  // style-font descriptor passes can be added later if the picker needs them.
+  private ohsidianPublishSystemFonts(): void {
+    try {
+      let families: Array<string> = [];
+      try {
+        const list = font.getSystemFontList();
+        if (Array.isArray(list)) {
+          families = list;
+        }
+      } catch (listException) {
+        LogUtil.warn(TAG, 'getSystemFontList failed: ' + JSON.stringify(listException));
+      }
+      if (families.length === 0) {
+        return;
+      }
+      const mappings: Array<Record<string, string>> = [];
+      const seen: Set<string> = new Set<string>();
+      for (let i = 0; i < families.length; i++) {
+        const family: string = families[i];
+        try {
+          const info = font.getFontByName(family);
+          if (info !== undefined && info.path !== undefined && info.path.length > 0) {
+            const entry: Record<string, string> = {};
+            entry['f'] = family;
+            entry['p'] = info.path;
+            mappings.push(entry);
+            seen.add(family);
+          }
+        } catch (fontInfoException) {
+        }
+      }
+      const pickable: Array<string> = [];
+      for (let i = 0; i < families.length; i++) {
+        if (seen.has(families[i])) {
+          pickable.push(families[i]);
+        }
+      }
+      let fingerprint: string = pickable.length + ':';
+      for (let i = 0; i < pickable.length; i++) {
+        fingerprint += pickable[i].length + ',';
+      }
+      const patch: Record<string, Object> = {};
+      patch['systemFonts'] = JSON.stringify(pickable);
+      patch['fontFiles'] = JSON.stringify(mappings);
+      patch['systemFontsFingerprint'] = fingerprint + 'sdk' + deviceInfo.sdkApiVersion;
+      this.ohsidianPatchModeField(patch);
+      LogUtil.info(TAG, 'system fonts published: families=' + pickable.length);
+    } catch (fontsException) {
+      LogUtil.warn(TAG, 'publish system fonts failed: ' + JSON.stringify(fontsException));
+    }
+  }
+
+  // Publish the user-visible Documents directory (and its grant state) so the
+  // renderer can default new vaults / the local trash there instead of the
+  // app sandbox (which is wiped on uninstall).
+  private ohsidianPublishDocumentsDir(): void {
+    try {
+      const permissionManager: PermissionManagerAdapter = Inject.get(PermissionManagerAdapter);
+      permissionManager.checkPermissions('directory_document', (granted: boolean) => {
+        let documentsDir: string = "";
+        if (granted) {
+          try {
+            documentsDir = environment.getUserDocumentDir();
+          } catch (dirException) {
+            LogUtil.warn(TAG, 'getUserDocumentDir failed: ' + JSON.stringify(dirException));
+          }
+        }
+        const patch: Record<string, Object> = {};
+        patch['documentsDir'] = documentsDir;
+        patch['documentsDirGranted'] = granted;
+        this.ohsidianPatchModeField(patch);
+        LogUtil.info(TAG, 'documents dir published: granted=' + granted);
+      });
+    } catch (documentsException) {
+      LogUtil.warn(TAG, 'publish documents dir failed: ' + JSON.stringify(documentsException));
+    }
+  }
+
   // Re-push the window bounds into the engine after a mode/size change. The
   // NodeHandle content surface keeps the viewport from its creation moment;
   // without this a fullscreen->free-window switch draws the old fullscreen
@@ -751,6 +862,10 @@ export class WebAbility extends WebBaseAbility {
         cfg['fontScale'] = 1;
       }
       cfg['windowDecor'] = touchLayout ? (this.ohsidianUserDrawsFrame() ? 'none' : 'system') : 'none';
+      // Diagnostics: this build has no CUSTOM_SANDBOX ACL, so js runtime is strong.
+      cfg['sandbox'] = 'strong';
+      cfg['sandboxDeclared'] = 'false';
+      cfg['sandboxApi'] = '' + deviceInfo.sdkApiVersion;
       // One avoidance layer only: the renderer pads body by these CSS px; the
       // ArkUI Index padding and the engine drawableRect offset stay at 0.
       let topInset: number = 0;

@@ -555,3 +555,18 @@ OnContentLoaded/runBrowser）兜底。
 - **ArkTS AOT**：可在 release 包通过模块级 `buildOption.arkOptions.apPath` + 空 `.ap` 文件 +
   设备 `hdc shell param set ark.profile true` 触发热点 AOT；对 OHSidian 收益主要在壳层（窗口/绑定），
   远小于 Obsidian 渲染本身，优先级低，可留作性能实验项。
+
+## 24. 继续完善迁移：浏览器窗口返回、Documents 目录、沙箱字段、系统字体（2026-12-10）
+
+本轮补齐的 main 2.3.0 能力：
+
+| 能力 | 实现 | 说明 |
+| --- | --- | --- |
+| 浏览器窗口返回 ladder | `pages/WindowNode.ets` 换回 main 版本 | BrowserAbility 打开的窗口现在也走 `BackPressBridge`（弹层/抽屉优先、根才退出） |
+| Documents 目录发布 | `WebAbility.ohsidianPublishDocumentsDir()` | 读 `directory_document` 权限后发布 `documentsDir/documentsDirGranted`，渲染层的新仓库/回收站可落到用户可见目录 |
+| 沙箱诊断字段 | 模式文件 `sandbox/sandboxDeclared/sandboxApi` | 诊断页显示 strong/ACL 原因，当前为 strong（无 CUSTOM_SANDBOX ACL） |
+| 系统字体发布（简化版） | `ohsidianPublishSystemFonts()` | `font.getSystemFontList` + `getFontByName` 生成 `systemFonts/fontFiles/fingerprint`；真机读到 6 个可映射字族（楷体/仿宋/书宋/方正小标宋/…），样式字体后续可加 descriptor 扫描 |
+
+**暂缓**：`PopupWindowAdapter` 的移植遇到 v40 接口差异（`WindowType`/`WindowPreferences`/`NewWindowParam.is_modal`
+在 v40 `CommonInterface.ts` 中不存在，`WebProxy` 也多了 v40 新方法），需要先把这些类型/接口对齐再迁。
+`QuickLoginButtonComponent` 由 v40 `account_quick_login` HAR 覆盖，待确认是否需要。
