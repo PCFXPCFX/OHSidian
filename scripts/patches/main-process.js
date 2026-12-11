@@ -764,3 +764,45 @@ if(ipcMainMain&&!ipcMainMain.__ohsidianPandocService){
   }
 }
 }catch(e){}})();
+
+;(function(){try{
+/* Theme source, engine-native: the OHOS Electron port ships Electron's
+   nativeTheme (libelectron has NativeTheme/shouldUseDarkColors/
+   prefers-color-scheme), and themeSource is the documented switch that drives
+   Chromium's prefers-color-scheme - the media query Obsidian's
+   外观=跟随系统 reads. ArkTS publishes the platform colour scheme into
+   ohsidian-mode.json ("colorScheme": "dark"|"light"|"system"); this block
+   mirrors it into nativeTheme so the renderer follows the system theme
+   without polling Chromium internals ourselves. */
+try{
+  var __ohThemeFs=require("fs");
+  var __ohThemePath=require("path");
+  var __ohThemeElectron=require("electron");
+  var __ohThemeNative=__ohThemeElectron&&__ohThemeElectron.nativeTheme;
+  var __ohThemeApplied="";
+  var __ohThemeRead=function(){
+    try{
+      var dir=__ohThemeElectron.app.getPath("userData");
+      var raw=__ohThemeFs.readFileSync(__ohThemePath.join(dir,"ohsidian-mode.json"),"utf8");
+      var cfg=JSON.parse(raw);
+      var want=(cfg&&cfg.colorScheme)||"system";
+      if(want!=="dark"&&want!=="light"&&want!=="system")want="system";
+      return want;
+    }catch(e){return ""}
+  };
+  var __ohThemeSync=function(){
+    try{
+      if(!__ohThemeNative||typeof __ohThemeNative!=="object")return;
+      var want=__ohThemeRead();
+      if(!want||want===__ohThemeApplied)return;
+      __ohThemeNative.themeSource=want;
+      __ohThemeApplied=want;
+      try{console.log("[OHSidian] nativeTheme.themeSource -> "+want+
+        " (shouldUseDarkColors="+__ohThemeNative.shouldUseDarkColors+")")}catch(e0){}
+    }catch(e){}
+  };
+  __ohThemeSync();
+  var __ohThemeTimer=setInterval(__ohThemeSync,2000);
+  if(__ohThemeTimer&&typeof __ohThemeTimer.unref==="function")__ohThemeTimer.unref();
+}catch(eTheme){try{console.warn("[OHSidian] theme source sync unavailable: "+String(eTheme&&eTheme.message||eTheme))}catch(e2){}}
+}catch(e){}})();

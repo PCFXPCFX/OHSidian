@@ -2767,6 +2767,18 @@ export class WebAbility extends WebBaseAbility {
       } catch (fontScaleException) {
         cfg['fontScale'] = 1;
       }
+      // System colour scheme: the MAIN process feeds it to Electron's own
+      // nativeTheme (themeSource), which is what drives Chromium's
+      // prefers-color-scheme - the signal Obsidian's 外观=跟随系统 reads.
+      try {
+        const colorMode: ConfigurationConstant.ColorMode | undefined =
+          this.context.config.colorMode;
+        cfg['colorScheme'] =
+          colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'dark' :
+            (colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT ? 'light' : 'system');
+      } catch (colorSchemeException) {
+        cfg['colorScheme'] = 'system';
+      }
       // decor: what the caption policy actually applied (main Round 154:
       // 'system' tells the renderer to hide its own .titlebar).
       const decor: string = this.ohsidianDecorPublished;

@@ -1173,3 +1173,22 @@ HarmonyOS 平板的「自由多窗」可以在该开关**关闭**的情况下把
 
 另：标题栏的「整屏无标题栏」判据从“几何铺满”改为 **status === FULL_SCREEN**——否则 MAXIMIZE（按文档应保留
 标题栏）会被误判成无标题栏，正是“原生边框消失”的另一半原因。
+
+## 42. 与 main 的对照清单（窗口形态 / 系统栏 / 主题 / 视口）
+
+main（2.3.0，hweb 引擎）与 rebase（v40 Electron-OH）不是同一个引擎，能力与 API 语义不同，因此不能逐行平移。
+下表列出两边的**机制差异**与 rebase 当前取法：
+
+| 关注点 | main（旧引擎） | rebase（v40）现状 | 结论 |
+|---|---|---|---|
+| 形态判定 | `pcModeEnabled`（设置）+ `freeWindowForm()`（实时 status）；`WindowShapeMachine` 用形状记忆做发布 | `pcMode` + `window.isInFreeWindowMode()`（@since 22，自由多窗权威信号，最大化时仍为 true）+ 实时 FLOATING/SPLIT；形态机只用于触摸矩形自愈与日志 | **rebase 更强**：`isInFreeWindowMode` 是官方为此提供的接口，比用 status 推断可靠 |
+| 发布 `systemMode` | 形态机 `publishValue()`（TOUCH_FULL→touch，其余→desktop） | 实时形态（含自由多窗信号） | 有意偏离：形态机的 TOUCH_FULL+FLOATING 规则会把本机自由多窗误判为触摸 |
+| 布局全屏 | `want = !inWindowForm()`（触摸与全屏窗口都 true） | 同左：`!inWindowForm \|\| FULL_SCREEN/MAXIMIZE` | 一致 |
+| 系统栏显隐 | `setWindowSystemBarEnable([]/['status','navigation'])` + 1s 看门狗；**始终**在桌面式全屏隐藏 | 同 API；但**可配置**（默认显示，开关打开才隐藏），且隐藏需先处于 FULL_SCREEN（MAXIMIZE 会被提升） | 语义差异来自产品设置；API 用法已对齐 |
+| 状态栏配色 | 未处理（旧引擎由系统接管） | `setWindowSystemBarProperties`：透明底色 + 按系统深浅色设置图标色 | rebase 补上（官方 FAQ：不会自动反色） |
+| 标题栏策略 | `appDrawsFrame()` 决定；平板自由窗强制系统标题栏（BUG-003） | 同 `frameStyle` 判据，但不再强制平板自由窗；`setUseNativeFrame` 也服从该判据 | 按用户偏好调整（强制会覆盖“隐藏”样式） |
+| 视口基准 | 触摸=windowRect，窗口=windowRect+drawableRect 偏移 | 同左；自由窗由 `inWindowForm` 判定 | 一致 |
+| insets 发布 | 覆盖显示区时：隐藏→只给底部手势条；可见→给顶部+底部；浮窗 0/0 | 同左 | 一致（round 10 对齐） |
+| 深浅色 | ArkTS `SetThemeSource`（引擎 JSI） | ArkTS 启动推送 + 模式文件 `colorScheme` + **主进程 `nativeTheme.themeSource`**（引擎自带 Electron 模块） | rebase 双保险；引擎里确有 nativeTheme/prefers-color-scheme 实现 |
+| 矩形纠正 | `correctTouchFullscreen` 自愈 + clamp | 形态机自愈 + 事件口径强制 + clamp | 一致 |
+| 重试 | force 失败 1 次上限 | 同左 + 3s 沉浸提升保护 | 一致 |

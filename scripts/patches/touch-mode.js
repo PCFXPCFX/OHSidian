@@ -6293,7 +6293,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="235";
+var OHSIDIAN_PATCH_REV="237";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the
@@ -6362,6 +6362,18 @@ function ohsidianBuildStatusLines(){
   row("布局",(body.indexOf("is-mobile")>=0?"移动":"桌面")+
     (body.indexOf("is-hidden-frameless")>=0?" / 无边框":" / 有边框")+" / "+
     Math.round(window.innerWidth)+"x"+Math.round(window.innerHeight)+"@"+(window.devicePixelRatio||"?"));
+  /* 视口 vs 窗口: inner 是引擎给网页的 CSS 视口, outer 是窗口;
+     inner*dpr 应约等于窗口像素尺寸, 否则内容会留白/被裁。 */
+  try{
+    var innerW=Math.round(window.innerWidth), innerH=Math.round(window.innerHeight);
+    var dpr=window.devicePixelRatio||1;
+    row("视口",innerW+"x"+innerH+"@"+dpr+
+      " → "+Math.round(innerW*dpr)+"x"+Math.round(innerH*dpr)+"px");
+  }catch(eVp){}
+  try{
+    var mq=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)");
+    row("深色查询",mq?(mq.matches?"dark":"light"):"不可用");
+  }catch(eMq){}
   sec("环境");
   row("沙箱",ohsidianSandboxMode()||"unknown");
   var pandocPath="?";
