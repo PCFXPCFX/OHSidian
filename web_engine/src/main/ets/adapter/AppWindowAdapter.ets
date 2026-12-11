@@ -1295,9 +1295,14 @@ export class AppWindowAdapter extends BaseAdapter {
     }
     try {
       const ctx = this.ctxAdapter.getActiveContext() || this.ctxAdapter.getContext();
+      // Round-5 F6: same key, same default, same predicate as WebAbility
+      // .ohsidianRefreshTouchTablet (default 'false' = touch tablet). The old
+      // default 'true' read a MISSING key as PC mode here while WebAbility
+      // read it as touch mode, so setBounds' touch-fullscreen skip and the
+      // viewport base disagreed about the same window.
       const value: string = settings.getValueSync(ctx, 'window_pcmode_switch_status',
-        'true', settings.domainName.USER_PROPERTY);
-      return value === 'false';
+        'false', settings.domainName.USER_PROPERTY);
+      return value !== 'true';
     } catch (exception) {
       LogUtil.warn(TAG, 'touch form factor read failed, not skipping setBounds: ' +
         JSON.stringify(exception));

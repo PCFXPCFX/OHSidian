@@ -36,11 +36,11 @@ export class DeviceInfoAdapter {
     }
     
     this.updateDeviceMode(this.getDeviceModeFromSystem(context));
-    let proxyList = this.abilityManager.getProxyList();
-    for (let i = 0; i < proxyList.length; i++) {
-      this.abilityManager.getProxy(proxyList[i].getWindowId())?.updateAvoidAreaStatus(false);
-    }
-
+    // OHSidian (round-5 F3): upstream called updateAvoidAreaStatus(false) on
+    // every proxy here - hard-coded layout-fullscreen(true) before the round-4
+    // parameter fix, layout-fullscreen(false) after it. Either way it fights
+    // the single-owner ohsidianApplyWindowMode per window; window shape on a
+    // pcmode switch is re-applied by WebAbility's own observer.
     this.isRegisterDeviceModeChange = true;
   }
  
@@ -50,8 +50,8 @@ export class DeviceInfoAdapter {
  
       let proxyList = this.abilityManager.getProxyList();
       for (let i = 0; i < proxyList.length; i++) {
-        this.abilityManager.getProxy(proxyList[i].getWindowId())?.updateAvoidAreaStatus(false);
-        
+        // OHSidian (round-5 F3): updateAvoidAreaStatus(false) removed here too -
+        // see the comment in registerDeviceModeChange.
         if (this.deviceMode === DeviceMode.kNormalWindowMode) {
           this.abilityManager.getProxy(proxyList[i].getWindowId())?.setDeviceModeChangeEvent(ChangeEventType.CHANGE_TO_NORMAL_MODE);
         } else if (this.deviceMode === DeviceMode.kFreeWindowsMode) {

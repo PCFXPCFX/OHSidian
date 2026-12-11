@@ -887,3 +887,40 @@ keepButtons 改用 `ohsidianReadUiPrefs()`（不再单独读盘）；`avoidAreaC
 后恢复），与代码无关；第二次是平板自动锁屏（10106102）导致启动失败。待屏幕解锁后补做：启动期
 `layout fullscreen applied` / `poll started` 日志确认、侧划返回、键盘开合、全屏↔自由窗、设置内切换
 override/fontScale 后模式文件完整性、PC 模式切换。
+
+## 34. 第四轮根因报告（全屏↔自由多窗切换错位，v1.0）的核验与修正
+
+审计对象仍是 `e742faf`（即本轮改动之前的 HEAD），报告提出 F1-F6 六个根因。逐条核验结论：
+
+| # | 报告主张 | 核验 | 处理 |
+|---|---|---|---|
+| F1 | 形态缓存永不失效 | **属实，但 `3882ca0` 已修**（观察者首行复位缓存，§33.1） | 已修 |
+| F2 | 启动读 `isSystemModePc`（全仓库唯一出现）、运行读 `window_pcmode_switch_status`，两个键可不一致 | **属实**（grep 证实唯一出现点在 loadContent 回调内） | 已删 `isSystemModePc`，启动与运行统一走 `ohsidianIsTouchTablet()`（同一键 + 同一缓存） |
+| F3 | v40 引擎二进制没有 PC 模式通道，只能重建引擎 | **结论需修正**：v40 libadapter 没有main 的 `UpdateWindowPcmodeSwitchStatusCB` 符号（本仓库二进制检索证实），**但有上游自己的同用途通道** `UpdateWindowDeviceModeSwitchCB(deviceMode)`（含日志串 `device_mode:%d`），libelectron 亦有 `NormalWindowMode`/`FreeWindowsMode` 枚举串；ArkTS 侧封装 `DeviceInfoAdapter.registerDeviceModeChange()` 完整存在，只是**从未被调用**（上游也为死代码） | 已接线：平板启动时调用 `registerDeviceModeChange()`（幂等），启动即推送真实 deviceMode，切换经观察者再推；`setDeviceModeChangeEvent(CHANGE_TO_NORMAL/FREE)` 随下次窗口状态变化经 `OnDeviceModeChange` 补发。移除该函数内两处 `updateAvoidAreaStatus(false)`（与单 owner 形态机冲突，形状重应用归 WebAbility 自己的观察者） |
+| F4 | apply 每次无条件 force/clamp，与 WMS 赛跑 | **部分属实但已有门控**：`ohsidianForceFullscreenWindow` 仅在窗口 status=FULL_SCREEN 且 rect 未覆盖屏幕时动手（等价 main 的 correctTouchFullscreen 语义）；`clamp` 亦先做 fits 判断且限 FLOATING/SPLIT+主显 | 维持现状；形状机重构属结构性项 |
+| F5 | `avoidAreaChange` 只在 touch 启动路径注册（被 `isSystemModePc` 门控），PC 会话全程缺失 | **属实** | 改为每个窗口无条件注册；状态栏相关副作用（storage/displayAdapter/`OnAvoidAreaChangeCallback`）按**实时**形态因子门控——自由窗不延伸到状态栏下，非零 inset 会被窗口矩形重复计算。已核对消费方：`Index.ets` 不读 `statusBarHeight`；`pages/NodeHandleWindow`（系统悬浮窗用，独立 storage）不受影响；`DisplayAdapter` 的两处消费被 `isNormalWindowMode()` 把守 |
+| F6 | WebAbility 缓存 与 `AppWindowAdapter.isTouchFormFactorStrict` 缺键默认值相反（'false' vs 'true'）、手机分支相反 | **属实**（缺键时两侧对同一窗口做出相反判定） | 已统一平板分支：默认 `'false'`、`value !== 'true'`（与 `ohsidianIsTouchTablet`/`isTabletPcMode` 一致）。手机分支维持原状（`ohsidianIsTouchTablet` 对 phone 返回 false 用于布局判定，`isTouchFormFactorStrict` 对 phone 返回 true 用于 setBounds 跳过——两个谓词语义本就不同，改动需真机验证，暂不动） |
+
+### 34.1 接线 `registerDeviceModeChange` 的副作用面（需真机确认）
+
+`DeviceInfoAdapter.deviceMode` 原为死状态（默认 `kPcMode`，无人更新），因此 `DisplayAdapter.isNormalWindowMode()`
+恒为 false，状态栏对引擎可见可用区的修正在**所有**会话里都是死代码。接线后：
+
+- 触摸会话：`deviceMode = kNormalWindowMode` → `getALLDisplays` / `onAvailableAreaChangeCallback` 对主显的
+  可用区做 `top += statusBarHeight; height -= statusBarHeight`（上游语义：普通窗口模式下引擎可见的可用区
+  不含状态栏；实测值 2800×1840 → top 87 / 高 1753）。触摸全屏窗口由 force 兜底不受影响；触摸浮窗的
+  workArea 语义更正确。**这是行为变化，待真机验证**。
+- PC 会话：`kFreeWindowsMode` → 不修正，与现状一致。
+- 引擎对 `UpdateWindowDeviceModeSwitchCB` 的实际反应无法静态验证，待真机回归（切 PC 模式后观察
+  `UpdateWindowDeviceModeSwitchCB device_mode:` 日志与布局跟随）。
+
+### 34.2 本轮真机回归补充
+
+在 §33.5 清单之上增加：
+
+1. 启动日志应出现 `UpdateWindowDeviceModeSwitchCB device_mode:0`（触摸）/`1`（PC）与
+   `Get devicemode from system window_pcmode_switch_status`；
+2. 触摸会话：新开窗口/最大化使用的可用区高度应为 1753（含状态栏扣除）而非 1840——若出现内容
+   顶部空白叠加，回退本项接线并在文档记录；
+3. PC 模式切换后：引擎侧布局跟随（`OnDeviceModeChange` 日志）+ ArkTS 侧 re-apply（`layout fullscreen
+   applied` 变化）都应出现。

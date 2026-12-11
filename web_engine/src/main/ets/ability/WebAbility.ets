@@ -33,6 +33,7 @@ import { systemShare } from '@kit.ShareKit';
 import wantConstant from '@ohos.ability.wantConstant';
 import lazy { DragDropAdapter } from '../adapter/DragDropAdapter';
 import { RunningLockAdapter } from '../adapter/RunningLockAdapter';
+import { DeviceInfoAdapter } from '../adapter/DeviceInfoAdapter';
 
 const TAG: string = 'WebAbility';
 
@@ -414,9 +415,13 @@ export class WebAbility extends WebBaseAbility {
       // OHSidian: the window can run fullscreen (touch) or as a free/PC window.
       // Layout mode, system decor and published geometry follow the CURRENT
       // status; status/size changes re-apply and re-publish.
-      const isPCStatus: string = settings.getValueSync(this.context, 'isSystemModePc', '', settings.domainName.USER_PROPERTY);
-      const ohsidianTouchTablet: boolean = deviceInfo.deviceType === 'tablet' && isPCStatus !== 'true';
-      LogUtil.info(TAG, '[OHSidian] touch-tablet=' + ohsidianTouchTablet + ' pc=' + isPCStatus);
+      // Round-5 F2: ONE form-factor source. This boot block used to read a
+      // different system key ('isSystemModePc', the only occurrence in the
+      // repo) than the runtime cache ('window_pcmode_switch_status'); when the
+      // two disagreed, the pad path / avoidArea registration / every apply
+      // used a different shape in the same launch.
+      const ohsidianTouchTablet: boolean = this.ohsidianIsTouchTablet();
+      LogUtil.info(TAG, '[OHSidian] touch-tablet=' + ohsidianTouchTablet + ' (window_pcmode_switch_status)');
       this.ohsidianApplyWindowMode(window);
       // Deferred startup publishes (documents dir, pandoc dir, sandbox, fonts,
       // style/theme fonts) run once the window is up and the services answer.
@@ -449,9 +454,11 @@ export class WebAbility extends WebBaseAbility {
         LogUtil.error(TAG, `Failed to set initial window focusable. Cause: ${JSON.stringify(err)}`);
       });
 
-      if (ohsidianTouchTablet) {
-        this.onPadWindowStageCreate(window, storage);
-      }
+      // Round-5 F5: register unconditionally. The avoidAreaChange listener
+      // used to live only inside the touch boot path, so a PC-mode session
+      // never got safe-area insets / viewport recompute on rotation (main
+      // registers it for every window).
+      this.onPadWindowStageCreate(window, storage);
 
       if (this.contextAdapter?.isPadNormalModel() === false) {
         window.setWindowTitleButtonVisible(this.maximizable, this.minimizable, this.closable);
@@ -491,6 +498,17 @@ export class WebAbility extends WebBaseAbility {
 
       if(deviceInfo.deviceType == 'tablet') {
         const context: Context = getContext(this);
+        // Round-5 F3 correction: the v40 engine DOES ship a PC-mode channel
+        // (libadapter: UpdateWindowDeviceModeSwitchCB, consumed alongside
+        // OnDeviceModeChange). The ArkTS wiring around it,
+        // DeviceInfoAdapter.registerDeviceModeChange, was never called - dead
+        // in upstream too - so the engine was never told the boot-time mode
+        // nor a later switch. It is idempotent (guarded by its own flag).
+        try {
+          Inject.get(DeviceInfoAdapter).registerDeviceModeChange(context);
+        } catch (deviceModeException) {
+          LogUtil.warn(TAG, 'device mode channel registration failed: ' + JSON.stringify(deviceModeException));
+        }
         let res: boolean = settings.registerKeyObserver(context,
           'window_pcmode_switch_status', settings.domainName.USER_PROPERTY, () => {
           this.contextAdapter?.updateWindowPcmodeSwitchStatus(context);
@@ -2301,35 +2319,46 @@ export class WebAbility extends WebBaseAbility {
     }
   }
 
+  // Round-5 F5: called for EVERY window (it used to run on the touch boot path
+  // only, so a PC-mode session never registered the avoidAreaChange listener
+  // and got no safe-area / viewport refresh on rotation; main registers it
+  // unconditionally). The status-bar side effects stay gated on the LIVE form
+  // factor: a free window does not extend under the status bar, so a non-zero
+  // inset there would be one the window rect has already excluded.
   private onPadWindowStageCreate(windowClass: window.Window, storage: LocalStorage) {
-    // Platform-pad stage extras only. Layout-fullscreen, system bars and decor are
+    // Platform stage extras only. Layout-fullscreen, system bars and decor are
     // owned by ohsidianApplyWindowMode (this used to force updateAvoidAreaStatus
     // (false) here - i.e. fullscreen layout for a window that may be a free one -
     // and set the decor a second time).
     this.ohsidianPublishSystemMode(windowClass);
 
-    const prefs: OhsidianUiPrefs = this.ohsidianReadUiPrefs();
-    let avoidArea = windowClass.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
-    let statusBarHeight = avoidArea.topRect.height;
-    storage.setOrCreate('statusBarHeight', prefs.drawsFrame ? 0 : statusBarHeight);
-    this.displayAdapter?.setStatusBarHeight(statusBarHeight);
+    if (this.ohsidianIsTouchTablet()) {
+      const prefs: OhsidianUiPrefs = this.ohsidianReadUiPrefs();
+      const avoidArea = windowClass.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
+      const barHeight: number = avoidArea.topRect.height;
+      storage.setOrCreate('statusBarHeight', prefs.drawsFrame ? 0 : barHeight);
+      this.displayAdapter?.setStatusBarHeight(barHeight);
+    }
 
     windowClass.on('avoidAreaChange', (data) => {
       if (data.type !== window.AvoidAreaType.TYPE_SYSTEM) {
         return;
       }
 
-      let statusBarHeight = data.area.topRect.height;
-      const prefs: OhsidianUiPrefs = this.ohsidianReadUiPrefs();
-      storage.setOrCreate('statusBarHeight', prefs.drawsFrame ? 0 : statusBarHeight);
+      const barHeight: number = data.area.topRect.height;
       // §6-9: go through the shared publish debounce instead of writing the
       // mode file inline (rotation can burst several avoidArea events).
       this.ohsidianSchedulePublishMode(windowClass);
-      LogUtil.info(TAG, 'Avoidarea changes,statusBarHeight:' + statusBarHeight);
-      this.displayAdapter?.setStatusBarHeight(statusBarHeight);
-
-      if (deviceInfo.sdkApiVersion >= 20) {
-        this.nativeContext.OnAvoidAreaChangeCallback(statusBarHeight);
+      LogUtil.info(TAG, 'Avoidarea changes,statusBarHeight:' + barHeight);
+      // Live form factor (the PC-mode observer resets the cache), so a session
+      // that switches to touch mid-way starts forwarding the inset.
+      if (this.ohsidianIsTouchTablet()) {
+        const prefs: OhsidianUiPrefs = this.ohsidianReadUiPrefs();
+        storage.setOrCreate('statusBarHeight', prefs.drawsFrame ? 0 : barHeight);
+        this.displayAdapter?.setStatusBarHeight(barHeight);
+        if (deviceInfo.sdkApiVersion >= 20) {
+          this.nativeContext.OnAvoidAreaChangeCallback(barHeight);
+        }
       }
 
       // Same per-side viewport computation as the geometry listeners (the old
