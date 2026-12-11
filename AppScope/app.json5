@@ -2,7 +2,7 @@
   "app": {
     "bundleName": "com.mikannqaq.obsidian",
     "vendor": "Mikann",
-    "versionCode": 2030000,
+    "versionCode": 2030055,
     "versionName": "2.3.0",
     "icon": "$media:app_icon",
     "label": "$string:app_name",
