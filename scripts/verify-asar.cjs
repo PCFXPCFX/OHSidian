@@ -100,7 +100,7 @@ try {
     'app settings engine diagnostics':
       app.includes('Obsidian 内核') && app.includes('Chromium 内核') &&
       app.includes('Electron 版本') && app.includes('Node 版本'),
-    'app touch patch rev 233': app.includes('var OHSIDIAN_PATCH_REV="233";'),
+    'app touch patch rev 234': app.includes('var OHSIDIAN_PATCH_REV="234";'),
     // Ink layer (docs/STYLUS-PEN.md P1/P2). These markers prove the block was
     // injected, the sidecar store + pressure side-channel are wired, and the
     // shared loopback socket was extended for stylus/pen messages.
@@ -308,8 +308,11 @@ try {
     // rev210: three fact-only cards with one layout; diagnostics live only here.
     // rev211: native setting rows only; dedicated Pandoc section + Logs section
     // at the bottom; one action per row; single diagnostic at a time.
+    // rev234: Pandoc is its own COLLAPSIBLE section (no longer gated by
+    // 显示高级信息) and the legacy switches live in a collapsed 旧功能 group.
     'app settings sections are native rows':
-      app.includes('newGroup("Pandoc")') &&
+      app.includes('collapsibleGroup("Pandoc"') &&
+      app.includes('collapsibleGroup("旧功能"') &&
       app.includes('newGroup("诊断")') &&
       app.includes('newGroup("日志")') &&
       app.includes('diagRunRow(diag,"通用诊断"') &&
@@ -317,6 +320,11 @@ try {
       app.includes('diagRunRow(diag,"插件诊断"'),
     'app advanced sections hidden by default':
       app.includes('showDiagnostics') && app.includes('显示高级信息'),
+    // rev234: settings > 常规 has the 隐藏系统状态栏 switch (default OFF = the
+    // system bar stays visible); the pref is shared with ArkTS through
+    // ohsidian-ui-prefs.json (hideSystemBar).
+    'app status bar switch present':
+      app.includes('隐藏系统状态栏') && app.includes('hideSystemBar'),
     'app path rows are copy buttons':
       app.includes('addCopyRow(') && app.includes('复制失败'),
     'app single diagnostic at a time':

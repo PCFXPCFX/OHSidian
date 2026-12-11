@@ -4896,6 +4896,38 @@ function ohsidianSettingsRows(root){
       group.appendChild(list);
       return list;
     };
+    /* Collapsible section: heading row + chevron, body collapsed by default.
+       Used by 旧功能 (Legacy) and Pandoc, which are secondary surfaces: they must
+       not push the everyday switches off screen. Returns the body list, so the
+       row builders below work unchanged. */
+    var collapsibleGroup=function(heading,desc,openDefault){
+      var group=mk("div","setting-group");
+      page.appendChild(group);
+      var h=mk("div","setting-item setting-item-heading");
+      h.style.cursor="pointer";
+      var info=mk("div","setting-item-info");
+      var n=mk("div","setting-item-name",heading);
+      n.style.cssText="font-size:calc(var(--font-ui-medium) * 1.18);"+
+        "font-weight:var(--font-semibold,600)";
+      info.appendChild(n);
+      if(desc)info.appendChild(tx(mk("div","setting-item-description"),desc));
+      var ctl=mk("div","setting-item-control");
+      var chev=mk("span","",openDefault?"\u25be":"\u25b8");
+      chev.style.cssText="font-size:var(--font-ui-small);color:var(--text-muted);";
+      chev.setAttribute("aria-hidden","true");
+      ctl.appendChild(chev);
+      h.appendChild(info);h.appendChild(ctl);
+      group.appendChild(h);
+      var list=mk("div","setting-items");
+      list.style.display=openDefault?"":"none";
+      group.appendChild(list);
+      h.addEventListener("click",function(){
+        var open=list.style.display!=="none";
+        list.style.display=open?"none":"";
+        chev.textContent=open?"\u25b8":"\u25be";
+      });
+      return list;
+    };
     var itemEl=function(list,name,desc,toggleRow){
       var r=mk("div","setting-item"+(toggleRow?" mod-toggle":""));
       r.setAttribute("tabindex","-1");
@@ -4911,6 +4943,23 @@ function ohsidianSettingsRows(root){
        decides whether the row reacts at all */
     var toggleEl=ohsidianMakeToggle;
     var basic=newGroup("常规");
+    /* Default OFF: the system status bar stays visible in EVERY shape, including
+       touch fullscreen (the layout stays edge-to-edge and the renderer pads by
+       the published safe-area inset, so nothing hides under the bar). Turning it
+       ON hides the bar in touch fullscreen and in window-mode fullscreen. */
+    toggleEl(itemEl(basic,"隐藏系统状态栏",
+      "默认关闭：触摸全屏与窗口全屏都显示鸿蒙状态栏。开启后在这两种全屏形态下隐藏状态栏，内容仍按安全区避让。",true),
+      ohsidianReadUiPrefs().hideSystemBar===true,
+      function(on){
+        var prefsBar=ohsidianReadUiPrefs();
+        prefsBar.hideSystemBar=!!on;
+        var okBar=ohsidianWriteUiPrefs(prefsBar);
+        try{
+          if(okBar)window.__ohsidianHideSystemBarPending=true;
+          new Notice("OHSidian: 隐藏系统状态栏 → "+(on?"开":"关")+
+            (okBar?"（数秒内生效）":"（写入失败）"),4000);
+        }catch(eBar){}
+      });
     toggleEl(itemEl(basic,"隐藏模式下保留系统窗口按钮",
       "开启：窗口边框样式选「隐藏」时仍显示鸿蒙的关闭/最大化/最小化（重启生效）。关闭：无边框时只显示 Obsidian 自己的标题栏。",true),
       ohsidianReadUiPrefs().keepSystemTitleButtons,
@@ -4975,7 +5024,10 @@ function ohsidianSettingsRows(root){
        normal users do not need them. The switch below reveals them and the
        choice is remembered in ui-prefs. */
     var advEls=[];
-    toggleEl(itemEl(basic,"视频使用原生覆盖层（旧方案）",
+    /* --- 旧功能（Legacy）：旧方案开关集中在这里，默认收起 --- */
+    var legacyGroup=collapsibleGroup("旧功能",
+      "旧引擎/旧实现方案的开关；默认收起，普通使用无需更改。",false);
+    toggleEl(itemEl(legacyGroup,"视频使用原生覆盖层（旧方案）",
       "默认关闭：新 Chromium 引擎用系统硬解直接播放视频（H.264/HEVC 均可）。开启后改为原生 AVPlayer 覆盖层——仅在旧引擎或排查视频兼容问题时使用。",true),
       ohsidianNativeVideoEnabled(),
       function(on){
@@ -5001,10 +5053,11 @@ function ohsidianSettingsRows(root){
         }
       });
     /* 手写笔设置现在是独立的“手写笔”选项卡，见 ohsidianBuildStylusTab(). */
-    /* --- Pandoc（内置引擎信息） --- */
+    /* --- Pandoc（内置引擎信息）：独立分区，默认收起 --- */
     /* rev212: info rows only; paths are copy buttons (they were clipped when
        displayed inline). One control per row. */
-    var pandocGroup=newGroup("Pandoc");
+    var pandocGroup=collapsibleGroup("Pandoc",
+      "内置 WebAssembly 引擎的版本、位置、外部路径与自检；默认收起。",false);
     var pvInfo=function(){
       try{
         var p=window.__ohsidianPandoc;
@@ -5087,7 +5140,7 @@ function ohsidianSettingsRows(root){
       });
       selfTestCtl.appendChild(selfTestBtn);
     }
-    advEls.push(pandocGroup.parentNode);
+    /* Pandoc is a first-class section now (not gated by 显示高级信息). */
 
     /* --- 诊断（页面底部） --- */
     var diag=newGroup("诊断");
@@ -6243,7 +6296,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="233";
+var OHSIDIAN_PATCH_REV="234";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

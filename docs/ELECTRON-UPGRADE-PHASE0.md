@@ -1027,3 +1027,35 @@ HarmonyOS 平板的「自由多窗」可以在该开关**关闭**的情况下把
 1. 退回全屏后：`[OHSidian] display density changed` + `density reconciled` 是否出现；渲染层 `InkUI boot`/innerWidth 是否回到 1244（dpr 2.25 × 1244 = 2800）。
 2. 退回过程中是否出现 `forced fullscreen rect: 2800x1840`（F-2 生效）与 `1300002` 计数（应 ≤1）。
 3. 若仍有超界且**比例恒定**（非整数倍关系）⇒ R-E 未闭合，按 §36.3 兜底 1/2；若按绝对 px 偏移 ⇒ 需按 R-C 判据抓 `setBounds requested=` 再启用单位换算。
+
+## 38. 设置页改版：旧功能 / Pandoc 独立分区 + 隐藏系统状态栏开关（rev234）
+
+### 38.1 渲染层（`scripts/patches/touch-mode.js`，补丁 rev 233 → 234）
+
+- 新增 `collapsibleGroup(heading, desc)`：标题行 + 折叠箭头，**默认收起**，点击展开；返回 body 列表，
+  与既有的 `itemEl/newGroup` 行构造器兼容。
+- **旧功能（Legacy）**：新的折叠分区，收纳旧方案开关。首项从「常规」迁移过来：
+  「视频使用原生覆盖层（旧方案）」（默认关，仍是 opt-in）。
+- **Pandoc**：从「显示高级信息」门控里独立出来，改为自己的折叠分区（默认收起），内容不变：
+  版本/状态/位置复制/宿主/外部路径/自检。「诊断」「日志」仍在「显示高级信息」之下。
+- **隐藏系统状态栏**（常规分区，默认关）：默认行为改为**触摸全屏也显示系统状态栏**（内容仍
+  edge-to-edge，渲染层按发布的 `insets` 避让）；开启后只在「触摸全屏」和「窗口全屏
+  （FULL_SCREEN / MAXIMIZE）」隐藏状态栏，浮窗不受影响。
+  偏好写入 `ohsidian-ui-prefs.json` 的 `hideSystemBar`，与 ArkTS 共享。
+
+### 38.2 ArkTS 侧（`WebAbility.ets`）
+
+- `OhsidianUiPrefs` 增加 `hideSystemBar`；`ohsidianReadUiPrefs()` 读取该字段。
+- 状态栏改为**独立闩锁** `ohsidianStatusBarApplied` + `ohsidianApplyStatusBar(win, status, inWindowForm)`：
+  `hide = hideSystemBar && (触摸形态 | 窗口形态的 FULL_SCREEN/MAXIMIZE)`。此前状态栏与装饰混在同一个
+  `decorKey` 里（且触摸全屏恒隐藏）。
+- 新增 `ohsidianCheckUiPrefs(win)`：轮询 tick 对比 `ohsidian-ui-prefs.json` 的 mtime，变化时复位
+  装饰/状态栏/标题栏闩锁并 re-apply —— 设置页开关**数秒内生效**（此前这类偏好要重启）。
+- 闩锁在舞台重建 / 监听器卸载 / PC 模式切换 / stage 销毁处一并复位。
+
+### 38.3 校验与产物
+
+- `verify-asar.cjs`：`app settings sections are native rows` 断言更新为折叠分区结构，新增
+  `app status bar switch present`；补丁 rev 标记 234。
+- asar 已 `--repatch` 并通过 `verify-asar`（SYNTAX OK | all markers present）；HAP 已构建并安装，
+  安装后屏幕锁定未运行。

@@ -49,6 +49,8 @@ interface SecondInstancePayload {
 interface OhsidianUiPrefs {
   drawsFrame: boolean;
   keepButtons: boolean;
+  // Round-8: renderer switch "隐藏系统状态栏" (default OFF = bar visible).
+  hideSystemBar: boolean;
 }
 
 interface OhsidianVaultRecord {
@@ -120,6 +122,9 @@ export class WebAbility extends WebBaseAbility {
   // content is ~18% too large). Track the density and re-feed the engine.
   private ohsidianLastDensity: number = 0;
   private ohsidianDensityTimer: number = -1;
+  // Round-8: ui-prefs mtime, so a renderer switch (隐藏系统状态栏 / 边框样式 / 系统
+  // 窗口按钮) is picked up within one poll tick instead of on the next launch.
+  private ohsidianPrefsMtime: number = -1;
   private ohsidianReconcileTimer: number = -1;
   private ohsidianKeyboardCss: number = 0;
   private ohsidianLastPushedKey: string = '';
@@ -220,6 +225,7 @@ export class WebAbility extends WebBaseAbility {
     // A rebuilt stage starts with no applied layout state (main Round 154).
     this.ohsidianLayoutFullscreenApplied = undefined;
     this.ohsidianDecorApplied = undefined;
+    this.ohsidianStatusBarApplied = '';
     if (this.ohsidianReconcileTimer !== -1) {
       clearTimeout(this.ohsidianReconcileTimer);
       this.ohsidianReconcileTimer = -1;
@@ -597,6 +603,7 @@ export class WebAbility extends WebBaseAbility {
             // value looks equal (the form factor itself just changed).
             this.ohsidianLayoutFullscreenApplied = undefined;
             this.ohsidianDecorApplied = undefined;
+            this.ohsidianStatusBarApplied = '';
             this.ohsidianApplyWindowMode(pcWindow);
             this.ohsidianScheduleViewportReconcile(pcWindow);
             LogUtil.info(TAG, '[OHSidian] window shape machine: ' + this.ohsidianShape.snapshot());
@@ -668,6 +675,7 @@ export class WebAbility extends WebBaseAbility {
     }
     this.ohsidianLayoutFullscreenApplied = undefined;
     this.ohsidianDecorApplied = undefined;
+    this.ohsidianStatusBarApplied = '';
     this.ohsidianCaptionApplied = false;
     this.ohsidianDecorVisibleLast = undefined;
     this.ohsidianDecorPublished = 'none';
@@ -812,7 +820,7 @@ export class WebAbility extends WebBaseAbility {
   // One JSON read per publish/apply instead of one per consumer: the frame
   // style + button preference live in the same small prefs file.
   private ohsidianReadUiPrefs(): OhsidianUiPrefs {
-    const prefs: OhsidianUiPrefs = { drawsFrame: false, keepButtons: false };
+    const prefs: OhsidianUiPrefs = { drawsFrame: false, keepButtons: false, hideSystemBar: false };
     try {
       const p: string = this.context.getApplicationContext().filesDir + "/ohsidian-ui-prefs.json";
       if (!fileIo.accessSync(p)) {
@@ -822,6 +830,7 @@ export class WebAbility extends WebBaseAbility {
       const style: string = cfg["frameStyle"] as string;
       prefs.drawsFrame = style === 'hidden' || style === 'custom';
       prefs.keepButtons = cfg["keepSystemTitleButtons"] === true;
+      prefs.hideSystemBar = cfg["hideSystemBar"] === true;
       return prefs;
     } catch (prefsException) {
       return prefs;
@@ -885,6 +894,7 @@ export class WebAbility extends WebBaseAbility {
         // (自由多窗 closes after the window already reached display size), so
         // it gets its own check outside the change detection below.
         this.ohsidianCheckDensity(frameWindow);
+        this.ohsidianCheckUiPrefs(frameWindow);
         const st = frameWindow.getWindowStatus();
         const p = frameWindow.getWindowProperties();
         const w = p.windowRect.width;
@@ -982,6 +992,7 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianApplyCaption(win: window.Window, status: number, pcMode: boolean, freeForm: boolean,
     inWindowForm: boolean, layoutFullscreen: boolean): void {
     let decor: string = 'none';
+    this.ohsidianApplyStatusBar(win, status, inWindowForm);
     try {
       if (inWindowForm) {
         const rect: window.Rect = win.getWindowProperties().windowRect;
@@ -1010,6 +1021,30 @@ export class WebAbility extends WebBaseAbility {
     this.ohsidianDecorPublished = decor;
   }
 
+  // Round-8: the system status bar is its own latched decision. Default is
+  // VISIBLE in every shape (the renderer switch "隐藏系统状态栏" is opt-in);
+  // when enabled it hides in touch fullscreen and in window-mode fullscreen
+  // (FULL_SCREEN / MAXIMIZE), never in a floating window.
+  private ohsidianStatusBarApplied: string = '';
+  private ohsidianApplyStatusBar(win: window.Window, status: number, inWindowForm: boolean): void {
+    try {
+      const hidePref: boolean = this.ohsidianReadUiPrefs().hideSystemBar;
+      const fullscreenShape: boolean = inWindowForm
+        ? (status === window.WindowStatusType.FULL_SCREEN ||
+          status === window.WindowStatusType.MAXIMIZE)
+        : true;
+      const hide: boolean = hidePref && fullscreenShape;
+      const key: string = hide ? 'bar:hidden' : 'bar:shown';
+      if (this.ohsidianStatusBarApplied === key) {
+        return;
+      }
+      win.setSpecificSystemBarEnabled('status', !hide);
+      this.ohsidianStatusBarApplied = key;
+    } catch (barException) {
+      LogUtil.warn(TAG, 'status bar toggle failed: ' + JSON.stringify(barException));
+    }
+  }
+
   // Caption hidden + system bar + buttons + drag/resize capability, value-
   // latched (round-4 audit §4.2). Device note: setWindowTitleMoveEnabled
   // ALWAYS rejects with 801 on this tablet, so each setter gets its own
@@ -1020,9 +1055,8 @@ export class WebAbility extends WebBaseAbility {
     if (this.ohsidianDecorApplied === decorKey) {
       return;
     }
-    const names: Array<string> = ['systemBar', 'decorVisible', 'titleButtons', 'titleMove', 'resizeByDrag'];
+    const names: Array<string> = ['decorVisible', 'titleButtons', 'titleMove', 'resizeByDrag'];
     const calls: Array<() => void> = [
-      (): void => { win.setSpecificSystemBarEnabled('status', !layoutFullscreen); },
       (): void => { win.setWindowDecorVisible(false); this.ohsidianDecorVisibleLast = false; },
       (): void => { win.setWindowTitleButtonVisible(keepButtons, keepButtons, keepButtons); },
       (): void => { win.setWindowTitleMoveEnabled(true); },
@@ -2157,6 +2191,37 @@ export class WebAbility extends WebBaseAbility {
     }, 450);
   }
 
+  // Round-8: ohsidian-ui-prefs.json is written by the renderer settings page.
+  // A change must not wait for the next launch: reset the decor/status-bar
+  // latches and re-apply the window mode once the file moves.
+  private ohsidianCheckUiPrefs(win: window.Window): void {
+    try {
+      const p: string = this.context.getApplicationContext().filesDir + "/ohsidian-ui-prefs.json";
+      if (!fileIo.accessSync(p)) {
+        return;
+      }
+      const stat = fileIo.statSync(p);
+      const mtime: number = stat.mtime;
+      if (mtime === this.ohsidianPrefsMtime) {
+        return;
+      }
+      const first: boolean = this.ohsidianPrefsMtime === -1;
+      this.ohsidianPrefsMtime = mtime;
+      if (first) {
+        return;
+      }
+      LogUtil.info(TAG, '[OHSidian] ui-prefs changed, re-applying the window mode');
+      this.ohsidianDecorApplied = undefined;
+      this.ohsidianStatusBarApplied = '';
+      this.ohsidianCaptionApplied = false;
+      this.ohsidianDecorVisibleLast = undefined;
+      this.ohsidianApplyWindowMode(win);
+      this.ohsidianSchedulePublishMode(win);
+    } catch (prefsException) {
+      // statSync on a file that is being renamed: retry on the next tick.
+    }
+  }
+
   // main 2.3.0 BUG-003: the engine sizes its BrowserWindow from
   // <filesDir>/<vaultId>.json (CSS/DIP bounds). A remembered free-window rect
   // makes a touch-fullscreen launch create a small surface in the corner - the
@@ -2358,6 +2423,7 @@ export class WebAbility extends WebBaseAbility {
     this.ohsidianWindow = undefined;
     // A different window instance owns these latches now.
     this.ohsidianDecorApplied = undefined;
+    this.ohsidianStatusBarApplied = '';
   }
 
   // Trailing debounce for geometry-driven publishes: a window drag fires
