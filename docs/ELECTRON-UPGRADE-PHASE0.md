@@ -1004,3 +1004,26 @@ HarmonyOS 平板的「自由多窗」可以在该开关**关闭**的情况下把
 1. 退出后做一次 `setWindowLayoutFullScreen(false→true)` 强制布局往返，使引擎在正确密度下处理一次完整窗口变更；
 2. 在 ArkUI 侧强制 NodeContent 重新布局（会重建 surface，可能可见闪烁）；
 3. 按 `d_old/d_new` 比例补偿推送 px（引擎按旧密度换算，补偿后 DIP 正确），属最后手段。
+
+## 37. 第六轮定谳报告（退回全屏错位，对象 cacfb673）的核验与修复
+
+报告针对 `cacfb673`（形态机移植提交，**早于** §36 的密度对账）。逐条核验与处理：
+
+| # | 报告主张 | 核验 | 处理 |
+|---|---|---|---|
+| R-A | 事件值只在 `ohsidianApplyWindowMode` 顶部用一次，五个下游执行体（视口/钳制/强制/发布）各自实时重读 `getWindowStatus()` | **属实**（代码逐行确认） | **已修**：`ohsidianInWindowForm(status = -1)` 改为纯函数（传事件值即不读实时值）；`ohsidianComputeViewportBound`/`ohsidianPushWindowSize`/`ohsidianClampWindowToWorkArea`/`ohsidianForceFullscreenWindow`/`ohsidianPublishSystemMode` 全部接收 status；`ohsidianApplyWindowMode` 把事件状态传给全部五处。轮询/几何事件/对账路径传 -1（读实时值），语义不变 |
+| R-D | 强制回全屏的时机反转：FLOATING 中间态被实时门跳过、FULL_SCREEN 时又必被 WMS 拒 | **属实** | **已修**：`forceFullscreenWindow` 的门改用**事件口径**。返回方向（事件=FULL_SCREEN/MAXIMIZE，实时仍 FLOATING）现在会立刻在“唯一可 resize 的窗口期”尝试 `resize+move`；保留「矩形已覆盖屏幕则跳过」与 1300002 单次重试 |
+| R-C | 引擎自算矩形（DIP 口径）在中间态穿透桥守卫并落到真实窗口 | **本场景已排除**：16MB 真机捕获（20:37 会话）中 `setBounds requested=`/`setWindowLimits` **一条都没有**——按报告 §7-1 判据即 R-C 不成立；报告依据的是 main 分支旧引擎的 Round-106 实测 | 未改单位换算（盲目按 DIP×密度 换算会破坏当前已正常的自由窗恢复路径）。桥守卫保持「FULL_SCREEN/MAXIMIZE 不执行 move/resize」。若后续日志出现 setBounds 落到错矩形，再按 §37.2 的判据启用换算 |
+| R-B | 形态机的 `publish` 无消费点；一轮往返模式文件翻转两次并触发两次整页 reload | **属实**（架构层面） | **暂缓**：把发布接回形态机（main LAYER-3）会让自由多窗内发布 `touch`（main 行为），即回到“浮窗用触摸布局、无自带标题栏”——与本轮刚验收通过的“浮窗桌面布局 + 系统标题栏”相反。§36 的密度对账已把 reload 时刻的视口测量修正（reconcile 在 ~450ms，而 renderer 的 reload 合并窗 ≥2000ms）。若修完仍有 reload 引起的残留，再启用“返回方向以形态机为准”的冻结 |
+| R-E | DPI 档恢复未闭环 | 已在 §36 实测确认为**本场景实际根因**并修复 | 已修 |
+
+### 37.1 本轮真机状态
+
+- 构建 2030055（含 §36 密度对账 + §37 的 F-1/F-2）已安装；安装后屏幕锁定，**尚未运行**。
+- 用户上一轮反馈（未含本节修复）：进入自由多窗正常；退回全屏内容超界（§36 已定位为引擎缩放因子滞留 1.9125）。
+
+### 37.2 待实机核定项
+
+1. 退回全屏后：`[OHSidian] display density changed` + `density reconciled` 是否出现；渲染层 `InkUI boot`/innerWidth 是否回到 1244（dpr 2.25 × 1244 = 2800）。
+2. 退回过程中是否出现 `forced fullscreen rect: 2800x1840`（F-2 生效）与 `1300002` 计数（应 ≤1）。
+3. 若仍有超界且**比例恒定**（非整数倍关系）⇒ R-E 未闭合，按 §36.3 兜底 1/2；若按绝对 px 偏移 ⇒ 需按 R-C 判据抓 `setBounds requested=` 再启用单位换算。

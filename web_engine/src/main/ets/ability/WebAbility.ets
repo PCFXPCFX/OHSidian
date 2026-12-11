@@ -962,12 +962,12 @@ export class WebAbility extends WebBaseAbility {
       // while the window is still FLOATING/MAXIMIZE - the only states in which
       // the WMS honours resize() - instead of only after FULL_SCREEN.
       if (inWindowForm) {
-        this.ohsidianClampWindowToWorkArea(frameWindow);
+        this.ohsidianClampWindowToWorkArea(frameWindow, status);
       } else if (touchDevice) {
-        this.ohsidianForceFullscreenWindow(frameWindow);
+        this.ohsidianForceFullscreenWindow(frameWindow, status);
       }
-      this.ohsidianPublishSystemMode(frameWindow);
-      this.ohsidianPushWindowSize(frameWindow);
+      this.ohsidianPublishSystemMode(frameWindow, status);
+      this.ohsidianPushWindowSize(frameWindow, false, status);
     } catch (windowModeException) {
       LogUtil.warn(TAG, 'apply window mode failed: ' + JSON.stringify(windowModeException));
     }
@@ -1971,9 +1971,15 @@ export class WebAbility extends WebBaseAbility {
   // constructs a WindowSizeChangeEvent, so Chromium keeps laying out the old
   // viewport after a fullscreen <-> free-window switch (the white band on the
   // right/bottom, and the stretched page on the way back).
-  private ohsidianPushWindowSize(frameWindow: window.Window, force: boolean = false): void {
+  // Round-8 (sixth report R-A/F-1): status is the EVENT status when the caller
+  // has one. Every downstream decision must use the same status the shape
+  // machine used, never a fresh live read - the mid-transition live value is
+  // what pushed a free-window drawableRect viewport during the
+  // return-to-fullscreen animation.
+  private ohsidianPushWindowSize(frameWindow: window.Window, force: boolean = false,
+    status: number = -1): void {
     try {
-      const bound: WindowBound = this.ohsidianComputeViewportBound(frameWindow.getWindowProperties());
+      const bound: WindowBound = this.ohsidianComputeViewportBound(frameWindow.getWindowProperties(), status);
       const key: string = bound.left + ',' + bound.top + ',' + bound.width + ',' + bound.height;
       const now: number = Date.now();
       if (!force && key === this.ohsidianLastPushedKey &&
@@ -1993,8 +1999,8 @@ export class WebAbility extends WebBaseAbility {
   // the full windowRect; a window-form window (PC mode, or a live
   // FLOATING/SPLIT window - 自由多窗 keeps the pcmode switch OFF) uses
   // drawableRect so the caption strip is carved out of the viewport.
-  private ohsidianComputeViewportBound(prop: window.WindowProperties): WindowBound {
-    if (!this.ohsidianInWindowForm()) {
+  private ohsidianComputeViewportBound(prop: window.WindowProperties, status: number = -1): WindowBound {
+    if (!this.ohsidianInWindowForm(status)) {
       return {
         left: prop.windowRect.left,
         top: prop.windowRect.top,
@@ -2094,9 +2100,15 @@ export class WebAbility extends WebBaseAbility {
 
   // main inWindowForm(): every geometry/decor decision gates on this - PC mode
   // OR a live free window. Its complement is the touch regime.
-  private ohsidianInWindowForm(winObj?: window.Window): boolean {
-    return this.ohsidianPcMode() ||
-      this.ohsidianStatusIsFreeWindow(this.ohsidianWindowStatusType(winObj));
+  // With an explicit status (an event value, or -1 for "read live") the answer
+  // is PURE - no getWindowStatus() call - so a mid-transition window is judged
+  // by the event, not by the animation (main invariant I2).
+  private ohsidianInWindowForm(status: number = -1): boolean {
+    if (this.ohsidianPcMode()) {
+      return true;
+    }
+    const st: number = status >= 0 ? status : this.ohsidianWindowStatusType(this.ohsidianWindow);
+    return this.ohsidianStatusIsFreeWindow(st);
   }
 
   private ohsidianDensityPixels(): number {
@@ -2224,11 +2236,11 @@ export class WebAbility extends WebBaseAbility {
   // Only a FLOATING/SPLIT window on the PRIMARY display is corrected: a window on
   // an external monitor legitimately sits outside the primary display, and
   // clamping it there dragged it back to the tablet/PC screen on every event.
-  private ohsidianClampWindowToWorkArea(winObj: window.Window): void {
+  private ohsidianClampWindowToWorkArea(winObj: window.Window, status: number = -1): void {
     // main clampWindowToWorkArea gate: only the TOUCH regime is exempt. The
     // old gate was the pcmode switch alone, so a live free window in 自由多窗
     // (switch OFF) could hang off the display with nothing pulling it back.
-    if (!this.ohsidianInWindowForm(winObj)) {
+    if (!this.ohsidianInWindowForm(status)) {
       return;
     }
     try {
@@ -2267,11 +2279,15 @@ export class WebAbility extends WebBaseAbility {
 
   // main 2.3.0: maximize(ENTER_IMMERSIVE) is not reliable on API 24 tablets -
   // it can stop at a smaller rect than the display. Force the display rect.
-  private ohsidianForceFullscreenWindow(winObj: window.Window): void {
+  // Round-8 (sixth report R-D/F-2): the gate uses the EVENT status, so a
+  // FULL_SCREEN/MAXIMIZE event that arrives while the live value is still
+  // FLOATING still attempts the correction - that live FLOATING state is the
+  // only one in which the WMS honours resize().
+  private ohsidianForceFullscreenWindow(winObj: window.Window, status: number = -1): void {
     // main forceFullscreenWindow: the display-rect correction belongs to the
     // TOUCH regime only. On a window-form window it would override the
     // remembered floating rect (round 102 "flashes full-size, then returns").
-    if (this.ohsidianInWindowForm(winObj)) {
+    if (this.ohsidianInWindowForm(status)) {
       return;
     }
     if (deviceInfo.deviceType !== 'tablet' && deviceInfo.deviceType !== 'phone') {
@@ -2313,7 +2329,7 @@ export class WebAbility extends WebBaseAbility {
     this.ohsidianFullscreenRetryCount++;
     this.ohsidianFullscreenRetryTimer = setTimeout(() => {
       this.ohsidianFullscreenRetryTimer = -1;
-      if (this.ohsidianInWindowForm(winObj)) {
+      if (this.ohsidianInWindowForm()) {
         // The user is back in window mode (or a free window) - the display
         // rect would be wrong.
         return;
@@ -2356,7 +2372,7 @@ export class WebAbility extends WebBaseAbility {
     }, delay);
   }
 
-  private ohsidianPublishSystemMode(frameWindow?: window.Window): void {
+  private ohsidianPublishSystemMode(frameWindow?: window.Window, status: number = -1): void {
     try {
       const filePath: string = this.ohsidianModePath();
       let raw: string = '';
@@ -2380,7 +2396,7 @@ export class WebAbility extends WebBaseAbility {
       // 'touch' and the renderer kept the touch layout inside a floating
       // window. Non-tablet/phone devices publish desktop.
       const touchDevice: boolean = deviceInfo.deviceType === 'tablet' || deviceInfo.deviceType === 'phone';
-      const touchLayout: boolean = touchDevice && !this.ohsidianInWindowForm(frameWindow);
+      const touchLayout: boolean = touchDevice && !this.ohsidianInWindowForm(status);
       // Insets only apply while layout-fullscreen is wanted (the content
       // extends under the system bars); a window-form window never does.
       const layoutFullscreen: boolean = touchLayout;
@@ -2629,7 +2645,7 @@ export class WebAbility extends WebBaseAbility {
     // and set the decor a second time).
     this.ohsidianPublishSystemMode(windowClass);
 
-    if (!this.ohsidianInWindowForm(windowClass)) {
+    if (!this.ohsidianInWindowForm()) {
       const prefs: OhsidianUiPrefs = this.ohsidianReadUiPrefs();
       const avoidArea = windowClass.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
       const barHeight: number = avoidArea.topRect.height;
@@ -2649,7 +2665,7 @@ export class WebAbility extends WebBaseAbility {
       LogUtil.info(TAG, 'Avoidarea changes,statusBarHeight:' + barHeight);
       // Live form factor (the PC-mode observer resets the cache), so a session
       // that switches to touch mid-way starts forwarding the inset.
-      if (!this.ohsidianInWindowForm(windowClass)) {
+      if (!this.ohsidianInWindowForm()) {
         const prefs: OhsidianUiPrefs = this.ohsidianReadUiPrefs();
         storage.setOrCreate('statusBarHeight', prefs.drawsFrame ? 0 : barHeight);
         this.displayAdapter?.setStatusBarHeight(barHeight);
