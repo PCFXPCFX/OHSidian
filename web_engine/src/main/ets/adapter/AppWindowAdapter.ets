@@ -643,27 +643,42 @@ export class AppWindowAdapter extends BaseAdapter {
   @LogMethod
   setUseNativeFrame(id: number, useNativeFrame: boolean) {
     const windowClass = this.getWindow(id);
-    // Decor has ONE owner: WebAbility.ohsidianApplyWindowMode(). The renderer
-    // draws Obsidian's own title bar in every shape, so the system caption is
-    // always hidden; the engine only controls the close/min/max trio of a touch
-    // fullscreen window. Two writers (this + ApplyWindowMode) used to flip the
-    // decor back and forth, leaving windows with no title bar at all.
+    // The engine reports "I want a native frame" (window:useNativeFrame). That
+    // request is SUBORDINATE to the user's 窗口边框样式: this used to call
+    // setWindowDecorVisible(false) unconditionally, which erased the system
+    // caption even when the user picked 原生(系统) - the "原生边框会消失" report.
+    // Decor stays single-owned: the decision here mirrors
+    // WebAbility.ohsidianApplyCaption() exactly (same prefs, same predicates),
+    // so the two writers can never fight over it.
     try {
-      windowClass?.setWindowDecorVisible(false);
-      let fullscreen: boolean = true;
+      const appDrawsFrame: boolean = this.userDrawsFrame();
+      const inWindowForm: boolean = this.inWindowForm(windowClass);
+      let fullscreen: boolean = false;
       try {
         fullscreen = windowClass?.getWindowStatus() === window.WindowStatusType.FULL_SCREEN;
       } catch (statusException) {
-        fullscreen = true;
+        fullscreen = false;
       }
-      const keep: boolean = fullscreen && this.keepSystemTitleButtonsPref();
-      windowClass?.setWindowTitleButtonVisible(keep, keep, keep);
-      windowClass?.setWindowTitleMoveEnabled(true);
-      LogUtil.info(TAG, '[OHSidian] setUseNativeFrame=' + useNativeFrame +
-        ' frameStyle=' + (this.userDrawsFrame() ? 'hidden/custom' : 'system') +
-        ' -> decor hidden, buttons=' + keep);
+      if (!appDrawsFrame && inWindowForm) {
+        // 系统边框样式 + 窗口形态：系统标题栏是合法的（拖动/最大化都靠它）。
+        // 文档：setWindowDecorVisible 只在自由窗口状态生效，全屏下系统自行隐藏。
+        windowClass?.setWindowDecorVisible(!fullscreen);
+        const showButtons: boolean = !fullscreen;
+        windowClass?.setWindowTitleButtonVisible(showButtons, showButtons, showButtons);
+        windowClass?.setWindowTitleMoveEnabled(true);
+        LogUtil.info(TAG, '[OHSidian] setUseNativeFrame=' + useNativeFrame +
+          ' frameStyle=system -> decor=' + (!fullscreen) + ', buttons=' + showButtons);
+      } else {
+        const keep: boolean = fullscreen && this.keepSystemTitleButtonsPref();
+        windowClass?.setWindowDecorVisible(false);
+        windowClass?.setWindowTitleButtonVisible(keep, keep, keep);
+        windowClass?.setWindowTitleMoveEnabled(true);
+        LogUtil.info(TAG, '[OHSidian] setUseNativeFrame=' + useNativeFrame +
+          ' frameStyle=' + (appDrawsFrame ? 'hidden/custom' : 'system(fullscreen)') +
+          ' -> decor hidden, buttons=' + keep);
+      }
     } catch (exception) {
-      LogUtil.error(TAG, `Failed to set the visibility of window decor. Cause code: ${exception.code}, message: ${exception.message}`);
+      LogUtil.error(TAG, `Failed to update the window frame. Cause code: ${exception.code}, message: ${exception.message}`);
     }
   }
 

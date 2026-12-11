@@ -133,6 +133,21 @@ export class WebAbilityStage extends AbilityStage {
         ns.JsBindingMethod.bind();
         this.nativeThemeAdapter = Inject.get(NativeThemeAdapter);
         JsBindingUtils.SetContextPaths();
+        // Boot-time theme source: Chromium's prefers-color-scheme (what
+        // Obsidian's 外观=跟随系统 reads) only follows the platform when the
+        // native theme source has been pushed. This used to happen on
+        // onConfigurationUpdate alone, i.e. only AFTER the user toggled the
+        // system theme once.
+        try {
+          const bootColorMode: ConfigurationConstant.ColorMode | undefined =
+            this.context.config.colorMode;
+          if (bootColorMode !== undefined) {
+            this.nativeThemeAdapter?.setSystemNativeTheme(bootColorMode);
+            LogUtil.info(TAG, 'theme source pushed at boot: ' + bootColorMode);
+          }
+        } catch (themeException) {
+          LogUtil.warn(TAG, 'boot theme push failed: ' + JSON.stringify(themeException));
+        }
       }).catch(()=>{
         LogUtil.error(TAG, 'runTaskAsync: import JsBindingMethod failed');
       });

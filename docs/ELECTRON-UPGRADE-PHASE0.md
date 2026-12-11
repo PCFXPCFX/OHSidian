@@ -1149,3 +1149,27 @@ HarmonyOS 平板的「自由多窗」可以在该开关**关闭**的情况下把
 2. 关掉该开关 → 状态栏回归、内容不被底部手势条压住（insets 底部生效）；
 3. 切换「窗口边框样式」→ 窗口形态立即跟随（`decor=system` ↔ `decor=none`）；
 4. 从窗口模式全屏退出到平板默认全屏 → 不应再右/下超出（形态迟滞 + 密度对账 + insets 三者共同作用）。
+
+## 41. 深色模式 / 原生边框 / 状态栏隐藏与配色 / 退出自由多窗无响应（Round-11，含官方文档依据）
+
+### 41.1 官方约束（本轮全部修复的依据）
+
+- 窗口模式文档：**MAXIMIZE 最大化「铺满屏幕但保留 dock、状态栏和标题栏」**；只有 **FULL_SCREEN 全屏**
+  才是「无 dock、标题栏、状态栏」。
+- FAQ：`setWindowSystemBarEnable` / `setSpecificSystemBarEnabled` **只在“全屏主窗口”状态生效**；在分屏、
+  自由悬浮、自由多窗模式下调用**不会立刻生效**。
+- API 文档：`setWindowDecorVisible` **只在自由窗口状态生效**；非自由窗口（含全屏）调用“不报错不生效”。
+- FAQ：状态栏图标**不会自动反色**，必须在背景/深浅色变化时调用
+  `setWindowSystemBarProperties({statusBarColor, statusBarContentColor})`；非全屏场景下系统可能接管。
+
+### 41.2 四项修复
+
+| 问题 | 根因 | 修复 |
+|---|---|---|
+| 外观颜色不跟随系统 | 引擎的 `SetThemeSource`（Chromium native theme，`prefers-color-scheme` 的来源）只在 `onConfigurationUpdate` 里推送，启动时不推 → 要等用户手动切一次系统主题才生效 | `WebAbilityStage.runTaskAsync` 启动时读 `context.config.colorMode` 并 `setSystemNativeTheme()`；日志 `theme source pushed at boot: 0`（0=深色） |
+| 选「原生(系统)边框」后标题栏消失 | `AppWindowAdapter.setUseNativeFrame()` **无条件** `setWindowDecorVisible(false)`，把系统的原生标题栏抹掉；全屏下按文档本就无标题栏 | `setUseNativeFrame` 改为服从 `窗口边框样式`：系统样式 + 窗口形态 → 显示系统标题栏与三键；应用自绘样式 → 保持隐藏。与 `WebAbility.ohsidianApplyCaption` 使用同一套判据，避免双写打架 |
+| 窗口模式全屏无法隐藏状态栏；状态栏图标不配色 | ①MAXIMIZE 按设计保留状态栏，栏显隐 API 在该状态不生效；②从未调用 `setWindowSystemBarProperties` | ①`隐藏系统状态栏` 开启且窗口处于 MAXIMIZE 时，主动 `maximize(ENTER_IMMERSIVE_DISABLE_TITLE_AND_DOCK_HOVER)` 提升为 FULL_SCREEN（3 秒频率保护），随后 `setWindowSystemBarEnable([])` 才生效；②新增 `ohsidianApplySystemBarProperties`：透明状态栏底色 + 按系统深浅色给 `statusBarContentColor`（深色 `#FFFFFFFF` / 浅色 `#FF000000`），随 apply 重申 |
+| 从自由多窗回到默认全屏“没反应” | 退出自由多窗时窗口已铺满屏幕，**没有 status/size 变化**，轮询的变化检测因此不触发 apply | 轮询里增加 `isInFreeWindowMode()` 采样：与缓存不一致即视为形态切换，复位闩锁并 apply + 对账。另加 `freeWindowModeChange` 事件（已在 Round-9）双保险 |
+
+另：标题栏的「整屏无标题栏」判据从“几何铺满”改为 **status === FULL_SCREEN**——否则 MAXIMIZE（按文档应保留
+标题栏）会被误判成无标题栏，正是“原生边框消失”的另一半原因。

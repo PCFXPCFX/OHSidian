@@ -146,6 +146,9 @@ export class WebAbility extends WebBaseAbility {
   // Next moment the bar state may be re-asserted (the WMS re-enables its
   // bars on its own; main uses a 1s watcher for the same reason).
   private ohsidianBarsReassertAt: number = 0;
+  private ohsidianSystemBarColorApplied: string = '';
+  // Timestamp of an in-flight MAXIMIZE -> immersive FULL_SCREEN promotion.
+  private ohsidianImmersiveRequestAt: number = 0;
   private ohsidianReconcileTimer: number = -1;
   private ohsidianKeyboardCss: number = 0;
   private ohsidianLastPushedKey: string = '';
@@ -946,6 +949,27 @@ export class WebAbility extends WebBaseAbility {
         // it gets its own check outside the change detection below.
         this.ohsidianCheckDensity(frameWindow);
         this.ohsidianCheckUiPrefs(frameWindow);
+        // Leaving/entering 自由多窗 can happen with NO status or size change
+        // (the window is already display-sized): detect the mode flip here and
+        // run the form transition, otherwise the app "does not react".
+        if (deviceInfo.sdkApiVersion >= 22) {
+          try {
+            const freeNow: boolean = frameWindow.isInFreeWindowMode();
+            if (freeNow !== this.ohsidianFreeWindowModeCache) {
+              this.ohsidianFreeWindowModeCache = freeNow;
+              LogUtil.info(TAG, '[OHSidian] free window mode (poll): ' + freeNow);
+              this.ohsidianLayoutFullscreenApplied = undefined;
+              this.ohsidianDecorApplied = undefined;
+              this.ohsidianBarsReassertAt = 0;
+              this.ohsidianCaptionApplied = false;
+              this.ohsidianDecorVisibleLast = undefined;
+              this.ohsidianIdleTicks = 0;
+              this.ohsidianApplyWindowMode(frameWindow);
+              this.ohsidianScheduleViewportReconcile(frameWindow);
+            }
+          } catch (freeModePollException) {
+          }
+        }
         // main's 1s bar watcher: the WMS re-shows its bars on its own.
         this.ohsidianApplySystemBars(frameWindow);
         const st = frameWindow.getWindowStatus();
@@ -1030,6 +1054,7 @@ export class WebAbility extends WebBaseAbility {
         }
       }
       this.ohsidianApplyCaption(frameWindow, status, inWindowForm, wantLayoutFullscreen);
+      this.ohsidianApplySystemBarProperties(frameWindow);
       this.ohsidianApplySystemBars(frameWindow);
       // Rect corrections (main): a window-form window must not hang off the
       // display; a touch-regime window must cover it. forceFullscreenWindow
@@ -1066,7 +1091,7 @@ export class WebAbility extends WebBaseAbility {
       if (prefs.drawsFrame) {
         this.ohsidianCaptionApplied = false;
         this.ohsidianHideCaption(win, prefs.keepButtons, layoutFullscreen);
-      } else if (inWindowForm && !this.ohsidianCoversDisplay(this.ohsidianWindowRect(win))) {
+      } else if (inWindowForm && status !== window.WindowStatusType.FULL_SCREEN) {
         if (this.ohsidianEnsureSystemCaption(win)) {
           decor = 'system';
         } else {
@@ -1116,6 +1141,43 @@ export class WebAbility extends WebBaseAbility {
   //                        content avoids the status bar and the pill.
   // Re-asserted on every apply AND by the poll: the WMS re-enables its bars on
   // its own mode transitions, so a latch alone leaves them visible.
+  private ohsidianStatusBarContentColor(): string {
+    // The status bar does NOT invert its icons by itself (Huawei FAQ): the app
+    // must state a content colour that contrasts with what is behind the bar.
+    // The engine content behind the bar is Obsidian's own background, which
+    // follows the system colour mode (Obsidian 外观 = 跟随系统), so the system
+    // mode is the right input.
+    let dark: boolean = false;
+    try {
+      const mode: ConfigurationConstant.ColorMode | undefined =
+        this.context.config.colorMode;
+      dark = mode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    } catch (colorModeException) {
+      dark = false;
+    }
+    return dark ? '#FFFFFFFF' : '#FF000000';
+  }
+
+  // Transparent bar background + contrasted icons, re-asserted like the bars
+  // themselves (the WMS resets bar properties on its own transitions).
+  private ohsidianApplySystemBarProperties(win: window.Window): void {
+    try {
+      const contentColor: string = this.ohsidianStatusBarContentColor();
+      const key: string = 'barColor:' + contentColor;
+      if (this.ohsidianSystemBarColorApplied === key) {
+        return;
+      }
+      const props: window.SystemBarProperties = {
+        statusBarColor: '#00000000',
+        statusBarContentColor: contentColor
+      };
+      win.setWindowSystemBarProperties(props);
+      this.ohsidianSystemBarColorApplied = key;
+    } catch (barColorException) {
+      LogUtil.warn(TAG, 'setWindowSystemBarProperties failed: ' + JSON.stringify(barColorException));
+    }
+  }
+
   private ohsidianApplySystemBars(win: window.Window): void {
     if (deviceInfo.deviceType !== 'tablet' && deviceInfo.deviceType !== 'phone') {
       return;
@@ -1135,6 +1197,22 @@ export class WebAbility extends WebBaseAbility {
       }
       if (this.ohsidianBarsReassertAt > Date.now()) {
         return;
+      }
+      // Official constraint: the bar visibility APIs only take effect while the
+      // window is a FULL_SCREEN main window; a MAXIMIZE window keeps its dock,
+      // status bar AND title bar by design. So "在窗口模式里全屏并隐藏状态栏"
+      // requires the window to BE in FULL_SCREEN: promote a maximized window to
+      // immersive fullscreen once (ENTER_IMMERSIVE hides title + dock hover).
+      if (wantHidden && this.ohsidianWindowStatusType(win) === window.WindowStatusType.MAXIMIZE) {
+        if (this.ohsidianImmersiveRequestAt === 0 || Date.now() - this.ohsidianImmersiveRequestAt > 3000) {
+          this.ohsidianImmersiveRequestAt = Date.now();
+          LogUtil.info(TAG, '[OHSidian] promoting MAXIMIZE -> immersive FULL_SCREEN for bar hiding');
+          win.maximize(window.MaximizePresentation.ENTER_IMMERSIVE_DISABLE_TITLE_AND_DOCK_HOVER)
+            .catch((immersiveError: BusinessError) => {
+              LogUtil.warn(TAG, 'promote to fullscreen failed: ' + JSON.stringify(immersiveError));
+            });
+          return;
+        }
       }
       const names: Array<'status' | 'navigation'> = wantHidden ? [] : ['status', 'navigation'];
       win.setWindowSystemBarEnable(names)
