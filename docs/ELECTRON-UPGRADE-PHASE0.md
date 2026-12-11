@@ -924,3 +924,44 @@ override/fontScale 后模式文件完整性、PC 模式切换。
    顶部空白叠加，回退本项接线并在文档记录；
 3. PC 模式切换后：引擎侧布局跟随（`OnDeviceModeChange` 日志）+ ArkTS 侧 re-apply（`layout fullscreen
    applied` 变化）都应出现。
+
+## 35. 第五轮定谳报告（日志+代码+二进制）的核验与修复：移植 main 形态机
+
+审计对象 `f3cad0c`。核心主张属实：分支此前只用 `window_pcmode_switch_status` 一个设置位判定形态，而
+HarmonyOS 平板的「自由多窗」可以在该开关**关闭**的情况下把窗口变成 FLOATING（main BUG-003 设备实证），
+于是所有几何门都按错误的形态工作。本轮按报告 F-D 把 main 的 `WindowShapeMachine` 原样移植
+（`web_engine/src/main/ets/common/WindowShapeMachine.ets`，纯类无依赖），并按 main 的调用方式接线。
+
+### 35.1 逐条核验
+
+| # | 报告主张 | 核验 | 处理 |
+|---|---|---|---|
+| R1 | 形态信号退化：只读设置位不看窗口状态 | **属实** | 新增 `ohsidianPcMode()` / `ohsidianStatusIsFreeWindow()` / `ohsidianInWindowForm()`（= main `inWindowForm`：PC 模式 **或** 实时 FLOATING/SPLIT）。视口基准、钳制门、布局全屏、标题栏、发布、状态栏副作用全部改用它 |
+| R2 | 强制回全屏只在 FULL_SCREEN 之后调用（WMS 在该状态拒绝 resize）；重试无上限无守卫 | **属实** | 纠正改在触摸形态的任意状态下尝试（窗口仍为 FLOATING/MAXIMIZE 时可生效）；`forceFullscreenWindow` 加 main 的 `inWindowForm()` 守卫；重试封顶 1 次 + 触发时形态守卫（消除 350ms 无限 IPC 循环） |
+| R3 | clamp 被设置位永久旁路 | **属实** | 门改为 `!inWindowForm`，自由多窗浮窗挂出屏幕会被拉回 |
+| R4 | 状态回调里 live 重读状态 | **属实** | `windowStatusChange` 把**事件值**传给 apply（main 不变量 I2），轮询/启动/观察者路径仍读实时值 |
+| R5 | 引擎侧无法在仓库内审计 | 属实 | 无 ArkTS 侧动作；若修复后仍有 ±DPI 档级残留错位，需上游处理 |
+| M2 | `isTouchFormFactorStrict` 每次桥调用一次同步 IPC | 属实 | 有活动窗口时改读共享形态机的 pcMode（无 IPC），无窗口时回退设置读取 |
+| M3 | `setWindowLimits` 单位跨界 | 未处理（P2，与本 bug 无直接关系） | 待单独核验 |
+
+### 35.2 与 main 的两处有意差异
+
+1. **发布 `systemMode` 用实时形态而非形态机的形状值**：main 的转移表里「TOUCH_FULL 收到 FLOATING」
+   形状保持 TOUCH_FULL（视为丢失矩形），会继续发布 `touch`。在开关不翻转的自由多窗里这意味着浮窗内仍是
+   触摸布局（标题栏隐藏、无拖拽面）。本分支对实时自由窗发布 `desktop`，让渲染层显示自带标题栏。
+2. **标题栏策略沿用 main Round 154 / BUG-003**：窗口形态下整屏窗口无标题栏；其余情况尝试显示系统标题栏
+   （平板自由窗强制，PC 模式尊重「窗口边框样式」）。本机 SDK 的 `setWindowDecorVisible` 为同步 `void`，
+   拒绝（801）由同步 try/catch 与 400ms 后的 `getWindowDecorVisible()` 核验兜住，失败则回退
+   `decor='none'`。**此前本分支的政策是"任何形态都隐藏系统标题栏"，本轮改为与 main 一致。**
+
+另：布局全屏现在是**触摸形态的属性**（main 语义），不再要求 status=FULL_SCREEN——被 WMS "顺手最大化"
+的触摸窗口同样沉浸。这与 §31 记录的「MAXIMIZE 按桌面处理」不同，以本轮为准。
+
+### 35.3 真机状态
+
+- 构建 **2030055**（源码 versionCode 同步为 2030055，便于 DevEco 直接部署）已安装；启动时屏幕锁定
+  （10106102），**本轮改动尚未在真机上运行过**。
+- 待验证：`[OHSidian] window shape machine: profile=tablet, pcMode=…, shape=…` 启动日志；进入/退出
+  自由多窗各 5 次，`viewport pushed` 的矩形应等于 `drawableRect`（自由窗）/整窗（触摸）；切换后
+  `window shape … -> …` 日志；自由多窗下标题栏是否可用（`ensureSystemCaption` 日志及是否出现回退）；
+  最大化/最小化在自由多窗下是否生效。

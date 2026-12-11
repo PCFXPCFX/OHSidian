@@ -22,6 +22,7 @@ import { ILogin, ILoginInfo, NewWindowParam, PointCoordinate, WindowBound, Windo
 import LaunchHelper from '../utils/LaunchHelper';
 import { ContextAdapter } from './ContextAdapter';
 import { DeviceInfoAdapter } from "../adapter/DeviceInfoAdapter";
+import { WindowShapeMachine } from '../common/WindowShapeMachine';
 import { NativeThemeAdapter } from './NativeThemeAdapter';
 import { NodeHandleManager } from '../common/NodeHandleManager';
 import { kTitleBarHeightVP, ConfigData } from '../common/Constants';
@@ -341,7 +342,7 @@ export class AppWindowAdapter extends BaseAdapter {
       return;
     }
 
-    if (this.isTouchFormFactorStrict()) {
+    if (this.isTouchRegime(windowClass)) {
       this.abilityManager.getProxy(id)?.updateAvoidAreaStatus(true);
     }
 
@@ -523,16 +524,16 @@ export class AppWindowAdapter extends BaseAdapter {
 
   @LogMethod
   maximize(id: number) {
-    // main Round 111: in the touch form factor the window already IS the
-    // display; the WMS answers "device is not supported" while the promise
-    // still resolves, which made Obsidian persist isMaximized=true.
-    if (this.isTouchFormFactorStrict()) {
-      LogUtil.info(TAG, 'maximize ignored: touch form factor window is already the display');
-      return;
-    }
     let windowClass = this.getWindow(id);
     if (!windowClass) {
       LogUtil.error(TAG, 'Failed to obtain the main window.');
+      return;
+    }
+    // main Round 111 / Round-6: the touch REGIME is "already the display". A
+    // live free window (自由多窗 with the pcmode switch OFF) is a normal
+    // windowed window and its maximize must go through.
+    if (this.isTouchRegime(windowClass)) {
+      LogUtil.info(TAG, 'maximize ignored: touch regime window is already the display');
       return;
     }
 
@@ -576,16 +577,15 @@ export class AppWindowAdapter extends BaseAdapter {
 
   @LogMethod
   minimize(id: number) {
-    // main Round 111: a touch-form-factor window has NO minimised state -
-    // the app is a single full-display window and leaving it goes through the
-    // system (Home/back). The engine minimised it 8ms after startup on device.
-    if (this.isTouchFormFactorStrict()) {
-      LogUtil.warn(TAG, 'minimize ignored: touch form factor window has no minimised state');
-      return;
-    }
     let windowClass = this.getWindow(id);
     if (!windowClass) {
       LogUtil.error(TAG, 'Failed to obtain the main window.');
+      return;
+    }
+    // main Round 111 / Round-6: a touch-REGIME window has no minimised state;
+    // a live free window does.
+    if (this.isTouchRegime(windowClass)) {
+      LogUtil.warn(TAG, 'minimize ignored: touch regime window has no minimised state');
       return;
     }
     windowClass.minimize()
@@ -842,7 +842,7 @@ export class AppWindowAdapter extends BaseAdapter {
     // OHSidian (main Round 111): restore() means "come back from MINIMIZE". On
     // the touch regime a NON-minimized window would be turned back into a
     // floating window while the app is supposed to BE the display.
-    if (this.isTouchFormFactorStrict() && !this.windowIsMinimized(windowClass)) {
+    if (this.isTouchRegime(windowClass) && !this.windowIsMinimized(windowClass)) {
       LogUtil.info(TAG, 'restore ignored: window ' + id + ' is not minimized in the touch regime');
       return;
     }
@@ -1240,8 +1240,10 @@ export class AppWindowAdapter extends BaseAdapter {
 
   // ===== OHSidian parity (main 2.3.0) =====
   // Window-form helpers and window-state bridges the upstream v40 shell
-  // dropped. Rebuilt on the v40 surface (no WindowShapeMachine /
-  // WindowDecorCapability: the live-status predicates replace them).
+  // dropped. Rebuilt on the v40 surface. Round-6: main's WindowShapeMachine is
+  // ported; the live WebAbility binds it, and these predicates read the pc
+  // mode from it (one source, no settings IPC per call) plus the live window
+  // status for the free-window form (see isTouchRegime).
 
   private isFullscreenWindow(windowClass: window.Window | undefined): boolean {
     if (!windowClass) {
@@ -1258,11 +1260,11 @@ export class AppWindowAdapter extends BaseAdapter {
     if (!this.isFullscreenWindow(windowClass)) {
       return false;
     }
-    return this.isTouchFormFactorStrict();
+    return this.isTouchRegime(windowClass);
   }
 
   private touchWindowAlreadyDisplay(windowClass: window.Window | undefined): boolean {
-    if (!windowClass || !this.isTouchFormFactorStrict()) {
+    if (!windowClass || !this.isTouchRegime(windowClass)) {
       return false;
     }
     try {
@@ -1293,6 +1295,13 @@ export class AppWindowAdapter extends BaseAdapter {
     if (deviceInfo.deviceType !== 'tablet') {
       return false;
     }
+    // Round-6: the live WebAbility publishes its resolved pc mode through the
+    // shared shape machine - one source, no settings IPC per bridge call. The
+    // settings read below is the fallback before any window has bound.
+    const shared: WindowShapeMachine | null = WindowShapeMachine.sharedMachine();
+    if (shared !== null) {
+      return !shared.isPcMode();
+    }
     try {
       const ctx = this.ctxAdapter.getActiveContext() || this.ctxAdapter.getContext();
       // Round-5 F6: same key, same default, same predicate as WebAbility
@@ -1308,6 +1317,29 @@ export class AppWindowAdapter extends BaseAdapter {
         JSON.stringify(exception));
       return false;
     }
+  }
+
+  // main inWindowForm() for the adapter side: PC mode OR a live free window.
+  private inWindowForm(windowClass: window.Window | undefined): boolean {
+    if (this.isTabletPcMode()) {
+      return true;
+    }
+    if (!windowClass) {
+      return false;
+    }
+    try {
+      const st: number = windowClass.getWindowStatus() as number;
+      return st === window.WindowStatusType.FLOATING || st === window.WindowStatusType.SPLIT_SCREEN;
+    } catch (exception) {
+      return false;
+    }
+  }
+
+  // The touch regime: touch tablet AND not a live free window. Touch-regime
+  // only actions (ignore maximize/minimize/restore) gate on this, so a
+  // 自由多窗 floating window keeps its pcmode switch OFF and still gets them.
+  private isTouchRegime(windowClass: window.Window | undefined): boolean {
+    return this.isTouchFormFactorStrict() && !this.inWindowForm(windowClass);
   }
 
   private getDisplayDensity(): number {

@@ -34,6 +34,7 @@ import wantConstant from '@ohos.ability.wantConstant';
 import lazy { DragDropAdapter } from '../adapter/DragDropAdapter';
 import { RunningLockAdapter } from '../adapter/RunningLockAdapter';
 import { DeviceInfoAdapter } from '../adapter/DeviceInfoAdapter';
+import { WindowShapeMachine } from '../common/WindowShapeMachine';
 
 const TAG: string = 'WebAbility';
 
@@ -95,6 +96,23 @@ export class WebAbility extends WebBaseAbility {
   // Round-4 audit §4.1: getSystemFontList() is a synchronous full-table IPC;
   // gate the "did the font list change" probe to once per minute.
   private ohsidianFontCheckAt: number = 0;
+  // Round-6 (fifth root-cause report R1/R2/R4): main's WindowShapeMachine,
+  // ported verbatim. The rebase derived the form factor from the pcmode
+  // SETTING alone, but HarmonyOS tablets expose 自由多窗 with that switch OFF
+  // - so the live window status is the second signal (main
+  // freeWindowForm()/inWindowForm()), and transitions keep the "where did the
+  // window come from" memory the setting cannot provide.
+  private ohsidianShape: WindowShapeMachine = new WindowShapeMachine(deviceInfo.deviceType);
+  // main Round 153: ONE delayed retry after WMS rejects the touch rect
+  // correction (the old retry had no cap and no form guard - a permanent
+  // 350ms IPC loop while the window sat in FULL_SCREEN).
+  private ohsidianFullscreenRetryCount: number = 0;
+  // main Round 154/BUG-003: the system caption is applied once per caption
+  // state; a tablet that answers 801 keeps decor='none' and the renderer's own
+  // title bar stays the drag surface.
+  private ohsidianCaptionApplied: boolean = false;
+  private ohsidianDecorVisibleLast: boolean | undefined = undefined;
+  private ohsidianDecorPublished: string = 'none';
   private ohsidianReconcileTimer: number = -1;
   private ohsidianKeyboardCss: number = 0;
   private ohsidianLastPushedKey: string = '';
@@ -246,12 +264,28 @@ export class WebAbility extends WebBaseAbility {
       try {
         data.on('windowStatusChange', (status) => {
           this.nativeContext.OnWindowStatusChange(this.xcomponentId, status);
+          // Round-6 (main layer 2, invariant I2): the event value plus the
+          // tracked shape decide the transition; nothing re-reads
+          // getWindowStatus() here - that live read is what made "maximize"
+          // look like "the device became a phone".
+          const shapeResult = this.ohsidianShape.onStatus(WindowShapeMachine.fromWindowStatus(status));
+          if (shapeResult.shapeChanged || shapeResult.correctTouchFullscreen) {
+            LogUtil.info(TAG, '[OHSidian] window shape ' + shapeResult.previous + ' -> ' +
+              shapeResult.current + ' (' + shapeResult.note + '), ' + this.ohsidianShape.snapshot());
+          }
           if (status !== window.WindowStatusType.MINIMIZE) {
             // The shape may have changed (fullscreen <-> free window). Re-apply
             // the form factor now and reconcile the viewport once the WMS
-            // animation settles (main Round 88/Round 154).
-            this.ohsidianApplyWindowMode(data);
+            // animation settles (main Round 88/Round 154). The EVENT value is
+            // the authority for this pass.
+            this.ohsidianApplyWindowMode(data, status as number);
             this.ohsidianScheduleViewportReconcile(data);
+          }
+          // main Round 153 self-heal edge: a touch-regime window that reports
+          // FLOATING/MAXIMIZE lost its display rect (or the WMS auto-filled
+          // it) - re-assert it while the window still honours resize().
+          if (shapeResult.correctTouchFullscreen) {
+            this.ohsidianForceFullscreenWindow(data);
           }
           if (status === window.WindowStatusType.MINIMIZE || this.deviceModeChangeEvent === undefined) {
             return;
@@ -422,6 +456,16 @@ export class WebAbility extends WebBaseAbility {
       // used a different shape in the same launch.
       const ohsidianTouchTablet: boolean = this.ohsidianIsTouchTablet();
       LogUtil.info(TAG, '[OHSidian] touch-tablet=' + ohsidianTouchTablet + ' (window_pcmode_switch_status)');
+      // Round-6 (main layer 2): adopt the live status WITHOUT treating it as a
+      // transition, feed the resolved pc mode, and let the main window own the
+      // process-wide handle the adapters consult.
+      this.ohsidianFullscreenRetryCount = 0;
+      this.ohsidianShape.seedStatus(this.ohsidianWindowStatusType(window));
+      this.ohsidianShape.setPcMode(this.ohsidianPcMode());
+      if (this.xcomponentId === ConfigData.DEFAULT_WINDOW_ID) {
+        WindowShapeMachine.bind(this.ohsidianShape);
+      }
+      LogUtil.info(TAG, '[OHSidian] window shape machine: ' + this.ohsidianShape.snapshot());
       this.ohsidianApplyWindowMode(window);
       // Deferred startup publishes (documents dir, pandoc dir, sandbox, fonts,
       // style/theme fonts) run once the window is up and the services answer.
@@ -518,6 +562,9 @@ export class WebAbility extends WebBaseAbility {
           // re-apply chain reads ohsidianIsTouchTablet(), and without this it
           // would re-apply the OLD form factor.
           this.ohsidianTouchTabletCache = undefined;
+          this.ohsidianFullscreenRetryCount = 0;
+          // Layer 2 gets the new profile parameter first (main setPcMode).
+          this.ohsidianShape.setPcMode(this.ohsidianPcMode());
           const pcWindow: window.Window | undefined = this.ohsidianWindow;
           if (pcWindow !== undefined) {
             // Layout-fullscreen must be allowed to change even if the latched
@@ -526,6 +573,7 @@ export class WebAbility extends WebBaseAbility {
             this.ohsidianDecorApplied = undefined;
             this.ohsidianApplyWindowMode(pcWindow);
             this.ohsidianScheduleViewportReconcile(pcWindow);
+            LogUtil.info(TAG, '[OHSidian] window shape machine: ' + this.ohsidianShape.snapshot());
           }
         });
         LogUtil.info(TAG, 'register window_pcmode_switch_status,res:' + res + ',xcomponentId:' + this.xcomponentId);
@@ -590,6 +638,10 @@ export class WebAbility extends WebBaseAbility {
     }
     this.ohsidianLayoutFullscreenApplied = undefined;
     this.ohsidianDecorApplied = undefined;
+    this.ohsidianCaptionApplied = false;
+    this.ohsidianDecorVisibleLast = undefined;
+    this.ohsidianDecorPublished = 'none';
+    WindowShapeMachine.unbind(this.ohsidianShape);
     this.ohsidianLastPushedKey = '';
     this.ohsidianLastPushedAt = 0;
     if (CheckEmptyUtils.isEmpty(this.xcomponentId)) {
@@ -831,19 +883,30 @@ export class WebAbility extends WebBaseAbility {
 
   // Single entry point for the window shape: layout-fullscreen, system bars,
   // decor, rect corrections and the published mode file all follow the CURRENT
-  // status + form factor (main 2.3.0 parity, rebuilt on the v40 surface).
-  private ohsidianApplyWindowMode(frameWindow: window.Window): void {
+  // status + form factor (main 2.3.0 parity).
+  //
+  // Round-6 (fifth root-cause report R1/R4): `eventStatus` is the value the
+  // windowStatusChange callback received. The event path passes it so the
+  // shape is never computed from a live re-read that can disagree with the
+  // event mid-transition (main invariant I2); poll/boot/observer paths pass -1
+  // and read the live status. Every decision gates on inWindowForm() = PC mode
+  // OR a live FLOATING/SPLIT window - the pcmode switch alone used to decide,
+  // and 自由多窗 keeps that switch OFF on HarmonyOS tablets.
+  private ohsidianApplyWindowMode(frameWindow: window.Window, eventStatus: number = -1): void {
     try {
       this.ohsidianWindow = frameWindow;
-      const status = frameWindow.getWindowStatus();
-      const fullscreen: boolean = status === window.WindowStatusType.FULL_SCREEN;
-      const touchTablet: boolean = this.ohsidianIsTouchTablet();
-      // Layout fullscreen (content extends under the system bars) is a TOUCH
-      // shape only; a free/maximized window keeps the bars outside its content.
-      // Latched by value (main Round 154): repeated identical calls pollute
-      // Chromium screen-info/DPR after mode switches.
-      const wantLayoutFullscreen: boolean = touchTablet && fullscreen;
-      if (this.ohsidianLayoutFullscreenApplied !== wantLayoutFullscreen) {
+      const liveStatus: number = eventStatus >= 0 ? eventStatus : this.ohsidianWindowStatusType(frameWindow);
+      const status: number = liveStatus >= 0 ? liveStatus : frameWindow.getWindowStatus() as number;
+      const pcMode: boolean = this.ohsidianPcMode();
+      const freeForm: boolean = this.ohsidianStatusIsFreeWindow(status);
+      const inWindowForm: boolean = pcMode || freeForm;
+      const touchDevice: boolean = deviceInfo.deviceType === 'tablet' || deviceInfo.deviceType === 'phone';
+      // main applyLayoutFullscreenForMode: layout fullscreen is a property of
+      // the TOUCH form factor, not of the FULL_SCREEN status - a touch-regime
+      // window the WMS "helpfully" maximized is immersive too, and a live free
+      // window never is. Latched by value (main Round 154).
+      const wantLayoutFullscreen: boolean = touchDevice && !inWindowForm;
+      if (touchDevice && this.ohsidianLayoutFullscreenApplied !== wantLayoutFullscreen) {
         try {
           frameWindow.setWindowLayoutFullScreen(wantLayoutFullscreen)
             .then(() => {
@@ -857,40 +920,126 @@ export class WebAbility extends WebBaseAbility {
           LogUtil.warn(TAG, 'layout fullscreen threw: ' + JSON.stringify(layoutException));
         }
       }
-      // Round-4 audit §4.2: these five setters are value-latched like the
-      // layout call above — identical repeated IPCs cost binder traffic on
-      // every poll reconcile for values that almost never change.
-      // §6-8: reuse ohsidianReadUiPrefs instead of a second file read.
-      const uiPrefs = this.ohsidianReadUiPrefs();
-      const keepButtons: boolean = (touchTablet && fullscreen) ? uiPrefs.keepButtons : false;
-      const decorKey: string = (wantLayoutFullscreen ? '1' : '0') + (keepButtons ? 'K1' : 'K0');
-      if (this.ohsidianDecorApplied !== decorKey) {
-        try {
-          frameWindow.setSpecificSystemBarEnabled('status', !wantLayoutFullscreen);
-          // Decor has ONE owner: this method. The renderer draws Obsidian's own
-          // title bar in every shape, so the system caption stays hidden; the
-          // close/min/max trio only survives when the user asked to keep it in
-          // touch fullscreen. setUseNativeFrame only records the preference.
-          frameWindow.setWindowDecorVisible(false);
-          frameWindow.setWindowTitleButtonVisible(keepButtons, keepButtons, keepButtons);
-          frameWindow.setWindowTitleMoveEnabled(true);
-          frameWindow.setResizeByDragEnabled(!(touchTablet && fullscreen));
-          this.ohsidianDecorApplied = decorKey;
-        } catch (decorException) {
-          LogUtil.warn(TAG, 'decor apply failed: ' + JSON.stringify(decorException));
-        }
-      }
-      // Rect corrections (main 2.3.0 state machine): touch windows must cover
-      // the display; free windows must not hang off it.
-      if (touchTablet && fullscreen) {
-        this.ohsidianForceFullscreenWindow(frameWindow);
-      } else {
+      this.ohsidianApplyCaption(frameWindow, status, pcMode, freeForm, inWindowForm, wantLayoutFullscreen);
+      // Rect corrections (main): a window-form window must not hang off the
+      // display; a touch-regime window must cover it. forceFullscreenWindow
+      // is idempotent (already display-sized returns at once) and is attempted
+      // while the window is still FLOATING/MAXIMIZE - the only states in which
+      // the WMS honours resize() - instead of only after FULL_SCREEN.
+      if (inWindowForm) {
         this.ohsidianClampWindowToWorkArea(frameWindow);
+      } else if (touchDevice) {
+        this.ohsidianForceFullscreenWindow(frameWindow);
       }
       this.ohsidianPublishSystemMode(frameWindow);
       this.ohsidianPushWindowSize(frameWindow);
     } catch (windowModeException) {
       LogUtil.warn(TAG, 'apply window mode failed: ' + JSON.stringify(windowModeException));
+    }
+  }
+
+  // main Round 154 / BUG-003 caption policy. Window form: a whole-display
+  // window is captionless; otherwise the system caption is legitimate UI (it
+  // carries drag + maximize). A tablet free window with the PC switch OFF
+  // forces it even over an app-drawn frame style; PC-mode windows respect the
+  // frame style. A device that rejects the caption (this tablet answers 801)
+  // keeps decor='none' and the renderer's own title bar stays the drag surface.
+  private ohsidianApplyCaption(win: window.Window, status: number, pcMode: boolean, freeForm: boolean,
+    inWindowForm: boolean, layoutFullscreen: boolean): void {
+    let decor: string = 'none';
+    try {
+      if (inWindowForm) {
+        const rect: window.Rect = win.getWindowProperties().windowRect;
+        const disp: display.Display = display.getDefaultDisplaySync();
+        const captionless: boolean = rect.width >= disp.width && rect.height >= disp.height;
+        const forceCaption: boolean = freeForm && !pcMode;
+        const appDrawsFrame: boolean = this.ohsidianReadUiPrefs().drawsFrame;
+        if (!captionless && (!appDrawsFrame || forceCaption) && this.ohsidianEnsureSystemCaption(win)) {
+          decor = 'system';
+        } else {
+          this.ohsidianCaptionApplied = false;
+          this.ohsidianHideCaption(win, false, layoutFullscreen);
+        }
+      } else {
+        // Touch regime: no caption. The close/min/max trio only survives when
+        // the user asked to keep it in touch fullscreen.
+        this.ohsidianCaptionApplied = false;
+        this.ohsidianHideCaption(win, status === window.WindowStatusType.FULL_SCREEN &&
+          this.ohsidianReadUiPrefs().keepButtons, layoutFullscreen);
+      }
+    } catch (decorException) {
+      decor = 'none';
+      this.ohsidianCaptionApplied = false;
+      LogUtil.warn(TAG, 'decor apply failed: ' + JSON.stringify(decorException));
+    }
+    this.ohsidianDecorPublished = decor;
+  }
+
+  // Caption hidden + system bar + buttons + drag/resize capability, value-
+  // latched (round-4 audit §4.2): identical repeated IPCs cost binder traffic.
+  private ohsidianHideCaption(win: window.Window, keepButtons: boolean, layoutFullscreen: boolean): void {
+    const decorKey: string = (layoutFullscreen ? 'L1' : 'L0') + (keepButtons ? 'B1' : 'B0');
+    if (this.ohsidianDecorApplied === decorKey) {
+      return;
+    }
+    try {
+      win.setSpecificSystemBarEnabled('status', !layoutFullscreen);
+      win.setWindowDecorVisible(false);
+      this.ohsidianDecorVisibleLast = false;
+      win.setWindowTitleButtonVisible(keepButtons, keepButtons, keepButtons);
+      win.setWindowTitleMoveEnabled(true);
+      win.setResizeByDragEnabled(!layoutFullscreen);
+      this.ohsidianDecorApplied = decorKey;
+    } catch (decorException) {
+      LogUtil.warn(TAG, 'decor apply failed: ' + JSON.stringify(decorException));
+    }
+  }
+
+  // main ensureSystemCaption: applied once per caption state. Optimistic -
+  // a device rejection arrives asynchronously and then falls back to
+  // decor='none' (the renderer keeps its own title bar).
+  private ohsidianEnsureSystemCaption(win: window.Window): boolean {
+    if (this.ohsidianCaptionApplied) {
+      return true;
+    }
+    try {
+      LogUtil.info(TAG, '[OHSidian] ensureSystemCaption: forcing decor+buttons');
+      // This SDK types the call as `void` (no callback overload), so a device
+      // rejection (this tablet answers 801) cannot be observed from the return
+      // value: verify the decor state once it settles and fall back to
+      // decor='none' (renderer keeps its own title bar) when it did not show.
+      win.setWindowDecorVisible(true);
+      win.setWindowTitleButtonVisible(true, true, true);
+      win.setWindowTitleMoveEnabled(true);
+      win.setResizeByDragEnabled(true);
+      this.ohsidianCaptionApplied = true;
+      this.ohsidianDecorVisibleLast = true;
+      // A later hide must re-assert even if the value key repeats.
+      this.ohsidianDecorApplied = undefined;
+      setTimeout(() => {
+        try {
+          const visibleNow: boolean = win.getWindowDecorVisible();
+          if (!visibleNow && this.ohsidianCaptionApplied) {
+            LogUtil.warn(TAG, 'show system caption failed: decor did not become visible');
+            this.ohsidianCaptionApplied = false;
+            this.ohsidianDecorVisibleLast = undefined;
+            this.ohsidianDecorPublished = 'none';
+            this.ohsidianDecorApplied = undefined;
+            this.ohsidianSchedulePublishMode(win);
+          }
+        } catch (verifyException) {
+        }
+      }, 400);
+      return true;
+    } catch (captionException) {
+      LogUtil.warn(TAG, 'show system caption failed: ' + JSON.stringify(captionException));
+      this.ohsidianCaptionApplied = false;
+      this.ohsidianDecorVisibleLast = undefined;
+      try {
+        win.setWindowDecorVisible(false);
+      } catch (rehideException) {
+      }
+      return false;
     }
   }
 
@@ -1797,11 +1946,12 @@ export class WebAbility extends WebBaseAbility {
     }
   }
 
-  // Touch form factor: the window IS the display, so the viewport is the full
-  // windowRect. Free window: drawableRect (excludes caption/system bars), with a
-  // windowRect fallback while the drawable rect has not been composed yet.
+  // main computeViewportBound: the touch regime (window IS the display) uses
+  // the full windowRect; a window-form window (PC mode, or a live
+  // FLOATING/SPLIT window - 自由多窗 keeps the pcmode switch OFF) uses
+  // drawableRect so the caption strip is carved out of the viewport.
   private ohsidianComputeViewportBound(prop: window.WindowProperties): WindowBound {
-    if (this.ohsidianIsTouchTablet()) {
+    if (!this.ohsidianInWindowForm()) {
       return {
         left: prop.windowRect.left,
         top: prop.windowRect.top,
@@ -1868,6 +2018,42 @@ export class WebAbility extends WebBaseAbility {
       this.ohsidianTouchTabletCache = false;
       return false;
     }
+  }
+
+  // ---- main form predicates (freeWindowForm / inWindowForm) ---------------
+  // PC mode is a tablet whose pcmode switch reads 'true'.
+  private ohsidianPcMode(): boolean {
+    return deviceInfo.deviceType === 'tablet' && !this.ohsidianIsTouchTablet();
+  }
+
+  // Pure status classification: a live FLOATING/SPLIT_SCREEN window is a free
+  // window no matter what the pcmode switch says (main BUG-003: 自由多窗 keeps
+  // the switch OFF on HarmonyOS tablets).
+  private ohsidianStatusIsFreeWindow(status: number): boolean {
+    if (deviceInfo.deviceType !== 'tablet' && deviceInfo.deviceType !== 'phone') {
+      return false;
+    }
+    return status === window.WindowStatusType.FLOATING ||
+      status === window.WindowStatusType.SPLIT_SCREEN;
+  }
+
+  private ohsidianWindowStatusType(winObj: window.Window | undefined): number {
+    const target: window.Window | undefined = winObj === undefined ? this.ohsidianWindow : winObj;
+    if (target === undefined) {
+      return -1;
+    }
+    try {
+      return target.getWindowStatus() as number;
+    } catch (statusException) {
+      return -1;
+    }
+  }
+
+  // main inWindowForm(): every geometry/decor decision gates on this - PC mode
+  // OR a live free window. Its complement is the touch regime.
+  private ohsidianInWindowForm(winObj?: window.Window): boolean {
+    return this.ohsidianPcMode() ||
+      this.ohsidianStatusIsFreeWindow(this.ohsidianWindowStatusType(winObj));
   }
 
   // main 2.3.0 BUG-003: the engine sizes its BrowserWindow from
@@ -1950,7 +2136,10 @@ export class WebAbility extends WebBaseAbility {
   // an external monitor legitimately sits outside the primary display, and
   // clamping it there dragged it back to the tablet/PC screen on every event.
   private ohsidianClampWindowToWorkArea(winObj: window.Window): void {
-    if (this.ohsidianIsTouchTablet()) {
+    // main clampWindowToWorkArea gate: only the TOUCH regime is exempt. The
+    // old gate was the pcmode switch alone, so a live free window in 自由多窗
+    // (switch OFF) could hang off the display with nothing pulling it back.
+    if (!this.ohsidianInWindowForm(winObj)) {
       return;
     }
     try {
@@ -1990,7 +2179,13 @@ export class WebAbility extends WebBaseAbility {
   // main 2.3.0: maximize(ENTER_IMMERSIVE) is not reliable on API 24 tablets -
   // it can stop at a smaller rect than the display. Force the display rect.
   private ohsidianForceFullscreenWindow(winObj: window.Window): void {
-    if (!this.ohsidianIsTouchTablet()) {
+    // main forceFullscreenWindow: the display-rect correction belongs to the
+    // TOUCH regime only. On a window-form window it would override the
+    // remembered floating rect (round 102 "flashes full-size, then returns").
+    if (this.ohsidianInWindowForm(winObj)) {
+      return;
+    }
+    if (deviceInfo.deviceType !== 'tablet' && deviceInfo.deviceType !== 'phone') {
       return;
     }
     try {
@@ -2003,6 +2198,8 @@ export class WebAbility extends WebBaseAbility {
         .then(() => winObj.moveWindowTo(0, 0))
         .then(() => {
           LogUtil.info(TAG, 'forced fullscreen rect: ' + disp.width + 'x' + disp.height);
+          // Correction landed: a later mode switch starts a fresh budget.
+          this.ohsidianFullscreenRetryCount = 0;
           this.ohsidianPushWindowSize(winObj, true);
         })
         .catch((forceError: BusinessError) => {
@@ -2016,12 +2213,23 @@ export class WebAbility extends WebBaseAbility {
     }
   }
 
+  // main Round 153: ONE delayed retry after the WMS rejects the touch rect
+  // correction with 1300002. The old retry had no cap and no form guard: while
+  // the window sat in FULL_SCREEN (where the WMS rejects resize) it re-fired
+  // every 350ms forever.
   private ohsidianScheduleFullscreenRetry(winObj: window.Window): void {
-    if (this.ohsidianFullscreenRetryTimer !== -1) {
+    if (this.ohsidianFullscreenRetryTimer !== -1 || this.ohsidianFullscreenRetryCount >= 1) {
       return;
     }
+    this.ohsidianFullscreenRetryCount++;
     this.ohsidianFullscreenRetryTimer = setTimeout(() => {
       this.ohsidianFullscreenRetryTimer = -1;
+      if (this.ohsidianInWindowForm(winObj)) {
+        // The user is back in window mode (or a free window) - the display
+        // rect would be wrong.
+        return;
+      }
+      LogUtil.info(TAG, 'retrying forced fullscreen rect after 1300002');
       this.ohsidianForceFullscreenWindow(winObj);
     }, 350);
   }
@@ -2077,18 +2285,16 @@ export class WebAbility extends WebBaseAbility {
         cfg = {};
         raw = '';
       }
-      // ONE prefs read for both decor fields (was two full reads).
-      const prefs: OhsidianUiPrefs = this.ohsidianReadUiPrefs();
-      let isFullscreen: boolean = deviceInfo.deviceType === 'tablet';
-      if (frameWindow) {
-        try {
-          isFullscreen = frameWindow.getWindowStatus() === window.WindowStatusType.FULL_SCREEN;
-        } catch (statusException) {
-          isFullscreen = deviceInfo.deviceType === 'tablet';
-        }
-      }
-      const touchTablet: boolean = this.ohsidianIsTouchTablet();
-      const touchLayout: boolean = touchTablet && isFullscreen;
+      // Round-6: the systemMode follows the LIVE form (inWindowForm = PC mode
+      // or a live FLOATING/SPLIT window). The pcmode switch alone used to
+      // decide, so a 自由多窗 window with the switch OFF kept publishing
+      // 'touch' and the renderer kept the touch layout inside a floating
+      // window. Non-tablet/phone devices publish desktop.
+      const touchDevice: boolean = deviceInfo.deviceType === 'tablet' || deviceInfo.deviceType === 'phone';
+      const touchLayout: boolean = touchDevice && !this.ohsidianInWindowForm(frameWindow);
+      // Insets only apply while layout-fullscreen is wanted (the content
+      // extends under the system bars); a window-form window never does.
+      const layoutFullscreen: boolean = touchLayout;
       cfg['systemMode'] = touchLayout ? 'touch' : 'desktop';
       // System font-size scale: the renderer applies it with webFrame zoom.
       try {
@@ -2098,7 +2304,9 @@ export class WebAbility extends WebBaseAbility {
       } catch (fontScaleException) {
         cfg['fontScale'] = 1;
       }
-      const decor: string = touchLayout ? (prefs.drawsFrame ? 'none' : 'system') : 'none';
+      // decor: what the caption policy actually applied (main Round 154:
+      // 'system' tells the renderer to hide its own .titlebar).
+      const decor: string = this.ohsidianDecorPublished;
       cfg['windowDecor'] = decor;
       // Diagnostics: this build has no CUSTOM_SANDBOX ACL, so js runtime is strong.
       cfg['sandbox'] = 'strong';
@@ -2116,7 +2324,7 @@ export class WebAbility extends WebBaseAbility {
           const prop = frameWindow.getWindowProperties();
           const density: number = display.getDefaultDisplaySync().densityPixels;
           if (density > 0) {
-            if (isFullscreen) {
+            if (layoutFullscreen) {
               topInset = avoid.topRect.height / density;
               bottomInset = avoid.bottomRect.height / density;
             }
@@ -2332,7 +2540,7 @@ export class WebAbility extends WebBaseAbility {
     // and set the decor a second time).
     this.ohsidianPublishSystemMode(windowClass);
 
-    if (this.ohsidianIsTouchTablet()) {
+    if (!this.ohsidianInWindowForm(windowClass)) {
       const prefs: OhsidianUiPrefs = this.ohsidianReadUiPrefs();
       const avoidArea = windowClass.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
       const barHeight: number = avoidArea.topRect.height;
@@ -2352,7 +2560,7 @@ export class WebAbility extends WebBaseAbility {
       LogUtil.info(TAG, 'Avoidarea changes,statusBarHeight:' + barHeight);
       // Live form factor (the PC-mode observer resets the cache), so a session
       // that switches to touch mid-way starts forwarding the inset.
-      if (this.ohsidianIsTouchTablet()) {
+      if (!this.ohsidianInWindowForm(windowClass)) {
         const prefs: OhsidianUiPrefs = this.ohsidianReadUiPrefs();
         storage.setOrCreate('statusBarHeight', prefs.drawsFrame ? 0 : barHeight);
         this.displayAdapter?.setStatusBarHeight(barHeight);
