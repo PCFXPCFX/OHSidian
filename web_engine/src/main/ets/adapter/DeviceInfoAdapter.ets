@@ -73,8 +73,24 @@ export class DeviceInfoAdapter {
     return newDeviceMode;
   }
  
-  private updateDeviceMode(newDeviceMode: DeviceMode) : void {
-    if (this.deviceMode === newDeviceMode) {
+  // Round-7: force the engine to re-latch its device mode (and with it the
+  // window scale it derives from the display info). Device log 20:37: the
+  // system lowers the display density to 1.9125 while 自由多窗 is open and
+  // restores 2.25 on exit; the engine kept converting window px with 1.9125
+  // (renderer: 2800 px / 1.9125 = 1465 CSS px instead of 1244 -> the web
+  // contents end up 18% larger than the window).
+  public refreshEngineDeviceMode(context: Context) : void {
+    try {
+      const mode: DeviceMode = this.getDeviceModeFromSystem(context);
+      this.deviceMode = mode;
+      this.nativeContext.UpdateWindowDeviceModeSwitchCB(mode);
+      LogUtil.info(TAG, 'device mode re-pushed to engine: ' + mode);
+    } catch (pushException) {
+      LogUtil.warn(TAG, 'device mode re-push failed: ' + JSON.stringify(pushException));
+    }
+  }
+
+  private updateDeviceMode(newDeviceMode: DeviceMode) : void {    if (this.deviceMode === newDeviceMode) {
       return;
     }
     this.deviceMode = newDeviceMode;

@@ -965,3 +965,42 @@ HarmonyOS 平板的「自由多窗」可以在该开关**关闭**的情况下把
   自由多窗各 5 次，`viewport pushed` 的矩形应等于 `drawableRect`（自由窗）/整窗（触摸）；切换后
   `window shape … -> …` 日志；自由多窗下标题栏是否可用（`ensureSystemCaption` 日志及是否出现回退）；
   最大化/最小化在自由多窗下是否生效。
+
+## 36. 真机回归定位：退出自由多窗后内容超界（显示密度恢复未被引擎跟随）
+
+实测（2030055，MatePad Air + 20:37 会话日志）：
+- 进入自由多窗与启动都已正常；**只有「自由多窗 → 全屏」出现内容超出屏幕**。
+
+### 36.1 取证（WMS/ACE 密度 + 渲染层自报 viewport）
+
+| 时刻 | 场景 | `UpdateViewportConfig` 密度 | 渲染层 `InkUI boot` viewport | dpr | 换算结果 |
+|---|---|---|---|---|---|
+| 20:37:02 | 触摸全屏 | 2.250000 | 1245×818 | 2.25 | 2801px = 窗口宽 ✓ |
+| 20:37:07 | 进入自由多窗 | 2.250000 → **1.912500** | — | — | 窗口 1644×1233 |
+| 20:37:11 | 自由多窗内 | 1.912500 | 860×609 | 1.9125 | 1644px ✓ |
+| 20:37:14.182 | 退出瞬间（窗口已 `[0 0 2800 1840]`） | **1.912500** | — | — | — |
+| 20:37:14.467 | 系统恢复密度 | **2.250000** | — | — | — |
+| 20:37:18.027 | 退出后 | 2.250000 | **1465×963** | 2.25 | **3296px ✗（超出 2800 约 18%）** |
+
+结论：窗口在系统侧是正确的整屏矩形（`UpdateRect newRect=[0 0 2800 1840]`），问题在**引擎的窗口缩放因子**
+滞留在自由多窗的低密度 1.9125——它把 2800px 换算成 1465 CSS px（正解应为 1244），而 `devicePixelRatio`
+已是 2.25，于是内容按 1465 CSS px 布局、按 2.25 光栅化，超出窗口约 18%。退出后我们又推了两次
+2800×1840（14.526 / 14.744）都无效：**引擎不会因尺寸事件重新读取显示密度**。
+
+### 36.2 修复（ArkTS 侧"密度对账"）
+
+- `WebAbility.ohsidianCheckDensity()`：轮询 tick 与每次 apply 时采样
+  `display.getDefaultDisplaySync().densityPixels`，与上次不同即在 450ms 后（等系统值落定）：
+  ① `DeviceInfoAdapter.refreshEngineDeviceMode()` 强制重推 `UpdateWindowDeviceModeSwitchCB`（让引擎重新
+  锁定窗口缩放语义）；② `nativeContext.OnDisplayChangeCallback('change', primaryDisplayId)` 让引擎重新
+  拉取显示信息；③ 强制重推视口（绕过 150ms 同值去重）。
+- 该检查独立于状态/尺寸变化检测：自由多窗关闭时窗口可能已经等于整屏，没有新的尺寸事件。
+- 日志锚点：`[OHSidian] display density changed: <d>` 与 `[OHSidian] density reconciled: settled=…`。
+
+### 36.3 待验证 / 兜底方案
+
+真机验证点：退出后渲染层 `InkUI boot`/`innerWidth` 应为 1244（dpr 2.25 × 1244 = 2800）。若引擎仍不跟随，
+兜底方案（按复杂度排序）：
+1. 退出后做一次 `setWindowLayoutFullScreen(false→true)` 强制布局往返，使引擎在正确密度下处理一次完整窗口变更；
+2. 在 ArkUI 侧强制 NodeContent 重新布局（会重建 surface，可能可见闪烁）；
+3. 按 `d_old/d_new` 比例补偿推送 px（引擎按旧密度换算，补偿后 DIP 正确），属最后手段。

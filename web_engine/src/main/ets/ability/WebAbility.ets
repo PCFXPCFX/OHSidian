@@ -113,6 +113,13 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianCaptionApplied: boolean = false;
   private ohsidianDecorVisibleLast: boolean | undefined = undefined;
   private ohsidianDecorPublished: string = 'none';
+  // Round-7: the system changes the DISPLAY density when 自由多窗 opens/closes
+  // (2.25 <-> 1.9125). Chromium latched the window scale from the display info
+  // it had at that moment and does not follow the restore, so the web contents
+  // keep being laid out for the old density (window fills the display but the
+  // content is ~18% too large). Track the density and re-feed the engine.
+  private ohsidianLastDensity: number = 0;
+  private ohsidianDensityTimer: number = -1;
   private ohsidianReconcileTimer: number = -1;
   private ohsidianKeyboardCss: number = 0;
   private ohsidianLastPushedKey: string = '';
@@ -412,6 +419,25 @@ export class WebAbility extends WebBaseAbility {
       // factor is applied in ohsidianApplyWindowMode() right after loadContent
       // (and re-applied on every shape change), so this block stays empty to
       // avoid one wrong layout + status-bar flash per window.
+
+      // Round-6 fix (boot flash): the renderer reads ohsidian-mode.json the
+      // moment its DOM boots, which is ~1s BEFORE this loadContent callback
+      // runs. If the last session ended in a free window, the file still says
+      // 'desktop' and a touch launch visibly boots in the window layout before
+      // flipping to touch. Seed the shape machine and publish the CURRENT form
+      // here, before the renderer can read anything.
+      try {
+        this.ohsidianFullscreenRetryCount = 0;
+        this.ohsidianShape.seedStatus(this.ohsidianWindowStatusType(data));
+        this.ohsidianShape.setPcMode(this.ohsidianPcMode());
+        if (this.xcomponentId === ConfigData.DEFAULT_WINDOW_ID) {
+          WindowShapeMachine.bind(this.ohsidianShape);
+        }
+        LogUtil.info(TAG, '[OHSidian] window shape machine (pre-load): ' + this.ohsidianShape.snapshot());
+        this.ohsidianPublishSystemMode(data);
+      } catch (prePublishException) {
+        LogUtil.warn(TAG, 'pre-load publish failed: ' + JSON.stringify(prePublishException));
+      }
     });
 
     // Touch form factor: the engine sizes its BrowserWindow from
@@ -636,6 +662,10 @@ export class WebAbility extends WebBaseAbility {
       clearTimeout(this.ohsidianKeyboardTimer);
       this.ohsidianKeyboardTimer = -1;
     }
+    if (this.ohsidianDensityTimer !== -1) {
+      clearTimeout(this.ohsidianDensityTimer);
+      this.ohsidianDensityTimer = -1;
+    }
     this.ohsidianLayoutFullscreenApplied = undefined;
     this.ohsidianDecorApplied = undefined;
     this.ohsidianCaptionApplied = false;
@@ -851,6 +881,10 @@ export class WebAbility extends WebBaseAbility {
         // Hidden window: keep a slow liveness check, no geometry IPC storm.
         delay = 5000;
       } else {
+        // Density can change WITHOUT a status/size change on the WMS side
+        // (自由多窗 closes after the window already reached display size), so
+        // it gets its own check outside the change detection below.
+        this.ohsidianCheckDensity(frameWindow);
         const st = frameWindow.getWindowStatus();
         const p = frameWindow.getWindowProperties();
         const w = p.windowRect.width;
@@ -895,6 +929,7 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianApplyWindowMode(frameWindow: window.Window, eventStatus: number = -1): void {
     try {
       this.ohsidianWindow = frameWindow;
+      this.ohsidianCheckDensity(frameWindow);
       const liveStatus: number = eventStatus >= 0 ? eventStatus : this.ohsidianWindowStatusType(frameWindow);
       const status: number = liveStatus >= 0 ? liveStatus : frameWindow.getWindowStatus() as number;
       const pcMode: boolean = this.ohsidianPcMode();
@@ -976,23 +1011,31 @@ export class WebAbility extends WebBaseAbility {
   }
 
   // Caption hidden + system bar + buttons + drag/resize capability, value-
-  // latched (round-4 audit §4.2): identical repeated IPCs cost binder traffic.
+  // latched (round-4 audit §4.2). Device note: setWindowTitleMoveEnabled
+  // ALWAYS rejects with 801 on this tablet, so each setter gets its own
+  // try/catch and the latch is written regardless - one throw must not turn
+  // every subsequent apply into a full 5-setter re-issue.
   private ohsidianHideCaption(win: window.Window, keepButtons: boolean, layoutFullscreen: boolean): void {
     const decorKey: string = (layoutFullscreen ? 'L1' : 'L0') + (keepButtons ? 'B1' : 'B0');
     if (this.ohsidianDecorApplied === decorKey) {
       return;
     }
-    try {
-      win.setSpecificSystemBarEnabled('status', !layoutFullscreen);
-      win.setWindowDecorVisible(false);
-      this.ohsidianDecorVisibleLast = false;
-      win.setWindowTitleButtonVisible(keepButtons, keepButtons, keepButtons);
-      win.setWindowTitleMoveEnabled(true);
-      win.setResizeByDragEnabled(!layoutFullscreen);
-      this.ohsidianDecorApplied = decorKey;
-    } catch (decorException) {
-      LogUtil.warn(TAG, 'decor apply failed: ' + JSON.stringify(decorException));
+    const names: Array<string> = ['systemBar', 'decorVisible', 'titleButtons', 'titleMove', 'resizeByDrag'];
+    const calls: Array<() => void> = [
+      (): void => { win.setSpecificSystemBarEnabled('status', !layoutFullscreen); },
+      (): void => { win.setWindowDecorVisible(false); this.ohsidianDecorVisibleLast = false; },
+      (): void => { win.setWindowTitleButtonVisible(keepButtons, keepButtons, keepButtons); },
+      (): void => { win.setWindowTitleMoveEnabled(true); },
+      (): void => { win.setResizeByDragEnabled(!layoutFullscreen); }
+    ];
+    for (let i: number = 0; i < calls.length; i++) {
+      try {
+        calls[i]();
+      } catch (setterException) {
+        LogUtil.warn(TAG, 'decor setter failed (' + names[i] + '): ' + JSON.stringify(setterException));
+      }
     }
+    this.ohsidianDecorApplied = decorKey;
   }
 
   // main ensureSystemCaption: applied once per caption state. Optimistic -
@@ -2054,6 +2097,52 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianInWindowForm(winObj?: window.Window): boolean {
     return this.ohsidianPcMode() ||
       this.ohsidianStatusIsFreeWindow(this.ohsidianWindowStatusType(winObj));
+  }
+
+  private ohsidianDensityPixels(): number {
+    try {
+      const d: number = display.getDefaultDisplaySync().densityPixels;
+      return d > 0 ? d : 0;
+    } catch (densityException) {
+      return 0;
+    }
+  }
+
+  // Detects a display-density change (自由多窗 enters/leaves) and, once the
+  // system value has settled, re-feeds the engine: the device mode push makes
+  // it re-latch its window scale, the display-change notification makes it
+  // re-query the display info, and the forced viewport push re-asserts the
+  // window rect against the new scale.
+  private ohsidianCheckDensity(win: window.Window): void {
+    const density: number = this.ohsidianDensityPixels();
+    if (density <= 0 || density === this.ohsidianLastDensity) {
+      return;
+    }
+    const first: boolean = this.ohsidianLastDensity === 0;
+    this.ohsidianLastDensity = density;
+    if (first) {
+      return;
+    }
+    LogUtil.info(TAG, '[OHSidian] display density changed: ' + density +
+      ', re-feeding the engine');
+    if (this.ohsidianDensityTimer !== -1) {
+      clearTimeout(this.ohsidianDensityTimer);
+    }
+    this.ohsidianDensityTimer = setTimeout(() => {
+      this.ohsidianDensityTimer = -1;
+      try {
+        const settled: number = this.ohsidianDensityPixels();
+        const context: Context = getContext(this) as Context;
+        Inject.get(DeviceInfoAdapter).refreshEngineDeviceMode(context);
+        this.nativeContext.OnDisplayChangeCallback('change', display.getPrimaryDisplaySync().id);
+        this.ohsidianPushWindowSize(win, true);
+        LogUtil.info(TAG, '[OHSidian] density reconciled: settled=' + settled +
+          ', window=' + win.getWindowProperties().windowRect.width + 'x' +
+          win.getWindowProperties().windowRect.height);
+      } catch (reconcileException) {
+        LogUtil.warn(TAG, 'density reconcile failed: ' + JSON.stringify(reconcileException));
+      }
+    }, 450);
   }
 
   // main 2.3.0 BUG-003: the engine sizes its BrowserWindow from
