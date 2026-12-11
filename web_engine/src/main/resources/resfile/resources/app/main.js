@@ -294,20 +294,38 @@ function logger(logfile) {
 		// `write` failed. Do nothing...
 	});
 
-	let fn = function () {
-		let data = stamp() + ' ' + util.format.apply(null, arguments) + os.EOL;
-
+	// Round-4 audit §6-4: this used to writeSync per line - one synchronous
+	// disk write per Obsidian log entry. Buffer lines and flush periodically.
+	let pending = [];
+	let flushTimer = setInterval(function () {
+		if (pending.length === 0) return;
+		let data = pending.join('');
+		pending.length = 0;
 		try {
 			fs.writeSync(fileout, data);
-			// Don't output to stdout if the app requests silence mode (to avoid polluting CLI outputs)
-			if (!silence) stdout.write(data);
-		}
-		catch (e) {
+		} catch (e) {
 			// Failed to write to log
 		}
+	}, 2000);
+	if (flushTimer.unref) flushTimer.unref();
+
+	let fn = function () {
+		let data = stamp() + ' ' + util.format.apply(null, arguments) + os.EOL;
+		pending.push(data);
+		// Don't output to stdout if the app requests silence mode (to avoid polluting CLI outputs)
+		if (!silence) stdout.write(data);
 	};
 
 	fn.end = function () {
+		clearInterval(flushTimer);
+		if (pending.length) {
+			try {
+				fs.writeSync(fileout, pending.join(''));
+			} catch (e) {
+				// Failed to write to log
+			}
+			pending.length = 0;
+		}
 		fs.closeSync(fileout);
 	};
 

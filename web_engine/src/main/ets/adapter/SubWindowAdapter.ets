@@ -543,6 +543,9 @@ export class SubWindowAdapter extends BaseAdapter {
         oldest.subWindow.destroyWindow().catch((err: BusinessError) => {
           LogUtil.error(TAG, 'Failed to destroy the subWindow. Cause:' + JSON.stringify(err));
         });
+        // Round-4 audit §5.6: every other teardown path clears the NodeContent
+        // mapping; the eviction path leaked one entry per eviction.
+        this.nodeHandleManager.removeNodeContent(oldest.id);
       } else {
         LogUtil.error(TAG, 'Global cache should not be empty at this point');
       }

@@ -386,18 +386,21 @@ node scripts/check-docs.cjs        # 文档链接门禁
   指纹跳过 + 重试）、样式字体、主题字体、`fontScale`、键盘高度、`obsidian://` 深链队列；
 - 入站：系统分享/打开方式（Share Kit + 启发式回退 + 合成拖放）；
 - 运行锁：前台/后台随可见性释放与恢复；
-- 渲染层：asar 补丁与 main 完全一致（rev231+），含视频覆盖层引擎感知开关。
+- 渲染层：asar 补丁与 main 完全一致（rev233，含 readMode 缓存修复），含视频覆盖层引擎感知开关。
 
 **已知遗留（下次或之后处理）**
 
-- 全屏↔自由窗切换后的布局残留：已去掉自动 resize 抖动，保留 600/1800/3500ms 重应用 +
-  每秒轮询；如需彻底修，考虑重建 ContentSlot；
+- 全屏↔自由窗切换的布局收敛已改为 300ms 单发对账（旧 600/1800/3500ms 梯子已删）+ 每秒轮询（闲置退避 5s）；
+  如仍有残留，考虑重建 ContentSlot；
 - `PopupWindowAdapter` 子窗内容页用的是 `pages/NodeHandleSubWindow`，真机弹层体验待回归；
 - `QuickLoginButtonComponent`：v40 `account_quick_login` HAR 已覆盖，待确认是否还需要；
 - `CloudSyncAdapter`：不迁（华为云同步已废弃）；
 - `WindowShapeMachine` / `WindowDecorCapability` / `SurfaceReady` / `MessageBox`：旧引擎窗口绕行，
   确认不需要随迁；
-- 性能：V8 JIT 默认开启，无需应用层开关；ArkTS AOT 属实验项。
+- 性能：V8 JIT 默认开启，无需应用层开关；ArkTS AOT 属实验项；
+- 结构性（四轮审计建议，未排期）：形态判定收敛为单一注入服务（`ohsidianIsTouchTablet` 与
+  `isTouchFormFactorStrict` 语义/默认值仍有分歧）、渲染层轮询改主进程 fs.watch 广播、
+  首启字体可用性探测分块、跨进程模式文件读-改-写丢更新窗口。
 
 **升级时最重要的三个动作**
 

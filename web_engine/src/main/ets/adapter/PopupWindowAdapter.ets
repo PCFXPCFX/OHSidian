@@ -98,14 +98,17 @@ export class PopupWindowAdapter extends BaseWindowAdapter {
     let top: number = 0;
     let width: number = 0;
     let height: number = 0;
-    if (bounds !== undefined && bounds !== null) {
+    // Round-4 audit §6-6: no bounds at all must stay unmoved at the system
+    // default position; (0,0) itself remains a legitimate popup position.
+    const hasBounds: boolean = bounds !== undefined && bounds !== null;
+    if (hasBounds) {
       left = bounds.left;
       top = bounds.top;
       width = bounds.width;
       height = bounds.height;
     }
     // (0,0) is a legitimate popup position: gate on validity, not on > 0.
-    if (!isNaN(left) && !isNaN(top)) {
+    if (hasBounds && !isNaN(left) && !isNaN(top)) {
       windowClass.moveWindowTo(left, top, (moveError: BusinessError) => {
         if (moveError.code) {
           LogUtil.error(TAG, `${windowType} move failed. Cause:${JSON.stringify(moveError)}`);

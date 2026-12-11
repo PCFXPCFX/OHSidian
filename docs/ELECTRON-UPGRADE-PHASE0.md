@@ -834,3 +834,56 @@ main 的 `AppWindowAdapter` 有约 20 个 v40 上游没有的窗口方法/守卫
 
 新增统计项：拖窗 30s 的 `mode published` 行数、`ohsidian-mode.json` mtime 频率、键盘开合一次的文件写入次数、
 静置 10 分钟的轮询频率（应退避到 5s）、外显窗口最大化/恢复不再被拽回主显。
+
+## 33. 第四轮审计（e742faf 后：修复核验 + 机器级性能深查）的核验与改进
+
+审计对象为 `e742faf` 快照（rev 232）。结论：两个 P0 与两个 P1 全部属实并已修复；P2/P3 除少数维持
+原判外也已处理。渲染层补丁升到 **rev 233**，asar 已 `--repatch`，构建 **2030053** 已安装上机。
+
+### 33.1 两个 P0（均由第三轮性能提交引入，本轮必现）
+
+| 问题 | 核验 | 修复 |
+|---|---|---|
+| 渲染层 `readMode()` 缓存投毒（轮询把 `modeCfgCache` 置 null 却置 valid=true，此后全部消费者拿到 null；设置里切布局/字体缩放会把模式文件整份抹掉） | 属实：纯 JS 语义必现 | `pollTick` 检测到变化后立即 `JSON.parse` 并同时写缓存；用从补丁真实代码抽出的沙盒脚本验证（`.dsh-tmp/verify-modecache-fix.cjs`）：变化后 `readMode()` 返回最新 cfg、同 tick 0 次额外读盘 |
+| `ohsidianTouchTabletCache` 永不失效（PC 模式切换后整条 re-apply 链按旧形态计算） | 属实：观察者不复位缓存 | 观察者回调首行复位 `ohsidianTouchTabletCache = undefined`；re-apply 链（apply/clamp/force/publish）即读到新形态 |
+
+双源分歧（`isTouchFormFactorStrict` 默认值 `''`≠`false`、手机分支两侧相反）确认属实但**未收敛**——本轮只修
+缓存过期这一半，语义统一留作结构性改造（见 §33.5）。
+
+### 33.2 P1 与埋雷
+
+| 问题 | 处理 |
+|---|---|
+| 轮询每次检测到几何变化同步拉 `getSystemFontList()` 整表 IPC | 限速 60s 一次（`ohsidianFontCheckAt`） |
+| apply 每次无条件发 5 个窗口 setter IPC | 五个 setter 打包成 `decorKey` 值闩锁（`ohsidianDecorApplied`），舞台重建 / PC 观察者 / 监听器卸载 / `onWindowStageDestroy` 四处复位 |
+| `maximize` 内 `updateAvoidAreaStatus(false)` 死分支（顶部触摸守卫后不可达） | 已删除 |
+| `updateAvoidAreaStatus` 参数只控状态栏、layout-fullscreen 硬编码 true（埋雷：任何后来者当"反全屏"用会静默强制沉浸式并使闩锁脱同步） | 参数现在真正控制 layout；`WebAbility` 侧 override 先复位两个闩锁再走基类（setFullscreen 这条活路径不再绕过单入口闩锁） |
+
+### 33.3 P2/P3
+
+已修：`dataDir()` 会话级缓存（pollTick 不再每 tick 一次远程 IPC）；`readFonts()` 加 stat 门（未变直接用缓存）；
+子窗池逐出补 `removeNodeContent`；Popup 未传 bounds 时不再被钉到 (0,0)；`@LogMethod` 加 `LOG_METHOD_ENABLED`
+门（默认 false）；`logger()` 改 2s 缓冲批量刷盘（副作用：崩溃时最多丢最后 2s 的 `obsidian.log`）；apply 的
+keepButtons 改用 `ohsidianReadUiPrefs()`（不再单独读盘）；`avoidAreaChange` 改走 `ohsidianSchedulePublishMode`。
+
+未修（维持原判/低优先级）：跨进程读-改-写丢更新窗口（两侧都 tmp+rename，只会丢字段可自愈）；字体可用性
+探测 400×measureText 一次性突发（分块待做）；`embedFontDataUrl`、`windowRectChange` 快照取舍、`fs.watch`
+结构改造、writeModeFile 兜底路径重试。
+
+### 33.4 修订记录
+
+- `scripts/patches/touch-mode.js`：rev 233——投毒修复、`dataDir` 缓存、`readFonts` stat 门；`verify-asar.cjs` 标记同步。
+- `WebAbility.ets`：PC 观察者复位形态缓存、decor 闩锁、字体探测限速、`updateAvoidAreaStatus` override。
+- `WebBaseAbility.ets` / `AppWindowAdapter.ets`：updateAvoidAreaStatus 透传 + maximize 死分支删除。
+- `SubWindowAdapter.ets` / `PopupWindowAdapter.ets` / `LogDecorator.ts` / `main.js`（resfile）：P2 批次。
+
+### 33.5 真机状态（2030053，BKY-W10）
+
+已确认：安装启动正常；模式文件 2.9KB 且 ArkTS 字段齐全，字体数据在独立的 `ohsidian-fonts.json`（32KB）；
+`LogMethodCall` 零行（装饰器门生效）；触摸形态 `maximize` 正确被忽略；轮询 1s→30 tick 后退避 5s
+（WMSPc `OnGetWindowStatus` 节奏与设计一致）。
+
+排查记录：首轮抓不到 `[WebEngine]` 日志是 hilog 域流控作用于共用域 `0x0000`（`hilog -Q pidoff/domainoff`
+后恢复），与代码无关；第二次是平板自动锁屏（10106102）导致启动失败。待屏幕解锁后补做：启动期
+`layout fullscreen applied` / `poll started` 日志确认、侧划返回、键盘开合、全屏↔自由窗、设置内切换
+override/fontScale 后模式文件完整性、PC 模式切换。

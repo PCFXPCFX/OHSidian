@@ -546,10 +546,10 @@ export class AppWindowAdapter extends BaseAdapter {
       }).catch((err: BusinessError) => {
         LogUtil.error(TAG, 'Failed to maximize the window. Cause:' + JSON.stringify(err));
       });
-
-      if (this.isTouchFormFactorStrict()) {
-        this.abilityManager.getProxy(id)?.updateAvoidAreaStatus(false);
-      }
+      // Round-4 audit §4.3: the updateAvoidAreaStatus(false) branch that lived
+      // here was unreachable (same predicate as the touch guard at the top),
+      // and its legacy semantics silently forced layout-fullscreen(true).
+      // Window shape has ONE owner: ohsidianApplyWindowMode.
     } catch (exception) {
       LogUtil.error(TAG, 'maximize the window exception. Cause:' + JSON.stringify(exception));
     }

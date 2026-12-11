@@ -6,6 +6,11 @@ import LogUtil from '../utils/LogUtil';
 
 const TAG: string = 'LogMethodCall';
 
+// Round-4 audit §6-7: this decorator logged EVERY adapter call with two
+// hilog lines and serialized the arguments twice; IMF cursor updates ride it
+// on every keystroke. A build-time switch keeps it available for debugging.
+const LOG_METHOD_ENABLED: boolean = false;
+
 /**
  * Method log decorator
  */
@@ -16,6 +21,9 @@ const LogMethod = (
   const method = propertyDescriptor.value;
 
   propertyDescriptor.value = function (...args: object[]) {
+    if (!LOG_METHOD_ENABLED) {
+      return method.apply(this, args);
+    }
     const params = args.map(a => JSON.stringify(a)).join();
     LogUtil.info(TAG, `${target.constructor.name}#${methodName}(${params}) in `);
 
@@ -39,6 +47,9 @@ export const LogAll = (target: ObjectConstructor) => {
 
     if (method) {
       propertyDescriptor.value = function (...args: object[]) {
+        if (!LOG_METHOD_ENABLED) {
+          return method.apply(this, args);
+        }
         const params = args.map(a => JSON.stringify(a)).join();
         LogUtil.info(TAG, `${target.name}#${propertyKey.toString()}(${params}) in `);
 

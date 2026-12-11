@@ -259,11 +259,16 @@ export class WebBaseAbility extends UIAbility implements WebProxy {
     return true;
   }
 
+  // Round-4 audit §4.3: the parameter used to control ONLY the status bar
+  // while setWindowLayoutFullScreen(true) was hardcoded — any caller passing
+  // `false` silently forced immersive layout and desynced the value latch in
+  // WebAbility.ohsidianApplyWindowMode. The parameter now controls the layout,
+  // matching the signature.
   public updateAvoidAreaStatus(isFullScreen: boolean) {
     let windowClass = this.getWindow();
- 
+
     // Set window to full screen.
-    windowClass?.setWindowLayoutFullScreen(true).then(() => {
+    windowClass?.setWindowLayoutFullScreen(isFullScreen).then(() => {
       LogUtil.info(TAG, 'Succeeded in setting the window layout to full-screen mode.');
     }).catch((err: BusinessError) => {
       LogUtil.error(TAG, 'Failed to set the window layout to full-screen mode. Cause:' + JSON.stringify(err));

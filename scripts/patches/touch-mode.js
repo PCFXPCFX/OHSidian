@@ -153,10 +153,18 @@ var MODE_FILE="/ohsidian-mode.json";
 var FONTS_FILE="/ohsidian-fonts.json";
 var modeTextCache=null,modeCfgCache=null,modeCacheValid=false;
 var fontsTextCache=null,fontsCfgCache=null;
+var fontsStatMtimeMs=-1,fontsStatSize=-1;
+/* rev233: userData never changes within a session, but dataDir() was a
+   cross-process synchronous IPC (@electron/remote) on EVERY call - pollTick
+   alone burned 5 remote round-trips per second per window. Cache once. */
+var __userDataDir=null;
 function dataDir(){
-  try{return require("@electron/remote").app.getPath("userData")}catch(e){}
-  try{return require("electron").remote.app.getPath("userData")}catch(e){}
-  return null;
+  if(__userDataDir)return __userDataDir;
+  try{__userDataDir=require("@electron/remote").app.getPath("userData")||null}catch(e){}
+  if(!__userDataDir){
+    try{__userDataDir=require("electron").remote.app.getPath("userData")||null}catch(e){}
+  }
+  return __userDataDir;
 }
 function readMode(){
   /* Cached: pollTick seeds modeTextCache from the text it already read, so a
@@ -175,12 +183,19 @@ function invalidateModeCache(){modeCacheValid=false;modeTextCache=null;modeCfgCa
 function readFonts(){
   try{
     var dir=dataDir();if(!dir)return null;
+    /* rev233: the file only changes when ArkTS republishes fonts; a stat
+       gate avoids the full re-read on every mode-file change ladder. */
+    var st=require("fs").statSync(dir+FONTS_FILE);
+    if(fontsStatMtimeMs===st.mtimeMs&&fontsStatSize===st.size&&fontsTextCache!==null){
+      return fontsCfgCache;
+    }
+    fontsStatMtimeMs=st.mtimeMs;fontsStatSize=st.size;
     var txt=require("fs").readFileSync(dir+FONTS_FILE,"utf8");
     if(txt===fontsTextCache)return fontsCfgCache;
     fontsTextCache=txt;
     try{fontsCfgCache=JSON.parse(txt)}catch(eF){fontsCfgCache=null}
     return fontsCfgCache;
-  }catch(e){return null}
+  }catch(e){fontsStatMtimeMs=-1;fontsStatSize=-1;return null}
 }
 /* Handover WS-1/WS-5 (weak-sandbox decision): ArkTS publishes the sandbox type
    into the same mode file at boot ("sandbox": "weak"|"strong"), because the
@@ -927,7 +942,12 @@ function pollTick(){
       if(txt!==lastModeRaw){
         lastModeRaw=txt;
         /* Hand the freshly read text to every consumer below. */
-        modeTextCache=txt;modeCfgCache=null;modeCacheValid=true;
+        /* rev233: parse immediately. Setting modeCacheValid=true with a null
+           cfg poisoned readMode() for every consumer until the next focus
+           event (round-4 audit §3.1, sandbox-reproduced). */
+        modeTextCache=txt;
+        try{modeCfgCache=JSON.parse(txt)}catch(eM){modeCfgCache=null}
+        modeCacheValid=true;
         try{lastWant=syncFromSystem(lastWant)}catch(e){}
         /* Back gesture published by the @Entry pages (round 96). */
         try{applyBackPress()}catch(e){}
@@ -6223,7 +6243,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="232";
+var OHSIDIAN_PATCH_REV="233";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

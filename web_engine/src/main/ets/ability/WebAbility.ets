@@ -88,6 +88,12 @@ export class WebAbility extends WebBaseAbility {
   // machine, so these fields back the equivalent predicates/reconcile here.
   private ohsidianWindow: window.Window | undefined = undefined;
   private ohsidianLayoutFullscreenApplied: boolean | undefined = undefined;
+  // Round-4 audit §4.2: the five per-apply window setters are value-latched
+  // like layoutFullscreen (keyed by the inputs that change them: shape + keep).
+  private ohsidianDecorApplied: string | undefined = undefined;
+  // Round-4 audit §4.1: getSystemFontList() is a synchronous full-table IPC;
+  // gate the "did the font list change" probe to once per minute.
+  private ohsidianFontCheckAt: number = 0;
   private ohsidianReconcileTimer: number = -1;
   private ohsidianKeyboardCss: number = 0;
   private ohsidianLastPushedKey: string = '';
@@ -106,8 +112,17 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianFullscreenRetryTimer: number = -1;
   private static readonly OHSIDIAN_REPUSH_DEDUPE_MS: number = 150;
 
-  onConfigurationUpdate(config: Configuration) {
-    if (config.fontSizeScale !== undefined && config.fontSizeScale > 0) {
+  // Round-4 audit §4.3: setFullscreen reaches this legacy path directly and
+  // bypasses ohsidianApplyWindowMode. Drop the latches so the single-owner
+  // apply re-asserts the real shape on its next run instead of trusting a
+  // value this bridge call never recorded.
+  public override updateAvoidAreaStatus(isFullScreen: boolean) {
+    this.ohsidianLayoutFullscreenApplied = undefined;
+    this.ohsidianDecorApplied = undefined;
+    super.updateAvoidAreaStatus(isFullScreen);
+  }
+
+  onConfigurationUpdate(config: Configuration) {    if (config.fontSizeScale !== undefined && config.fontSizeScale > 0) {
       const fsPatch: Record<string, Object> = { 'fontScale': config.fontSizeScale };
       this.ohsidianPatchModeField(fsPatch);
     }
@@ -178,6 +193,7 @@ export class WebAbility extends WebBaseAbility {
     this.ohsidianWindow = mainWindow;
     // A rebuilt stage starts with no applied layout state (main Round 154).
     this.ohsidianLayoutFullscreenApplied = undefined;
+    this.ohsidianDecorApplied = undefined;
     if (this.ohsidianReconcileTimer !== -1) {
       clearTimeout(this.ohsidianReconcileTimer);
       this.ohsidianReconcileTimer = -1;
@@ -480,11 +496,16 @@ export class WebAbility extends WebBaseAbility {
           this.contextAdapter?.updateWindowPcmodeSwitchStatus(context);
           // A pure PC-mode switch keeps the window FLOATING at the same size, so
           // no status/size event follows: re-apply the form factor explicitly.
+          // The cached form factor must go first (round-4 audit §3.2): the
+          // re-apply chain reads ohsidianIsTouchTablet(), and without this it
+          // would re-apply the OLD form factor.
+          this.ohsidianTouchTabletCache = undefined;
           const pcWindow: window.Window | undefined = this.ohsidianWindow;
           if (pcWindow !== undefined) {
             // Layout-fullscreen must be allowed to change even if the latched
             // value looks equal (the form factor itself just changed).
             this.ohsidianLayoutFullscreenApplied = undefined;
+            this.ohsidianDecorApplied = undefined;
             this.ohsidianApplyWindowMode(pcWindow);
             this.ohsidianScheduleViewportReconcile(pcWindow);
           }
@@ -550,6 +571,7 @@ export class WebAbility extends WebBaseAbility {
       this.ohsidianKeyboardTimer = -1;
     }
     this.ohsidianLayoutFullscreenApplied = undefined;
+    this.ohsidianDecorApplied = undefined;
     this.ohsidianLastPushedKey = '';
     this.ohsidianLastPushedAt = 0;
     if (CheckEmptyUtils.isEmpty(this.xcomponentId)) {
@@ -817,23 +839,28 @@ export class WebAbility extends WebBaseAbility {
           LogUtil.warn(TAG, 'layout fullscreen threw: ' + JSON.stringify(layoutException));
         }
       }
-      try {
-        frameWindow.setSpecificSystemBarEnabled('status', !wantLayoutFullscreen);
-      } catch (barException) {
-        LogUtil.warn(TAG, 'system bar toggle failed: ' + JSON.stringify(barException));
-      }
-      // Decor has ONE owner: this method. The renderer draws Obsidian's own
-      // title bar in every shape, so the system caption stays hidden; the
-      // close/min/max trio only survives when the user asked to keep it in
-      // touch fullscreen. setUseNativeFrame only records the preference.
-      try {
-        frameWindow.setWindowDecorVisible(false);
-        const keep: boolean = (touchTablet && fullscreen) ? this.ohsidianKeepSystemTitleButtons() : false;
-        frameWindow.setWindowTitleButtonVisible(keep, keep, keep);
-        frameWindow.setWindowTitleMoveEnabled(true);
-        frameWindow.setResizeByDragEnabled(!(touchTablet && fullscreen));
-      } catch (decorException) {
-        LogUtil.warn(TAG, 'decor apply failed: ' + JSON.stringify(decorException));
+      // Round-4 audit §4.2: these five setters are value-latched like the
+      // layout call above — identical repeated IPCs cost binder traffic on
+      // every poll reconcile for values that almost never change.
+      // §6-8: reuse ohsidianReadUiPrefs instead of a second file read.
+      const uiPrefs = this.ohsidianReadUiPrefs();
+      const keepButtons: boolean = (touchTablet && fullscreen) ? uiPrefs.keepButtons : false;
+      const decorKey: string = (wantLayoutFullscreen ? '1' : '0') + (keepButtons ? 'K1' : 'K0');
+      if (this.ohsidianDecorApplied !== decorKey) {
+        try {
+          frameWindow.setSpecificSystemBarEnabled('status', !wantLayoutFullscreen);
+          // Decor has ONE owner: this method. The renderer draws Obsidian's own
+          // title bar in every shape, so the system caption stays hidden; the
+          // close/min/max trio only survives when the user asked to keep it in
+          // touch fullscreen. setUseNativeFrame only records the preference.
+          frameWindow.setWindowDecorVisible(false);
+          frameWindow.setWindowTitleButtonVisible(keepButtons, keepButtons, keepButtons);
+          frameWindow.setWindowTitleMoveEnabled(true);
+          frameWindow.setResizeByDragEnabled(!(touchTablet && fullscreen));
+          this.ohsidianDecorApplied = decorKey;
+        } catch (decorException) {
+          LogUtil.warn(TAG, 'decor apply failed: ' + JSON.stringify(decorException));
+        }
       }
       // Rect corrections (main 2.3.0 state machine): touch windows must cover
       // the display; free windows must not hang off it.
@@ -861,6 +888,14 @@ export class WebAbility extends WebBaseAbility {
   // size, which is the only cheap signal available without a font observer.
   private ohsidianMaybeRepublishFonts(): void {
     try {
+      // Round-4 audit §4.1: font-list churn is a month-scale event; probing the
+      // full table synchronously on every poll-detected change cost one whole
+      // list IPC per second while dragging. One probe per minute is plenty.
+      const now = Date.now();
+      if (now - this.ohsidianFontCheckAt < 60000) {
+        return;
+      }
+      this.ohsidianFontCheckAt = now;
       const list = font.getSystemFontList();
       if (!Array.isArray(list) || list.length === 0) {
         return;
@@ -1990,6 +2025,8 @@ export class WebAbility extends WebBaseAbility {
       try { winObj.off('windowTitleButtonRectChange'); } catch (e9) {}
     }
     this.ohsidianWindow = undefined;
+    // A different window instance owns these latches now.
+    this.ohsidianDecorApplied = undefined;
   }
 
   // Trailing debounce for geometry-driven publishes: a window drag fires
@@ -2285,7 +2322,9 @@ export class WebAbility extends WebBaseAbility {
       let statusBarHeight = data.area.topRect.height;
       const prefs: OhsidianUiPrefs = this.ohsidianReadUiPrefs();
       storage.setOrCreate('statusBarHeight', prefs.drawsFrame ? 0 : statusBarHeight);
-      this.ohsidianPublishSystemMode(windowClass);
+      // §6-9: go through the shared publish debounce instead of writing the
+      // mode file inline (rotation can burst several avoidArea events).
+      this.ohsidianSchedulePublishMode(windowClass);
       LogUtil.info(TAG, 'Avoidarea changes,statusBarHeight:' + statusBarHeight);
       this.displayAdapter?.setStatusBarHeight(statusBarHeight);
 
