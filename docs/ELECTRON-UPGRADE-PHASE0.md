@@ -1072,3 +1072,31 @@ HarmonyOS 平板的「自由多窗」可以在该开关**关闭**的情况下把
   诊断与日志行同步精简。
 - 补丁 rev 234 → 235；`verify-asar` 的两条文案断言（弹窗开关、视频覆盖层标题）随文案改写同步收紧为
   稳定片段。
+
+## 39. 窗口模式全屏 / 状态栏隐藏 / 形态识别灵敏度（Round-9）
+
+用户反馈三件事：①窗口模式里开全屏会切回触摸布局；②`隐藏系统状态栏` 在窗口模式全屏不生效；
+③触摸 / 自由多窗的识别不灵敏。三者同一个缺口：**"我在不在窗口模式"此前只能从 `windowStatusType`
+推断**，而自由多窗里的窗口一旦最大化/全屏，status 就是 `FULL_SCREEN/MAXIMIZE`，与平板自身的触摸全屏
+完全同形。
+
+### 39.1 有权威信号可用：`isInFreeWindowMode`（@since 22，设备 API 26）
+
+- `window.isInFreeWindowMode(): boolean`：**在自由多窗内即使窗口最大化/全屏也保持 true**，离开才变 false；
+- `window.on('freeWindowModeChange', (bool) => …)`：进入/离开自由多窗立即回调（不再轮询推断）。
+
+### 39.2 修复
+
+1. **形态判定**：`ohsidianInWindowForm()` = PC 模式 **或** `isInFreeWindowMode()` **或** 实时
+   FLOATING/SPLIT。窗口模式里开全屏 → 仍判为窗口模式 → 发布 `desktop`、不切触摸布局；只有离开
+   自由多窗才回到触摸布局。
+2. **发布口径**：`systemMode` 继续跟实时形态（含上述信号），**不接形态机的 `publishValue()`**——形态机
+   继承 main 的"TOUCH_FULL 收到 FLOATING 视作丢失矩形、保持 TOUCH_FULL"规则，在本设备上就是自由多窗
+   本身，接了会在浮窗里发布 `touch`（与刚验收的行为相反）。形态机继续负责触摸矩形自愈与日志。
+3. **状态栏**：窗口模式全屏（FULL_SCREEN/MAXIMIZE）在 `隐藏系统状态栏` 开启时，同时打开
+   layout-fullscreen（窗口才会接管状态栏那片区域，否则 WMS 忽略隐藏请求），并按发布口径输出 insets；
+   隐藏动作**每次都重新下发**（WMS 会在自身模式切换时把状态栏恢复，旧的值闩锁会把它永久留在可见）。
+4. **灵敏度**：注册 `freeWindowModeChange`，进入/离开自由多窗立即 re-apply + 对账 + 发布；启动时读一次
+   `isInFreeWindowMode()` 作为初值；离开事件同时清除装饰/状态栏/标题栏闩锁。
+
+日志锚点：`[OHSidian] free window mode: true|false`、`free window mode at boot:`。

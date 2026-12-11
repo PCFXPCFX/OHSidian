@@ -125,6 +125,16 @@ export class WebAbility extends WebBaseAbility {
   // Round-8: ui-prefs mtime, so a renderer switch (隐藏系统状态栏 / 边框样式 / 系统
   // 窗口按钮) is picked up within one poll tick instead of on the next launch.
   private ohsidianPrefsMtime: number = -1;
+  // Last status value fed into the shape machine, so the poll can advance the
+  // machine when the WMS swallows an event - without re-running a transition on
+  // every tick.
+  private ohsidianShapeFedStatus: number = -2;
+  // ROUND-9: HarmonyOS exposes the authoritative "am I in 自由多窗" signal as
+  // window.isInFreeWindowMode() (@since 22) plus a change event. The status
+  // alone cannot tell a maximized window inside 自由多窗 (MAXIMIZE/FULL_SCREEN)
+  // from the tablet's own touch fullscreen - that ambiguity is what flipped the
+  // app back into the touch layout when the user went fullscreen in window mode.
+  private ohsidianFreeWindowModeCache: boolean = false;
   private ohsidianReconcileTimer: number = -1;
   private ohsidianKeyboardCss: number = 0;
   private ohsidianLastPushedKey: string = '';
@@ -281,6 +291,7 @@ export class WebAbility extends WebBaseAbility {
           // tracked shape decide the transition; nothing re-reads
           // getWindowStatus() here - that live read is what made "maximize"
           // look like "the device became a phone".
+          this.ohsidianShapeFedStatus = status as number;
           const shapeResult = this.ohsidianShape.onStatus(WindowShapeMachine.fromWindowStatus(status));
           if (shapeResult.shapeChanged || shapeResult.correctTouchFullscreen) {
             LogUtil.info(TAG, '[OHSidian] window shape ' + shapeResult.previous + ' -> ' +
@@ -566,6 +577,31 @@ export class WebAbility extends WebBaseAbility {
         });
       } catch (exception) {
         LogUtil.error(TAG, 'Failed to register window title button change callback: ' + JSON.stringify(exception));
+      }
+
+      if (deviceInfo.sdkApiVersion >= 22) {
+        // ROUND-9: 自由多窗 entering/leaving is the authoritative window-mode
+        // signal and arrives as its own event - no status/size event is
+        // guaranteed, and polling it was the "不灵敏" lag.
+        try {
+          window.on('freeWindowModeChange', (inFreeWindowMode: boolean) => {
+            this.ohsidianFreeWindowModeCache = inFreeWindowMode;
+            LogUtil.info(TAG, '[OHSidian] free window mode: ' + inFreeWindowMode);
+            this.ohsidianLayoutFullscreenApplied = undefined;
+            this.ohsidianDecorApplied = undefined;
+            this.ohsidianStatusBarApplied = '';
+            this.ohsidianCaptionApplied = false;
+            this.ohsidianDecorVisibleLast = undefined;
+            this.ohsidianApplyWindowMode(window);
+            this.ohsidianScheduleViewportReconcile(window);
+            this.ohsidianSchedulePublishMode(window);
+          });
+          this.ohsidianFreeWindowModeCache = window.isInFreeWindowMode();
+          LogUtil.info(TAG, '[OHSidian] free window mode at boot: ' + this.ohsidianFreeWindowModeCache);
+        } catch (freeModeRegisterException) {
+          LogUtil.warn(TAG, 'freeWindowModeChange registration failed: ' +
+            JSON.stringify(freeModeRegisterException));
+        }
       }
 
       if (deviceInfo.sdkApiVersion >= 15) {
@@ -940,17 +976,29 @@ export class WebAbility extends WebBaseAbility {
     try {
       this.ohsidianWindow = frameWindow;
       this.ohsidianCheckDensity(frameWindow);
+      // Paths without an event (boot / poll / ui-prefs re-apply) advance the
+      // machine from the live value; the event path already fed it.
+      if (eventStatus < 0) {
+        this.ohsidianFeedShapeStatus(this.ohsidianWindowStatusType(frameWindow));
+      }
       const liveStatus: number = eventStatus >= 0 ? eventStatus : this.ohsidianWindowStatusType(frameWindow);
       const status: number = liveStatus >= 0 ? liveStatus : frameWindow.getWindowStatus() as number;
       const pcMode: boolean = this.ohsidianPcMode();
       const freeForm: boolean = this.ohsidianStatusIsFreeWindow(status);
-      const inWindowForm: boolean = pcMode || freeForm;
+      const inWindowForm: boolean = pcMode || freeForm || this.ohsidianInFreeWindowMode(frameWindow);
       const touchDevice: boolean = deviceInfo.deviceType === 'tablet' || deviceInfo.deviceType === 'phone';
+      const windowFullscreenShape: boolean = status === window.WindowStatusType.FULL_SCREEN ||
+        status === window.WindowStatusType.MAXIMIZE;
       // main applyLayoutFullscreenForMode: layout fullscreen is a property of
       // the TOUCH form factor, not of the FULL_SCREEN status - a touch-regime
       // window the WMS "helpfully" maximized is immersive too, and a live free
       // window never is. Latched by value (main Round 154).
-      const wantLayoutFullscreen: boolean = touchDevice && !inWindowForm;
+      // Hiding the status bar in a windowed window only works when the window
+      // owns the area under the bars, i.e. layout-fullscreen must be on for a
+      // window-mode fullscreen as well (the renderer then pads by the insets).
+      const hideBarInWindowForm: boolean = this.ohsidianReadUiPrefs().hideSystemBar &&
+        inWindowForm && windowFullscreenShape;
+      const wantLayoutFullscreen: boolean = touchDevice && (!inWindowForm || hideBarInWindowForm);
       if (touchDevice && this.ohsidianLayoutFullscreenApplied !== wantLayoutFullscreen) {
         try {
           frameWindow.setWindowLayoutFullScreen(wantLayoutFullscreen)
@@ -1030,16 +1078,17 @@ export class WebAbility extends WebBaseAbility {
     try {
       const hidePref: boolean = this.ohsidianReadUiPrefs().hideSystemBar;
       const fullscreenShape: boolean = inWindowForm
-        ? (status === window.WindowStatusType.FULL_SCREEN ||
-          status === window.WindowStatusType.MAXIMIZE)
+        ? this.ohsidianWindowFullscreenShape(status)
         : true;
       const hide: boolean = hidePref && fullscreenShape;
-      const key: string = hide ? 'bar:hidden' : 'bar:shown';
-      if (this.ohsidianStatusBarApplied === key) {
+      // Hiding is re-asserted on every apply: the WMS re-enables the status bar
+      // on its own mode transition (window-mode fullscreen), so a "already
+      // hidden" latch would leave the bar visible until something else fired.
+      if (!hide && this.ohsidianStatusBarApplied === 'bar:shown') {
         return;
       }
       win.setSpecificSystemBarEnabled('status', !hide);
-      this.ohsidianStatusBarApplied = key;
+      this.ohsidianStatusBarApplied = hide ? 'bar:hidden' : 'bar:shown';
     } catch (barException) {
       LogUtil.warn(TAG, 'status bar toggle failed: ' + JSON.stringify(barException));
     }
@@ -2068,6 +2117,9 @@ export class WebAbility extends WebBaseAbility {
     this.ohsidianReconcileTimer = setTimeout(() => {
       this.ohsidianReconcileTimer = -1;
       this.ohsidianPushWindowSize(frameWindow, true);
+      // The WMS re-enables its own bars while the transition settles: re-assert
+      // the status-bar decision once the animation is over.
+      this.ohsidianApplyStatusBar(frameWindow, this.ohsidianWindowStatusType(frameWindow), false);
       this.ohsidianPublishSystemMode(frameWindow);
     }, 300);
   }
@@ -2141,8 +2193,46 @@ export class WebAbility extends WebBaseAbility {
     if (this.ohsidianPcMode()) {
       return true;
     }
+    // 自由多窗: stays true while the window inside it is maximized/fullscreen,
+    // so "fullscreen in window mode" keeps the window-mode layout.
+    if (this.ohsidianInFreeWindowMode()) {
+      return true;
+    }
     const st: number = status >= 0 ? status : this.ohsidianWindowStatusType(this.ohsidianWindow);
     return this.ohsidianStatusIsFreeWindow(st);
+  }
+
+  private ohsidianWindowFullscreenShape(status: number): boolean {
+    return status === window.WindowStatusType.FULL_SCREEN ||
+      status === window.WindowStatusType.MAXIMIZE;
+  }
+
+  private ohsidianInFreeWindowMode(winObj?: window.Window): boolean {
+    const target: window.Window | undefined = winObj === undefined ? this.ohsidianWindow : winObj;
+    if (target === undefined || deviceInfo.sdkApiVersion < 22) {
+      return this.ohsidianFreeWindowModeCache;
+    }
+    try {
+      const live: boolean = target.isInFreeWindowMode();
+      this.ohsidianFreeWindowModeCache = live;
+      return live;
+    } catch (freeModeException) {
+      return this.ohsidianFreeWindowModeCache;
+    }
+  }
+
+  // Feeds the shape machine exactly once per distinct status value. The event
+  // path feeds it directly; poll/geometry/boot paths come here.
+  private ohsidianFeedShapeStatus(status: number): void {
+    if (status < 0 || status === this.ohsidianShapeFedStatus) {
+      return;
+    }
+    this.ohsidianShapeFedStatus = status;
+    const result = this.ohsidianShape.onStatus(WindowShapeMachine.fromWindowStatus(status));
+    if (result.shapeChanged || result.correctTouchFullscreen) {
+      LogUtil.info(TAG, '[OHSidian] window shape ' + result.previous + ' -> ' + result.current +
+        ' (' + result.note + '), ' + this.ohsidianShape.snapshot());
+    }
   }
 
   private ohsidianDensityPixels(): number {
@@ -2419,6 +2509,7 @@ export class WebAbility extends WebBaseAbility {
       try { winObj.off('keyboardHeightChange'); } catch (e7) {}
       try { winObj.off('displayIdChange'); } catch (e8) {}
       try { winObj.off('windowTitleButtonRectChange'); } catch (e9) {}
+      try { winObj.off('freeWindowModeChange'); } catch (e10) {}
     }
     this.ohsidianWindow = undefined;
     // A different window instance owns these latches now.
@@ -2462,10 +2553,21 @@ export class WebAbility extends WebBaseAbility {
       // 'touch' and the renderer kept the touch layout inside a floating
       // window. Non-tablet/phone devices publish desktop.
       const touchDevice: boolean = deviceInfo.deviceType === 'tablet' || deviceInfo.deviceType === 'phone';
+      // ROUND-9: the publication follows the LIVE form, which now includes the
+      // authoritative 自由多窗 signal (window.isInFreeWindowMode()). That signal
+      // stays true while the window inside 自由多窗 is maximized/fullscreen, so
+      // "fullscreen in window mode" publishes desktop and only LEAVING 自由多窗
+      // returns the app to the touch layout. The shape machine is NOT used here:
+      // entered from touch, its shape stays TOUCH_FULL through a FLOATING event
+      // (main's "lost display rect" rule) and would publish touch inside a
+      // window-mode window.
       const touchLayout: boolean = touchDevice && !this.ohsidianInWindowForm(status);
       // Insets only apply while layout-fullscreen is wanted (the content
-      // extends under the system bars); a window-form window never does.
-      const layoutFullscreen: boolean = touchLayout;
+      // extends under the system bars): the touch regime, or a window-mode
+      // fullscreen with 隐藏系统状态栏 enabled.
+      const layoutFullscreen: boolean = touchLayout ||
+        (this.ohsidianReadUiPrefs().hideSystemBar && this.ohsidianInWindowForm() &&
+          this.ohsidianWindowFullscreenShape(this.ohsidianWindowStatusType(this.ohsidianWindow)));
       cfg['systemMode'] = touchLayout ? 'touch' : 'desktop';
       // System font-size scale: the renderer applies it with webFrame zoom.
       try {
