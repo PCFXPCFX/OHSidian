@@ -1230,3 +1230,13 @@ main（2.3.0，hweb 引擎）与 rebase（v40 Electron-OH）不是同一个引�
 
 用户诊断输出已显示 \深色查询: dark\，说明引擎的 \prefers-color-scheme\ 已跟随系统（Round-11 的 \
 ativeTheme.themeSource\ 生效）。若 Obsidian 仍显示浅色，则该应用的「基础颜色」被显式设成了浅色而非“跟随系统”，属应用内设置，不在壳层。
+
+### 43.4 追加（本轮同一批修完的剩余项）
+
+| 文档条目 | 状态 |
+|---|---|
+| §6.3 \egisterDisplayMonitor\ / \egisterAvailableAreaMonitor\ 从未调用 | **已修**：\WebAbilityStage.runTaskAsync\ 启动时注册两者；\DisplayAdapter.onChangeCallback\ 增加 \display change: displayId=… density=…\ 日志。真机已见该日志 → 系统显示变化确实到达进程 |
+| §4.4.3 / M3 时序最坏 ~1.85s | **已修**：密度对账 450ms → 250ms；形态翻转/自由多窗事件后 2 秒内轮询提速到 250ms |
+| §6.9 setWindowShadow 半径单位 | **未改**：15px 在 2.25 屏上偏小，需先确认真机观感再调 |
+| §3.4 / §7.2 ContextPathAdapter 旧绑定消失 | **未改**：属接口换血，需逐个确认 Obsidian/插件是否调用旧名；贸然加回会产生两套语义 |
+| §6.2 relaunch 兜底 | **未接**：每次自由多窗往返都重启不可接受；等引擎侧 B-01 修复 |

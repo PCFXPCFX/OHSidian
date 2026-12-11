@@ -125,6 +125,9 @@ export class WebAbility extends WebBaseAbility {
   // Round-8: ui-prefs mtime, so a renderer switch (隐藏系统状态栏 / 边框样式 / 系统
   // 窗口按钮) is picked up within one poll tick instead of on the next launch.
   private ohsidianPrefsMtime: number = -1;
+  // Audit M3: hold the poll at 250ms for 2s after a form flip so the
+  // free-window/status transition converges fast instead of taking ~1.85s.
+  private ohsidianFastPollUntil: number = 0;
   // Last status value fed into the shape machine, so the poll can advance the
   // machine when the WMS swallows an event - without re-running a transition on
   // every tick.
@@ -623,6 +626,7 @@ export class WebAbility extends WebBaseAbility {
           window.on('freeWindowModeChange', (inFreeWindowMode: boolean) => {
             this.ohsidianFreeWindowModeCache = inFreeWindowMode;
             WindowShapeMachine.setFreeWindowMode(inFreeWindowMode);
+            this.ohsidianFastPollUntil = Date.now() + 2000;
             LogUtil.info(TAG, '[OHSidian] free window mode: ' + inFreeWindowMode);
             this.ohsidianLayoutFullscreenApplied = undefined;
             this.ohsidianDecorApplied = undefined;
@@ -966,6 +970,11 @@ export class WebAbility extends WebBaseAbility {
       if (!this.ohsidianVisible) {
         // Hidden window: keep a slow liveness check, no geometry IPC storm.
         delay = 5000;
+      } else if (Date.now() < this.ohsidianFastPollUntil) {
+        // Audit M3: right after a form/status flip the whole chain
+        // (event -> form settle -> apply -> viewport) must converge in a few
+        // hundred ms, not the ~1.85s a 1s poll budget implies.
+        delay = 250;
       } else {
         // Density can change WITHOUT a status/size change on the WMS side
         // (自由多窗 closes after the window already reached display size), so
@@ -2481,6 +2490,7 @@ export class WebAbility extends WebBaseAbility {
       this.ohsidianFormSettleTimer = setTimeout(() => {
         this.ohsidianFormSettleTimer = -1;
         this.ohsidianWindowFormStable = false;
+        this.ohsidianFastPollUntil = Date.now() + 2000;
         LogUtil.info(TAG, '[OHSidian] window form settled: touch regime');
         const w: window.Window | undefined = this.ohsidianWindow;
         if (w !== undefined) {
@@ -2580,7 +2590,7 @@ export class WebAbility extends WebBaseAbility {
       } catch (reconcileException) {
         LogUtil.warn(TAG, 'density reconcile failed: ' + JSON.stringify(reconcileException));
       }
-    }, 450);
+    }, 250);
   }
 
   // Round-8: ohsidian-ui-prefs.json is written by the renderer settings page.

@@ -10,6 +10,7 @@ import Want from '@ohos.app.ability.Want';
 import { CommandType, ConfigData, ContextType } from '../common/Constants';
 import { ConfigurationConstant, Configuration, AbilityConstant } from '@kit.AbilityKit';
 import { NativeThemeAdapter } from '../adapter/NativeThemeAdapter'
+import { DisplayAdapter } from '../adapter/DisplayAdapter';
 import lazy { CommonDependencyProvider } from '../common/CommonDependencyProvider';
 import lazy { GlobalThisHelper } from '../utils/GlobalThisHelper';
 import lazy { NativeContext, BrowserCloseResponse, TrayExitResponse } from '../interface/CommonInterface';
@@ -147,6 +148,19 @@ export class WebAbilityStage extends AbilityStage {
           }
         } catch (themeException) {
           LogUtil.warn(TAG, 'boot theme push failed: ' + JSON.stringify(themeException));
+        }
+        // Audit §6.3: v40 ships registerDisplayMonitor /
+        // registerAvailableAreaMonitor (display.on add/remove/change ->
+        // OnDisplayChangeCallback). Nothing in oh40 called them, so the engine
+        // never heard about display changes; wiring them here is the documented
+        // upstream path (the shell must not invent its own display plumbing).
+        try {
+          Inject.get(DisplayAdapter).registerDisplayMonitor();
+          Inject.get(DisplayAdapter).registerAvailableAreaMonitor();
+          LogUtil.info(TAG, 'display monitors registered');
+        } catch (displayMonitorException) {
+          LogUtil.warn(TAG, 'display monitor registration failed: ' +
+            JSON.stringify(displayMonitorException));
         }
       }).catch(()=>{
         LogUtil.error(TAG, 'runTaskAsync: import JsBindingMethod failed');

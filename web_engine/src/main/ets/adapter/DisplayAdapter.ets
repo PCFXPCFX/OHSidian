@@ -249,6 +249,13 @@ export class DisplayAdapter extends BaseAdapter {
         LogUtil.warn(DisplayAdapter.TAG, JSON.stringify(data) + ' is a virtual display in onChangeCallback');
         return;
       }
+      try {
+        // Audit §6.3: log the density with the event so a device log proves
+        // whether the system change actually reached this process.
+        LogUtil.info(DisplayAdapter.TAG, 'display change: displayId=' + data +
+          ' density=' + display.getDefaultDisplaySync().densityPixels);
+      } catch (densityLogException) {
+      }
       this.nativeContext.OnDisplayChangeCallback("change", data);
     } catch (exception) {
       LogUtil.error(DisplayAdapter.TAG, 'Change event callback fail. Code: ' + JSON.stringify(exception));
