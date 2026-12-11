@@ -1100,3 +1100,52 @@ HarmonyOS 平板的「自由多窗」可以在该开关**关闭**的情况下把
    `isInFreeWindowMode()` 作为初值；离开事件同时清除装饰/状态栏/标题栏闩锁。
 
 日志锚点：`[OHSidian] free window mode: true|false`、`free window mode at boot:`。
+
+## 40. 窗口模式全屏收尾：形态抖动、系统栏模型、边框样式联动（Round-10）
+
+真机反馈四项：①自由多窗全屏下 `隐藏系统状态栏` 不生效；②关闭它后底部出现空白、内容被切；
+③窗口模式没跟 Obsidian 的「窗口边框样式」联动；④从窗口模式（全屏）退出到平板默认全屏仍右/下超出。
+
+### 40.1 形态抖动（②④的直接放大器）
+
+设备日志 23:10:59：**300ms 内 `mode published` 在 touch/desktop 之间往复 6 次**。原因：退出自由多窗时
+`isInFreeWindowMode()`、`window_pcmode_switch_status`、`windowStatusType` 是分步翻转的，而每次翻转都
+触发一次 apply + 发布 → 渲染层反复重排/重载，出现空白与错位。
+
+修复：形态判定加**迟滞**——`ohsidianWindowFormWanted()` 给出原始判断，`ohsidianSettleWindowForm()` 维护
+"已稳定形态"：进入窗口模式立即生效；离开则连续 400ms 不再满足才切换（切换后重跑一次 apply）。
+
+### 40.2 系统栏：改用 main 的 `setWindowSystemBarEnable` 模型
+
+原实现用 `setSpecificSystemBarEnabled('status', ...)` 只关状态栏，且没有重申机制——WMS 在自身模式切换时
+会把栏恢复，值闩锁又挡住了重新下发（问题①）。现按 main `applySystemBarVisibility` 重写：
+
+- **只有在窗口铺满显示区（`coversDisplayArea`，含可用区最大化）时才操作系统栏**；
+- `隐藏系统状态栏` 开 → `setWindowSystemBarEnable([])` 同时隐藏状态栏与导航栏；关（默认）→
+  `['status','navigation']` 显示；
+- **按观测差异重申**：读 `getWindowAvoidArea().topRect` 判断当前是否可见，与期望不符才重发（原先每个
+  轮询 tick 都重发一次，2 秒一次的多余重排）；
+- 轮询里也跑一次（等价 main 的 1 秒看门狗）；
+- **insets 口径重写**：铺满显示区时——栏隐藏 → 只给出底部手势条的 inset（main round 90 设备结论：
+  隐藏后系统仍会浮着那条小胶囊）；栏可见 → 同时给出顶部状态栏与底部手势条高度；浮窗 → 0/0。
+  问题②的"下方空白/内容被切"即由此前的 insets 口径造成。
+
+### 40.3 与「窗口边框样式」联动
+
+按 main 的 `appDrawsFrame()` 语义接上（`scripts/patches` 无需改动，读取 `ohsidian-ui-prefs.frameStyle`）：
+
+| frameStyle | 系统标题栏 | 应用自绘标题栏 |
+|---|---|---|
+| `隐藏` / `custom`（应用自绘） | 关闭（`decor='none'`）；系统三键跟随 `keepSystemTitleButtons` | 渲染层显示 |
+| `native`（系统绘制） | 窗口形态下打开（`decor='system'`），触摸形态下仍无标题栏 | 渲染层隐藏 |
+
+另去掉"400ms 后核验装饰是否真的可见再回退"的写法：本机 `getWindowDecorVisible()` 会在标题栏已显示时
+仍返回 false，回退逻辑导致 `decor` 在 system/none 之间反复抖动（23:16:57 日志）；现在只按调用是否抛错
+（801）决定回退。
+
+### 40.4 待验证
+
+1. 自由多窗全屏 + 隐藏系统状态栏开 → 状态栏与导航栏都消失（`system bars hidden`）；
+2. 关掉该开关 → 状态栏回归、内容不被底部手势条压住（insets 底部生效）；
+3. 切换「窗口边框样式」→ 窗口形态立即跟随（`decor=system` ↔ `decor=none`）；
+4. 从窗口模式全屏退出到平板默认全屏 → 不应再右/下超出（形态迟滞 + 密度对账 + insets 三者共同作用）。
