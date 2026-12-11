@@ -11,6 +11,7 @@ import { display, NodeContent, window } from '@kit.ArkUI';
 import { deviceInfo, settings } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
 import Want from '@ohos.app.ability.Want';
+import AbilityConstant from '@ohos.app.ability.AbilityConstant';
 import { BaseAdapter } from '../common/BaseAdapter';
 import LogUtil from '../utils/LogUtil';
 import { AbilityManager } from '../common/AbilityManager';
@@ -23,7 +24,7 @@ import { ContextAdapter } from './ContextAdapter';
 import { DeviceInfoAdapter } from "../adapter/DeviceInfoAdapter";
 import { NativeThemeAdapter } from './NativeThemeAdapter';
 import { NodeHandleManager } from '../common/NodeHandleManager';
-import { kTitleBarHeightVP } from '../common/Constants';
+import { kTitleBarHeightVP, ConfigData } from '../common/Constants';
 import { WindowStyle } from '../common/WindowStyle';
 import CheckEmptyUtils from '../utils/CheckEmptyUtils';
 
@@ -76,6 +77,37 @@ export class AppWindowAdapter extends BaseAdapter {
     }
   }
 
+  // main Round 99: launching from the vault chooser while it destroys itself
+  // made the fresh window lose focus a few seconds later (the "window bounces
+  // on open"). Prefer the primary window (the only stable context), else the
+  // oldest live one.
+  private ohsidianLaunchContext(): Context | undefined {
+    try {
+      const list = this.abilityManager.getProxyList();
+      let fallback: Context | undefined = undefined;
+      for (let i = 0; i < list.length; i++) {
+        const ctx = list[i].getWindowContext() as Context | undefined;
+        if (ctx === undefined) {
+          continue;
+        }
+        if (list[i].getWindowId() === ConfigData.DEFAULT_WINDOW_ID) {
+          LogUtil.info(TAG, 'launch from primary window context');
+          return ctx;
+        }
+        if (fallback === undefined) {
+          fallback = ctx;
+        }
+      }
+      if (fallback !== undefined) {
+        LogUtil.info(TAG, 'launch from oldest live window context');
+        return fallback;
+      }
+    } catch (launchContextException) {
+      LogUtil.warn(TAG, 'launch context resolve failed: ' + JSON.stringify(launchContextException));
+    }
+    return this.ctxAdapter.getActiveContext();
+  }
+
   private getWindow(id: number): window.Window | undefined {
     return this.abilityManager.getProxy(id)?.getWindow();
   }
@@ -116,10 +148,20 @@ export class AppWindowAdapter extends BaseAdapter {
       abilityName: abilityName,
       parameters: {
         'xcomponentId': param.window_id,
-        'hideTitleBar': param.hide_title_bar,
-        'useDarkMode': param.use_dark_mode,
-        'titleButtonVisible': param.caption_button_visible,
-        'focusable': param.focusable,
+        'hideTitleBar': param.hide_title_bar === true,
+        'useDarkMode': param.use_dark_mode === true,
+        'titleButtonVisible': param.caption_button_visible === true,
+        // Window preferences (main parity): WebBaseAbility.initParameters()
+        // reads these; without them the engine request was silently replaced
+        // by the defaults (minimizable = !hideTitleBar etc.).
+        'minimizable': param.minimizable === true,
+        'maximizable': param.maximizable === true,
+        'closable': param.closable === true,
+        'alwaysOntop': param.always_on_top === true,
+        'resizable': param.resizable === true,
+        'isModal': param.is_modal === true,
+        'isPanel': param.is_panel === true,
+        'focusable': param.focusable === true,
         instanceKey: param.window_id,
         'electronManagedWindow': true,
         'webappWindow': param.app_id,
@@ -127,47 +169,94 @@ export class AppWindowAdapter extends BaseAdapter {
       }
     };
 
-    let windowClass = this.ctxAdapter.getActiveProxy().getWindow();
+    const windowClass = this.ctxAdapter.getActiveProxy().getWindow();
     const windowProp = windowClass?.getWindowProperties();
-    let xComTop: number = 0;
-    let uiContext = windowClass?.getUIContext();
-
-    if (this.nativeContext.IsSupportNodeHandleFeature() &&
-      !CheckEmptyUtils.isWindowBoundsEmpty(param.bounds) &&
-      !param.hide_title_bar) {
-      // Keep the bounds saved in Chromium consistent with the bounds in windowRectChange,
-      // otherwise the window will shift downwards the next time it is created.
-      xComTop = uiContext ? uiContext.vp2px(kTitleBarHeightVP.kDefault) : xComTop;
+    const uiContext = windowClass?.getUIContext();
+    // Per-side borders (main round 95, Bug 2): HarmonyOS native frames carry
+    // ONLY a top caption; left/right/bottom are 0. Borders are px, engine
+    // bounds are DIP - convert the borders before adding them.
+    let leftBorder: number = param.hide_title_bar ? 0 : (windowProp?.drawableRect.left || 0);
+    let topBorder: number = param.hide_title_bar ? 0 : (windowProp?.drawableRect.top || 0);
+    let rightBorder: number = 0;
+    let bottomBorder: number = 0;
+    if (!param.hide_title_bar && windowProp && windowProp.drawableRect.width > 0 &&
+      windowProp.drawableRect.height > 0) {
+      rightBorder = Math.max(0, windowProp.windowRect.width -
+        windowProp.drawableRect.left - windowProp.drawableRect.width);
+      bottomBorder = Math.max(0, windowProp.windowRect.height -
+        windowProp.drawableRect.top - windowProp.drawableRect.height);
     }
 
-    let options: StartOptions = {
-      // BrowserWindow UIAbilities must be attached to the status bar item for
-      // UIAbilityContext.hideAbility()/showAbility() to hide their Dock task
-      // without terminating the Electron process (as in Electron 132/138).
+    // The engine can request a window without geometry (mobile-emulated flows
+    // send undefined/{} fields). NaN/zero in StartOptions fails the launch with
+    // 16000067 and the engine then waits ~20s for a window that never appears.
+    let bounds: WindowBound = param.bounds;
+    if (bounds === undefined || bounds === null) {
+      bounds = { left: 0, top: 0, width: 0, height: 0 };
+    }
+    const density: number = this.getDisplayDensity();
+    const invalidSize = (v: number): boolean => isNaN(v) || !(v > 0);
+    let centered: boolean = false;
+    if (invalidSize(bounds.width) || invalidSize(bounds.height) ||
+      isNaN(bounds.left) || isNaN(bounds.top)) {
+      bounds = { left: 0, top: 0, width: 800, height: 650 };
+      leftBorder = 0;
+      topBorder = 0;
+      rightBorder = 0;
+      bottomBorder = 0;
+      centered = true;
+      LogUtil.warn(TAG, 'createWindow without valid bounds, using 800x650 DIP centered');
+    }
+    // StartOptions units (main round 29): windowLeft/windowTop are px,
+    // windowWidth/windowHeight are vp. Engine DIP == vp, so sizes pass through
+    // and only the position converts.
+    const widthDip: number = Math.round(bounds.width + (leftBorder + rightBorder) / density);
+    const heightDip: number = Math.round(bounds.height + (topBorder + bottomBorder) / density);
+    let outerLeft: number = Math.floor(bounds.left * density) - Math.floor(leftBorder);
+    let outerTop: number = Math.floor(bounds.top * density) - Math.floor(topBorder);
+    if (centered) {
+      try {
+        const disp = display.getDefaultDisplaySync();
+        outerLeft = Math.floor((disp.width - widthDip * density) / 2);
+        outerTop = Math.floor((disp.height - heightDip * density) / 2);
+      } catch (centerException) {
+        LogUtil.warn(TAG, 'center fallback failed: ' + JSON.stringify(centerException));
+      }
+    }
+    // Touch form factor runs single-window: a STARTUP_HIDE window would leave
+    // the app with NO visible window while the page loads (the "app exits,
+    // icon flies home" flash). Show it there.
+    const touchFullscreen: boolean = deviceInfo.deviceType === 'tablet' && this.isTouchFormFactorStrict();
+    const startupVisibility: contextConstant.StartupVisibility =
+      (param.show || touchFullscreen) ? contextConstant.StartupVisibility.STARTUP_SHOW :
+        contextConstant.StartupVisibility.STARTUP_HIDE;
+    const options: StartOptions = {
       processMode: contextConstant.ProcessMode.ATTACH_TO_STATUS_BAR_ITEM,
-      startupVisibility: contextConstant.StartupVisibility.STARTUP_SHOW,
-      windowLeft: param.bounds.left,
-      windowTop: param.bounds.top - xComTop,
-      windowWidth: param.bounds.width,
-      windowHeight: param.bounds.height + xComTop,
-      minWindowWidth: uiContext ?
-        uiContext.px2vp(param.window_limit.min_width === 0 ? 0 :
-          param.window_limit.min_width) : 0,
-      minWindowHeight: uiContext ?
-        uiContext.px2vp(param.window_limit.min_height === 0 ? 0 :
-          param.window_limit.min_height + xComTop) : 0,
-      maxWindowWidth: uiContext ?
-        uiContext.px2vp(param.window_limit.max_width === 0 ? 0 :
-          param.window_limit.max_width) : 0,
-      maxWindowHeight: uiContext ?
-        uiContext.px2vp(param.window_limit.max_height === 0 ? 0 :
-          param.window_limit.max_height + xComTop) : 0,
-      startWindowBackgroundColor: this.backgroundColor(param.use_dark_mode),
+      startupVisibility: startupVisibility,
+      windowLeft: outerLeft,
+      windowTop: outerTop,
+      windowWidth: widthDip,
+      windowHeight: heightDip,
+      startWindowBackgroundColor: this.backgroundColor(param.use_dark_mode)
+    };
+    const limits = param.window_limit;
+    if (limits !== undefined && limits !== null && uiContext !== undefined) {
+      options.minWindowWidth = limits.min_width > 0 ? uiContext.px2vp(limits.min_width) : 0;
+      options.minWindowHeight = limits.min_height > 0 ? uiContext.px2vp(limits.min_height) : 0;
+      options.maxWindowWidth = limits.max_width > 0 ? uiContext.px2vp(limits.max_width) : 0;
+      options.maxWindowHeight = limits.max_height > 0 ? uiContext.px2vp(limits.max_height) : 0;
+    }
+    if (touchFullscreen) {
+      // The engine asks for desktop-sized bounds (800x650) which land as a small
+      // floating rect on a touch tablet ("vault chooser has the wrong size").
+      options.windowMode = AbilityConstant.WindowMode.WINDOW_MODE_FULLSCREEN;
+      options.windowLeft = 0;
+      options.windowTop = 0;
     }
     if (param.display_id !== 0) {
       options.displayId = param.display_id;
     }
-    LaunchHelper.LaunchWithOptions(this.ctxAdapter.getActiveContext(), want, options, true);
+    LaunchHelper.LaunchWithOptions(this.ohsidianLaunchContext(), want, options, true);
   }
 
   @LogMethod
@@ -252,7 +341,7 @@ export class AppWindowAdapter extends BaseAdapter {
       return;
     }
 
-    if (this.deviceInfoAdapter.isNormalWindowMode()) {
+    if (this.isTouchFormFactorStrict()) {
       this.abilityManager.getProxy(id)?.updateAvoidAreaStatus(true);
     }
 
@@ -314,6 +403,13 @@ export class AppWindowAdapter extends BaseAdapter {
     bounds.width = bounds.width + xComBorder + xComRight;
     bounds.height = bounds.height + xComTop + xComBottom;
 
+    // Diagnostic for the hasFrame question: v40 binds SetBounds(id, bounds)
+    // without the hasFrame flag, so the requested rect is compared against the
+    // real window rect here (a double caption add shows up as +1 caption).
+    LogUtil.info(TAG, 'setBounds requested=' + JSON.stringify(bounds) +
+      ' actual=' + JSON.stringify(windowProp?.windowRect) +
+      ' drawable=' + JSON.stringify(windowProp?.drawableRect));
+
     try {
       if (windowClass.getWindowStatus() !== window.WindowStatusType.MAXIMIZE &&
         windowClass.getWindowStatus() !== window.WindowStatusType.FULL_SCREEN) {
@@ -368,13 +464,24 @@ export class AppWindowAdapter extends BaseAdapter {
     const windowProp = windowClass.getWindowProperties();
     let xComBorder: number = windowProp?.drawableRect.left || 0;
     let xComTop: number = windowProp?.drawableRect.top || 0;
+    // Per-side borders (main round 95, Bug 2): native frames carry only a TOP
+    // caption, so the symmetric "+2x left" skewed the min/max height by one
+    // caption every time the engine re-applied its limits.
+    let xComRight: number = 0;
+    let xComBottom: number = 0;
+    if (windowProp && windowProp.drawableRect.width > 0 && windowProp.drawableRect.height > 0) {
+      xComRight = Math.max(0, windowProp.windowRect.width -
+        windowProp.drawableRect.left - windowProp.drawableRect.width);
+      xComBottom = Math.max(0, windowProp.windowRect.height -
+        windowProp.drawableRect.top - windowProp.drawableRect.height);
+    }
 
     try {
       let windowLimits: window.WindowLimits = {
-        minWidth: minWidth === 0 ? minWidth : minWidth + xComBorder + xComBorder,
-        minHeight: minHeight === 0 ? minHeight : minHeight + xComTop + xComBorder,
-        maxWidth: maxWidth === 0 ? maxWidth : maxWidth + xComBorder + xComBorder,
-        maxHeight: maxHeight === 0 ? maxHeight : maxHeight + xComTop + xComBorder,
+        minWidth: minWidth === 0 ? minWidth : minWidth + xComBorder + xComRight,
+        minHeight: minHeight === 0 ? minHeight : minHeight + xComTop + xComBottom,
+        maxWidth: maxWidth === 0 ? maxWidth : maxWidth + xComBorder + xComRight,
+        maxHeight: maxHeight === 0 ? maxHeight : maxHeight + xComTop + xComBottom,
       };
       windowClass.setWindowLimits(windowLimits, true)
         .catch((err: BusinessError) => {
@@ -411,6 +518,13 @@ export class AppWindowAdapter extends BaseAdapter {
 
   @LogMethod
   maximize(id: number) {
+    // main Round 111: in the touch form factor the window already IS the
+    // display; the WMS answers "device is not supported" while the promise
+    // still resolves, which made Obsidian persist isMaximized=true.
+    if (this.isTouchFormFactorStrict()) {
+      LogUtil.info(TAG, 'maximize ignored: touch form factor window is already the display');
+      return;
+    }
     let windowClass = this.getWindow(id);
     if (!windowClass) {
       LogUtil.error(TAG, 'Failed to obtain the main window.');
@@ -428,7 +542,7 @@ export class AppWindowAdapter extends BaseAdapter {
         LogUtil.error(TAG, 'Failed to maximize the window. Cause:' + JSON.stringify(err));
       });
 
-      if (!this.deviceInfoAdapter.isPcMode()) {
+      if (this.isTouchFormFactorStrict()) {
         this.abilityManager.getProxy(id)?.updateAvoidAreaStatus(false);
       }
     } catch (exception) {
@@ -457,6 +571,13 @@ export class AppWindowAdapter extends BaseAdapter {
 
   @LogMethod
   minimize(id: number) {
+    // main Round 111: a touch-form-factor window has NO minimised state -
+    // the app is a single full-display window and leaving it goes through the
+    // system (Home/back). The engine minimised it 8ms after startup on device.
+    if (this.isTouchFormFactorStrict()) {
+      LogUtil.warn(TAG, 'minimize ignored: touch form factor window has no minimised state');
+      return;
+    }
     let windowClass = this.getWindow(id);
     if (!windowClass) {
       LogUtil.error(TAG, 'Failed to obtain the main window.');
@@ -516,46 +637,31 @@ export class AppWindowAdapter extends BaseAdapter {
 
   @LogMethod
   setUseNativeFrame(id: number, useNativeFrame: boolean) {
-    let windowClass = this.getWindow(id);
+    const windowClass = this.getWindow(id);
+    // Decor has ONE owner: WebAbility.ohsidianApplyWindowMode(). The renderer
+    // draws Obsidian's own title bar in every shape, so the system caption is
+    // always hidden; the engine only controls the close/min/max trio of a touch
+    // fullscreen window. Two writers (this + ApplyWindowMode) used to flip the
+    // decor back and forth, leaving windows with no title bar at all.
     try {
-      // OHSidian: the renderer publishes 窗口边框样式 into ohsidian-ui-prefs.json.
-      // "hidden"/"custom" means Obsidian draws its own title bar, so force the
-      // system decor off even when the engine reports useNativeFrame=true
-      // (otherwise the caption + close/min/max trio reappears in fullscreen).
-      if (useNativeFrame && this.userDrawsFrame()) {
-        // OHSidian: the hidden/custom frame style only hides the system caption
-        // in full-screen touch mode. A free/PC window must keep the system
-        // caption + close/min/max trio even with frameStyle=hidden.
-        let fullscreen: boolean = true;
-        try {
-          fullscreen = windowClass?.getWindowStatus() === window.WindowStatusType.FULL_SCREEN;
-        } catch (statusException) {
-          fullscreen = true;
-        }
-        if (!fullscreen) {
-          windowClass?.setWindowDecorVisible(false);
-          windowClass?.setWindowTitleButtonVisible(false, false, false);
-          windowClass?.setWindowTitleMoveEnabled(true);
-          return;
-        }
-        windowClass?.setWindowDecorVisible(false);
-        const keep: boolean = this.keepSystemTitleButtonsPref();
-        windowClass?.setWindowTitleButtonVisible(keep, keep, keep);
-        windowClass?.setWindowTitleMoveEnabled(true);
-        LogUtil.info(TAG, '[OHSidian] setUseNativeFrame overridden by frameStyle=hidden, buttons=' + keep);
-        return;
+      windowClass?.setWindowDecorVisible(false);
+      let fullscreen: boolean = true;
+      try {
+        fullscreen = windowClass?.getWindowStatus() === window.WindowStatusType.FULL_SCREEN;
+      } catch (statusException) {
+        fullscreen = true;
       }
-      windowClass?.setWindowDecorVisible(useNativeFrame);
-      if (!this.ctxAdapter.isPadNormalModel()) {
-        windowClass?.setWindowTitleButtonVisible(useNativeFrame, useNativeFrame, useNativeFrame);
-        windowClass?.setWindowTitleMoveEnabled(useNativeFrame);
-      } else {
-        LogUtil.info(TAG, 'tablet free multi-window model is disabled');
-      }
+      const keep: boolean = fullscreen && this.keepSystemTitleButtonsPref();
+      windowClass?.setWindowTitleButtonVisible(keep, keep, keep);
+      windowClass?.setWindowTitleMoveEnabled(true);
+      LogUtil.info(TAG, '[OHSidian] setUseNativeFrame=' + useNativeFrame +
+        ' frameStyle=' + (this.userDrawsFrame() ? 'hidden/custom' : 'system') +
+        ' -> decor hidden, buttons=' + keep);
     } catch (exception) {
       LogUtil.error(TAG, `Failed to set the visibility of window decor. Cause code: ${exception.code}, message: ${exception.message}`);
     }
   }
+
 
   private readUiPrefs(): Record<string, Object> {
     try {

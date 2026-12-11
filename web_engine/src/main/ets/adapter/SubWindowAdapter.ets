@@ -65,7 +65,19 @@ export class SubWindowAdapter extends BaseAdapter {
             `caption_button_visible=${param.caption_button_visible}\n` +
             `ability_type=${param.ability_type}\n` + `app_id=${param.app_id}`);
     let parentId = param.parent_id
-    let fixedBounds = this.adjustBounds(parentId, param.bounds);
+    // Mobile-emulated flows send no geometry: adjustBounds would dereference
+    // undefined and abort the whole sub-window creation.
+    let rawBounds: WindowBound = param.bounds;
+    if (rawBounds === undefined || rawBounds === null) {
+      const parentWindow = this.getParentWindow(parentId);
+      const parentProp = parentWindow?.getWindowProperties();
+      rawBounds = parentProp !== undefined ?
+        { left: parentProp.windowRect.left, top: parentProp.windowRect.top,
+          width: Math.max(0, parentProp.windowRect.width), height: Math.max(0, parentProp.windowRect.height) } :
+        { left: 0, top: 0, width: 800, height: 600 };
+      LogUtil.warn(TAG, 'createSubWindow without bounds, using the parent rect');
+    }
+    let fixedBounds = this.adjustBounds(parentId, rawBounds);
     const para: Record<string, IParams> = {
       'subWindowParams': {
         id: param.window_id,
@@ -83,7 +95,19 @@ export class SubWindowAdapter extends BaseAdapter {
   @LogMethod
   reuseSubWindow(param: NewWindowParam): string {
     let parentId = param.parent_id
-    let fixedBounds = this.adjustBounds(parentId, param.bounds);
+    // Mobile-emulated flows send no geometry: adjustBounds would dereference
+    // undefined and abort the whole sub-window creation.
+    let rawBounds: WindowBound = param.bounds;
+    if (rawBounds === undefined || rawBounds === null) {
+      const parentWindow = this.getParentWindow(parentId);
+      const parentProp = parentWindow?.getWindowProperties();
+      rawBounds = parentProp !== undefined ?
+        { left: parentProp.windowRect.left, top: parentProp.windowRect.top,
+          width: Math.max(0, parentProp.windowRect.width), height: Math.max(0, parentProp.windowRect.height) } :
+        { left: 0, top: 0, width: 800, height: 600 };
+      LogUtil.warn(TAG, 'createSubWindow without bounds, using the parent rect');
+    }
+    let fixedBounds = this.adjustBounds(parentId, rawBounds);
     const reusableWindow =
       this.findReuseableSubWindow(param.window_id, parentId, fixedBounds.width, fixedBounds.height);
     if (reusableWindow) {
@@ -201,8 +225,10 @@ export class SubWindowAdapter extends BaseAdapter {
       return adjustedBounds;
     }
     const windowProp = mainWindow.getWindowProperties();
-    if (windowProp && windowProp.drawableRect.left !== 0) {
-      adjustedBounds.top += windowProp.drawableRect.left;
+    // The caption sits at the TOP: adding drawableRect.left shifted the popup
+    // sideways on windows whose frame has a left border.
+    if (windowProp && windowProp.drawableRect.top !== 0) {
+      adjustedBounds.top += windowProp.drawableRect.top;
     } else {
       // In full-screen mode, when a sub-window is created, the window is
       // moved left by two pixels to adjust its position relative to the cursor point.
@@ -307,7 +333,11 @@ export class SubWindowAdapter extends BaseAdapter {
     if (!proxy) {
       proxy = this.ctxAdapter.getActiveProxy();
     }
-    proxy?.createSubWindow(id, !hideTitleBar)
+    if (!proxy) {
+      LogUtil.error(TAG, 'createNewWindow: no proxy to create the sub-window with');
+      return;
+    }
+    proxy.createSubWindow(id, !hideTitleBar)
       .then((data: window.Window) => {
         this.nativeContext.OnWindowCreated(proxy?.getAbilityId(), data.getWindowProperties().id,
           data.getWindowProperties().name, id, AdapterType.kSubWindow);
@@ -450,7 +480,9 @@ export class SubWindowAdapter extends BaseAdapter {
       return;
     }
     const item = this.subWindowList[index];
-    item.subWindow.minimize();
+    item.subWindow.minimize().catch((minimizeError: BusinessError) => {
+      LogUtil.warn(TAG, 'cancelSubWindow minimize failed: ' + JSON.stringify(minimizeError));
+    });
     this.addReuseWindow(item);
     this.subWindowList.splice(index, 1);
     let proxy = this.abilityManager.getProxy(item.parentId);
@@ -472,6 +504,7 @@ export class SubWindowAdapter extends BaseAdapter {
     LogUtil.info(TAG, `[ohoswindow] in SubWindowAdapter addReuseWindow.`);
     if (!item) {
       LogUtil.error(TAG, 'addReuseWindow fail');
+      return;
     }
     let total = this.getTotalSubWindowNum();
     this.globalCache.push(item);

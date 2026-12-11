@@ -10,6 +10,8 @@ import { Want } from '@kit.AbilityKit';
 import { productViewManager } from '@kit.StoreKit';
 
 import { BaseAdapter } from '../common/BaseAdapter';
+import { ContextAdapter } from './ContextAdapter';
+import { inject } from 'inversify';
 import LogUtil from '../utils/LogUtil';
 import LogMethod from '../common/LogDecorator';
 import { DesktopShortcut } from '../interface/CommonInterface'
@@ -40,6 +42,13 @@ const ERROR_CODES: ErrorCodeMap = new Map<number, LanguageMessages>([
 @injectable()
 export class WebAppAdapter extends BaseAdapter {
   private moduleName: string = '';
+  private bundleName: string = '';
+  private ctxAdapter: ContextAdapter;
+
+  constructor(@inject(ContextAdapter) ctxAdapter: ContextAdapter) {
+    super();
+    this.ctxAdapter = ctxAdapter;
+  }
   private bundleFlags = bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_HAP_MODULE;
 
   private getErrorMessage(code: number): string {
@@ -51,18 +60,22 @@ export class WebAppAdapter extends BaseAdapter {
 
   @LogMethod
   async createDesktopShortcut(shortcut: DesktopShortcut, callback: Function) {
-    const uiContext = getContext(this) as common.UIAbilityContext;
+    const uiContext = this.ctxAdapter.getActiveContext() as common.UIAbilityContext;
     const kvStore: KVStoreInterface | undefined = await kvManager.getKVStore('webapp');
 
     try {
       let data = bundleManager.getBundleInfoForSelfSync(this.bundleFlags);
       let moduleInfo = data?.hapModulesInfo[0];
       this.moduleName = moduleInfo.name;
+      // OHSidian: this shell runs as its own bundle; the upstream constant
+      // (com.huawei.ohos_chromium) pointed shortcuts at an app that is not
+      // installed here.
+      this.bundleName = data.name;
     } catch (exception) {
       LogUtil.error(TAG, 'getBundleInfoForSelfSync failed. Cause: ' + JSON.stringify(exception));
     }
     const want: Want = {
-      bundleName: "com.huawei.ohos_chromium",
+      bundleName: this.bundleName,
       moduleName: this.moduleName,
       abilityName: "EntryAbility",
       parameters: {

@@ -42,6 +42,24 @@ interface SecondInstancePayload {
   additionalData?: Object;
 }
 
+// Electron persists per-vault window state next to obsidian.json; the touch
+// form factor repairs it before the engine starts (main 2.3.0 BUG-003).
+interface OhsidianVaultRecord {
+  path?: string;
+  open?: boolean;
+  ts?: number;
+}
+
+interface OhsidianWindowStateRecord {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  isMaximized?: boolean;
+  devTools?: boolean;
+  zoom?: number;
+}
+
 export class WebAbility extends WebBaseAbility {
   private static WINDOW_CLOSE: number = 1000;
   private abilityManager: AbilityManager | undefined = undefined;
@@ -61,6 +79,17 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianPollLastW: number = -1;
   private ohsidianPollLastH: number = -1;
   private ohsidianPollTimer: number = -1;
+  // Window-shape state (main 2.3.0 parity): the v40 shell lost the state
+  // machine, so these fields back the equivalent predicates/reconcile here.
+  private ohsidianWindow: window.Window | undefined = undefined;
+  private ohsidianLayoutFullscreenApplied: boolean | undefined = undefined;
+  private ohsidianReconcileTimer: number = -1;
+  private ohsidianKeyboardCss: number = 0;
+  private ohsidianLastPushedKey: string = '';
+  private ohsidianLastPushedAt: number = 0;
+  private ohsidianFocused: boolean = true;
+  private ohsidianFullscreenRetryTimer: number = -1;
+  private static readonly OHSIDIAN_REPUSH_DEDUPE_MS: number = 150;
 
   onConfigurationUpdate(config: Configuration) {
     if (config.fontSizeScale !== undefined && config.fontSizeScale > 0) {
@@ -131,12 +160,31 @@ export class WebAbility extends WebBaseAbility {
     this.abilityManager?.addProxy(this);
 
     let mainWindow = windowStage.getMainWindowSync();
+    this.ohsidianWindow = mainWindow;
+    // A rebuilt stage starts with no applied layout state (main Round 154).
+    this.ohsidianLayoutFullscreenApplied = undefined;
+    if (this.ohsidianReconcileTimer !== -1) {
+      clearTimeout(this.ohsidianReconcileTimer);
+      this.ohsidianReconcileTimer = -1;
+    }
+    if (this.ohsidianFullscreenRetryTimer !== -1) {
+      clearTimeout(this.ohsidianFullscreenRetryTimer);
+      this.ohsidianFullscreenRetryTimer = -1;
+    }
     this.nativeContext.OnWindowCreated(this.abilityId, this.originWindowId, this.getWindowName(mainWindow),
       this.xcomponentId, AdapterType.kAppWindow);
 
     try {
       windowStage.on('windowStageEvent', (event) => {
         if (event === window.WindowStageEventType.ACTIVE) {
+          // Focus follows the stage activation too: the windowEvent WINDOW_ACTIVE
+          // is not delivered on every build, and a stale focusedWindow makes the
+          // renderer hand the keyboard/geometry to a background window.
+          this.ohsidianFocused = true;
+          const activeWindow: window.Window | undefined = this.ohsidianWindow;
+          if (activeWindow !== undefined) {
+            this.ohsidianPublishSystemMode(activeWindow);
+          }
           if (!GlobalThisHelper.isWebappWindow(this.xcomponentId)) {
             GlobalThisHelper.pushActiveBrowserId(this.xcomponentId);
           }
@@ -166,6 +214,13 @@ export class WebAbility extends WebBaseAbility {
       try {
         data.on('windowStatusChange', (status) => {
           this.nativeContext.OnWindowStatusChange(this.xcomponentId, status);
+          if (status !== window.WindowStatusType.MINIMIZE) {
+            // The shape may have changed (fullscreen <-> free window). Re-apply
+            // the form factor now and reconcile the viewport once the WMS
+            // animation settles (main Round 88/Round 154).
+            this.ohsidianApplyWindowMode(data);
+            this.ohsidianScheduleViewportReconcile(data);
+          }
           if (status === window.WindowStatusType.MINIMIZE || this.deviceModeChangeEvent === undefined) {
             return;
           }
@@ -181,14 +236,12 @@ export class WebAbility extends WebBaseAbility {
 
       try {
         data.on('windowSizeChange', (size) => {
-          const prop = data.getWindowProperties();
-          let windowBound: WindowBound = {
-            left: prop.windowRect.left + prop.drawableRect.left,
-            top: prop.windowRect.top + prop.drawableRect.top,
-            width: size.width - prop.drawableRect.left - prop.drawableRect.left,
-            height: size.height - prop.drawableRect.left - prop.drawableRect.top,
-          };
+          // Per-side border arithmetic lives in ONE place now (main
+          // computeViewportBound): the old inline formula subtracted
+          // drawableRect.left twice and used left for the height.
+          const windowBound: WindowBound = this.ohsidianComputeViewportBound(data.getWindowProperties());
           this.nativeContext.OnWindowSizeChange(this.xcomponentId, windowBound);
+          this.ohsidianPublishSystemMode(data);
         });
       } catch (exception) {
         LogUtil.error(TAG,'Failed to listener for window size changes: ' + JSON.stringify(exception));
@@ -196,17 +249,11 @@ export class WebAbility extends WebBaseAbility {
 
       try {
         data.on("windowRectChange", (option) => {
-          const prop = data.getWindowProperties();
-          const rect = option.rect;
-          let windowBound: window.Rect = {
-            left: rect.left + prop.drawableRect.left,
-            top: rect.top + prop.drawableRect.top,
-            width: rect.width - prop.drawableRect.left - prop.drawableRect.left,
-            height: rect.height - prop.drawableRect.left - prop.drawableRect.top,
-          };
+          const windowBound: WindowBound = this.ohsidianComputeViewportBound(data.getWindowProperties());
           this.nativeContext.OnWindowRectChange(this.xcomponentId,
             windowBound,
             option.reason.valueOf());
+          this.ohsidianPublishSystemMode(data);
         });
       } catch (exception) {
         LogUtil.error(TAG,'Failed to listener for window rect changes: ' + JSON.stringify(exception));
@@ -215,14 +262,17 @@ export class WebAbility extends WebBaseAbility {
       try {
         data.on('windowEvent', (type) => {
           if (type == window.WindowEventType.WINDOW_SHOWN) {
-            const prop = data.getWindowProperties();
-            let windowBound: WindowBound = {
-              left: prop.windowRect.left + prop.drawableRect.left,
-              top: prop.windowRect.top + prop.drawableRect.top,
-              width: prop.windowRect.width - prop.drawableRect.left - prop.drawableRect.left,
-              height: prop.windowRect.height - prop.drawableRect.left - prop.drawableRect.top,
-            };
+            const windowBound: WindowBound = this.ohsidianComputeViewportBound(data.getWindowProperties());
             this.nativeContext.OnWindowRectChange(this.xcomponentId, windowBound, 0);
+            this.ohsidianPublishSystemMode(data);
+          }
+          // Focus follows the WMS, not the publish order: the renderer must not
+          // hand keyboard/geometry to a background window.
+          if (type == window.WindowEventType.WINDOW_ACTIVE) {
+            this.ohsidianFocused = true;
+            this.ohsidianPublishSystemMode(data);
+          } else if (type == window.WindowEventType.WINDOW_INACTIVE) {
+            this.ohsidianFocused = false;
           }
           this.nativeContext.OnWindowEvent(this.xcomponentId, type.valueOf());
         });
@@ -244,6 +294,7 @@ export class WebAbility extends WebBaseAbility {
           try {
             const density: number = display.getDefaultDisplaySync().densityPixels;
             const cssHeight: number = density > 0 ? Math.round(height / density) : 0;
+            this.ohsidianKeyboardCss = cssHeight;
             this.ohsidianPublishKeyboard(cssHeight);
           } catch (kbPublishException) {
             LogUtil.warn(TAG, 'keyboard publish failed: ' + JSON.stringify(kbPublishException));
@@ -284,39 +335,23 @@ export class WebAbility extends WebBaseAbility {
         });
       }
 
-      if (deviceInfo.deviceType === "tablet") {
-        try {
-          let isLayoutFullScreen = true;
-          data.setWindowLayoutFullScreen(isLayoutFullScreen)
-            .then(() => {
-              LogUtil.info(TAG, 'Succeeded in setting the window layout to full-screen mode.');
-            })
-            .catch((err: BusinessError) => {
-              LogUtil.error(TAG, 'Failed to set the window layout to full-screen mode. Cause:' + JSON.stringify(err));
-            });
-          let promise = data.setSpecificSystemBarEnabled('status', false);
-          promise.then(() => {
-            LogUtil.info(TAG, 'Succeeded in setting the system bar to be invisible.');
-          }).catch((err: BusinessError) => {
-            LogUtil.error(TAG,
-              `Failed to set the system bar to be invisible. Cause code: ${err.code}, message: ${err.message}`);
-          });
-          let sysBarProps: window.SystemBarProperties = {
-            statusBarColor: '#0000FF00',
-            navigationBarColor: '#0000FF00',
-          };
-          data.setWindowSystemBarProperties(sysBarProps)
-            .then(() => {
-              LogUtil.info(TAG, 'Succeeded in setting the system bar properties.');
-            })
-            .catch((err: BusinessError) => {
-              LogUtil.error(TAG, 'Failed to set the system bar properties. Cause: ' + JSON.stringify(err));
-            });
-        } catch (exception) {
-          LogUtil.error(TAG, 'Failed to set window status on pad onWindowStageCreate');
-        }
-      }
+      // OHSidian: the v40 shell unconditionally forced layout-fullscreen and
+      // hid the status bar for EVERY tablet window here - i.e. before we know
+      // whether this window is touch fullscreen or a free/PC window. The form
+      // factor is applied in ohsidianApplyWindowMode() right after loadContent
+      // (and re-applied on every shape change), so this block stays empty to
+      // avoid one wrong layout + status-bar flash per window.
     });
+
+    // Touch form factor: the engine sizes its BrowserWindow from
+    // <filesDir>/<vaultId>.json. A remembered free-window rect makes the
+    // post-switch / cold-start content fill only that box, which is the
+    // classic "fullscreen content does not fill the screen".
+    try {
+      this.ohsidianRepairTouchWindowState(mainWindow);
+    } catch (repairException) {
+      LogUtil.warn(TAG, 'touch window state repair failed: ' + JSON.stringify(repairException));
+    }
 
     const para: Record<string, Object | string[] | IUpdateStyle | boolean> = {
       'abilityId': this.abilityId,
@@ -357,32 +392,13 @@ export class WebAbility extends WebBaseAbility {
         }
       }, 800);
       // Window/ability creation delivers no resize event; a fresh free window
-      // keeps its creation-time viewport until the user drags it. Re-apply
-      // after the WMS transition settles (layout only - no republishing).
-      setTimeout(() => {
-        try {
-          this.ohsidianApplyWindowMode(window);
-        } catch (reapplyException1) {
-        }
-      }, 600);
-      setTimeout(() => {
-        try {
-          this.ohsidianApplyWindowMode(window);
-        } catch (reapplyException2) {
-        }
-      }, 1800);
-      setTimeout(() => {
-        try {
-          this.ohsidianApplyWindowMode(window);
-        } catch (reapplyException3) {
-        }
-      }, 3500);
-      try {
-        window.on('windowStatusChange', () => this.ohsidianApplyWindowMode(window));
-        window.on('windowSizeChange', () => this.ohsidianApplyWindowMode(window));
-      } catch (wmListenerException) {
-        LogUtil.warn(TAG, 'window mode listeners failed: ' + JSON.stringify(wmListenerException));
-      }
+      // keeps its creation-time viewport until the user drags it. One
+      // reconciliation after the WMS transition settles (main Round 88) - a
+      // ladder of re-applies only re-asserted the same dead path.
+      this.ohsidianScheduleViewportReconcile(window);
+      // Status/size listeners are registered ONCE in the getMainWindow callback
+      // above (they forward to native AND re-apply the shape). Registering a
+      // second pair here doubled every re-apply and mode-file write.
       this.ohsidianPollStart(window);
       if (this.useDarkMode) {
         this.setDarkModeButton(window);
@@ -442,6 +458,16 @@ export class WebAbility extends WebBaseAbility {
         let res: boolean = settings.registerKeyObserver(context,
           'window_pcmode_switch_status', settings.domainName.USER_PROPERTY, () => {
           this.contextAdapter?.updateWindowPcmodeSwitchStatus(context);
+          // A pure PC-mode switch keeps the window FLOATING at the same size, so
+          // no status/size event follows: re-apply the form factor explicitly.
+          const pcWindow: window.Window | undefined = this.ohsidianWindow;
+          if (pcWindow !== undefined) {
+            // Layout-fullscreen must be allowed to change even if the latched
+            // value looks equal (the form factor itself just changed).
+            this.ohsidianLayoutFullscreenApplied = undefined;
+            this.ohsidianApplyWindowMode(pcWindow);
+            this.ohsidianScheduleViewportReconcile(pcWindow);
+          }
         });
         LogUtil.info(TAG, 'register window_pcmode_switch_status,res:' + res + ',xcomponentId:' + this.xcomponentId);
         if (res) {
@@ -479,6 +505,25 @@ export class WebAbility extends WebBaseAbility {
 
   onWindowStageDestroy() {
     LogUtil.info(TAG, '[ohoswindow] in WebAbility onWindowStageDestroy.');
+    // A stage rebuild reuses this ability: the old window's listeners and
+    // timers must go, otherwise they keep pushing geometry of a dead window
+    // (duplicate mode publishes, viewport pushes for a destroyed surface).
+    this.ohsidianDetachWindowListeners();
+    if (this.ohsidianPollTimer >= 0) {
+      clearInterval(this.ohsidianPollTimer);
+      this.ohsidianPollTimer = -1;
+    }
+    if (this.ohsidianReconcileTimer !== -1) {
+      clearTimeout(this.ohsidianReconcileTimer);
+      this.ohsidianReconcileTimer = -1;
+    }
+    if (this.ohsidianFullscreenRetryTimer !== -1) {
+      clearTimeout(this.ohsidianFullscreenRetryTimer);
+      this.ohsidianFullscreenRetryTimer = -1;
+    }
+    this.ohsidianLayoutFullscreenApplied = undefined;
+    this.ohsidianLastPushedKey = '';
+    this.ohsidianLastPushedAt = 0;
     if (CheckEmptyUtils.isEmpty(this.xcomponentId)) {
       LogUtil.warn(TAG, 'onWindowStageDestroy component is not instantiated');
       return;
@@ -651,6 +696,9 @@ export class WebAbility extends WebBaseAbility {
           this.ohsidianPollLastW = w;
           this.ohsidianPollLastH = h;
           this.ohsidianApplyWindowMode(frameWindow);
+          // The poll is the only signal on this device when the WMS swallows
+          // both status and size events: reconcile the viewport explicitly.
+          this.ohsidianPushWindowSize(frameWindow, true);
           this.ohsidianMaybeRepublishFonts();
         }
       } catch (pollException) {
@@ -660,51 +708,58 @@ export class WebAbility extends WebBaseAbility {
   }
 
 
+  // Single entry point for the window shape: layout-fullscreen, system bars,
+  // decor, rect corrections and the published mode file all follow the CURRENT
+  // status + form factor (main 2.3.0 parity, rebuilt on the v40 surface).
   private ohsidianApplyWindowMode(frameWindow: window.Window): void {
     try {
+      this.ohsidianWindow = frameWindow;
       const status = frameWindow.getWindowStatus();
       const fullscreen: boolean = status === window.WindowStatusType.FULL_SCREEN;
-      if (deviceInfo.deviceType === 'tablet' && fullscreen) {
+      const touchTablet: boolean = this.ohsidianIsTouchTablet();
+      // Layout fullscreen (content extends under the system bars) is a TOUCH
+      // shape only; a free/maximized window keeps the bars outside its content.
+      // Latched by value (main Round 154): repeated identical calls pollute
+      // Chromium screen-info/DPR after mode switches.
+      const wantLayoutFullscreen: boolean = touchTablet && fullscreen;
+      if (this.ohsidianLayoutFullscreenApplied !== wantLayoutFullscreen) {
         try {
-          frameWindow.setWindowLayoutFullScreen(true);
-          frameWindow.setSpecificSystemBarEnabled('status', false);
-        } catch (fsLayoutException) {
-          LogUtil.warn(TAG, 'fullscreen layout apply failed: ' + JSON.stringify(fsLayoutException));
-        }
-        // Exiting a free window leaves Chromium's screen-info/DPR stale for a
-        // moment (page stretched + clipped until a restart). Re-assert the
-        // fullscreen layout and re-publish after the WMS transition settles so
-        // the engine recomputes its metrics on the refreshed surface.
-        setTimeout(() => {
-          try {
-            frameWindow.setWindowLayoutFullScreen(true);
-            frameWindow.setSpecificSystemBarEnabled('status', false);
-            this.ohsidianPublishSystemMode(frameWindow);
-            this.ohsidianPushWindowSize(frameWindow);
-          } catch (settleException) {
-            LogUtil.warn(TAG, 'layout settle failed: ' + JSON.stringify(settleException));
-          }
-        }, 700);
-      } else {
-        try {
-          frameWindow.setWindowLayoutFullScreen(false);
-          frameWindow.setSpecificSystemBarEnabled('status', true);
-        } catch (winLayoutException) {
-          LogUtil.warn(TAG, 'window layout restore failed: ' + JSON.stringify(winLayoutException));
+          frameWindow.setWindowLayoutFullScreen(wantLayoutFullscreen)
+            .then(() => {
+              this.ohsidianLayoutFullscreenApplied = wantLayoutFullscreen;
+              LogUtil.info(TAG, '[OHSidian] layout fullscreen ' + wantLayoutFullscreen + ' applied');
+            })
+            .catch((layoutError: BusinessError) => {
+              LogUtil.warn(TAG, 'layout fullscreen rejected: ' + JSON.stringify(layoutError));
+            });
+        } catch (layoutException) {
+          LogUtil.warn(TAG, 'layout fullscreen threw: ' + JSON.stringify(layoutException));
         }
       }
-      if (fullscreen && this.ohsidianUserDrawsFrame()) {
+      try {
+        frameWindow.setSpecificSystemBarEnabled('status', !wantLayoutFullscreen);
+      } catch (barException) {
+        LogUtil.warn(TAG, 'system bar toggle failed: ' + JSON.stringify(barException));
+      }
+      // Decor has ONE owner: this method. The renderer draws Obsidian's own
+      // title bar in every shape, so the system caption stays hidden; the
+      // close/min/max trio only survives when the user asked to keep it in
+      // touch fullscreen. setUseNativeFrame only records the preference.
+      try {
         frameWindow.setWindowDecorVisible(false);
-        const keep: boolean = this.ohsidianKeepSystemTitleButtons();
+        const keep: boolean = (touchTablet && fullscreen) ? this.ohsidianKeepSystemTitleButtons() : false;
         frameWindow.setWindowTitleButtonVisible(keep, keep, keep);
-      } else {
-        // Free/PC window: the WMS does not draw a caption here, so let the
-        // RENDERER draw Obsidian's own title bar (which carries the
-        // close/maximize/minimize controls) and keep the window draggable.
-        frameWindow.setWindowDecorVisible(false);
-        frameWindow.setWindowTitleButtonVisible(false, false, false);
         frameWindow.setWindowTitleMoveEnabled(true);
-        frameWindow.setResizeByDragEnabled(true);
+        frameWindow.setResizeByDragEnabled(!(touchTablet && fullscreen));
+      } catch (decorException) {
+        LogUtil.warn(TAG, 'decor apply failed: ' + JSON.stringify(decorException));
+      }
+      // Rect corrections (main 2.3.0 state machine): touch windows must cover
+      // the display; free windows must not hang off it.
+      if (touchTablet && fullscreen) {
+        this.ohsidianForceFullscreenWindow(frameWindow);
+      } else {
+        this.ohsidianClampWindowToWorkArea(frameWindow);
       }
       this.ohsidianPublishSystemMode(frameWindow);
       this.ohsidianPushWindowSize(frameWindow);
@@ -1561,32 +1616,243 @@ export class WebAbility extends WebBaseAbility {
   // without this a fullscreen->free-window switch draws the old fullscreen
   // viewport (white band right/bottom) and the reverse switch keeps the
   // free-window viewport (page stretched / clipped on the right).
-  private ohsidianPushWindowSize(frameWindow: window.Window): void {
+  // Runtime viewport update. This MUST be a resize event: OnWindowInitSize only
+  // stores the CREATION-time rect inside the native window adapter and never
+  // constructs a WindowSizeChangeEvent, so Chromium keeps laying out the old
+  // viewport after a fullscreen <-> free-window switch (the white band on the
+  // right/bottom, and the stretched page on the way back).
+  private ohsidianPushWindowSize(frameWindow: window.Window, force: boolean = false): void {
     try {
-      const prop = frameWindow.getWindowProperties();
-      const windowRect: WindowBound = {
+      const bound: WindowBound = this.ohsidianComputeViewportBound(frameWindow.getWindowProperties());
+      const key: string = bound.left + ',' + bound.top + ',' + bound.width + ',' + bound.height;
+      const now: number = Date.now();
+      if (!force && key === this.ohsidianLastPushedKey &&
+        now - this.ohsidianLastPushedAt < WebAbility.OHSIDIAN_REPUSH_DEDUPE_MS) {
+        return;
+      }
+      this.nativeContext.OnWindowSizeChange(this.xcomponentId, bound);
+      this.ohsidianLastPushedKey = key;
+      this.ohsidianLastPushedAt = now;
+      LogUtil.info(TAG, '[OHSidian] viewport pushed: ' + JSON.stringify(bound));
+    } catch (pushSizeException) {
+      LogUtil.warn(TAG, 'push viewport failed: ' + JSON.stringify(pushSizeException));
+    }
+  }
+
+  // Touch form factor: the window IS the display, so the viewport is the full
+  // windowRect. Free window: drawableRect (excludes caption/system bars), with a
+  // windowRect fallback while the drawable rect has not been composed yet.
+  private ohsidianComputeViewportBound(prop: window.WindowProperties): WindowBound {
+    if (this.ohsidianIsTouchTablet()) {
+      return {
         left: prop.windowRect.left,
         top: prop.windowRect.top,
         width: prop.windowRect.width,
         height: prop.windowRect.height
       };
-      // Fill the WHOLE window: in a free window drawableRect can be smaller
-      // than windowRect (system bars that are not actually inside the window),
-      // which left white bands on the right/bottom of the content surface.
-      const drawableRect: WindowBound = {
-        left: windowRect.left,
-        top: windowRect.top,
-        width: windowRect.width,
-        height: windowRect.height
-      };
-      const displayId: number = prop.displayId !== undefined ? prop.displayId : -1;
-      this.nativeContext.OnWindowInitSize(windowRect, drawableRect, displayId);
-      const state = frameWindow.getWindowStatus();
-      this.nativeContext.OnWindowInitState(state);
-      LogUtil.info(TAG, '[OHSidian] window bounds pushed: ' + JSON.stringify(windowRect));
-    } catch (pushSizeException) {
-      LogUtil.warn(TAG, 'push window size failed: ' + JSON.stringify(pushSizeException));
     }
+    if (!(prop.drawableRect.width > 0) || !(prop.drawableRect.height > 0)) {
+      return {
+        left: prop.windowRect.left,
+        top: prop.windowRect.top,
+        width: prop.windowRect.width,
+        height: prop.windowRect.height
+      };
+    }
+    return {
+      left: prop.windowRect.left + prop.drawableRect.left,
+      top: prop.windowRect.top + prop.drawableRect.top,
+      width: prop.drawableRect.width,
+      height: prop.drawableRect.height
+    };
+  }
+
+  // A status transition fires BEFORE the WMS animation settles (main Round 88),
+  // and the trailing windowSizeChange is not guaranteed on this device. One
+  // forced re-assert 300ms later is the correction; no ladder of retries.
+  private ohsidianScheduleViewportReconcile(frameWindow: window.Window): void {
+    if (this.ohsidianReconcileTimer !== -1) {
+      clearTimeout(this.ohsidianReconcileTimer);
+    }
+    this.ohsidianReconcileTimer = setTimeout(() => {
+      this.ohsidianReconcileTimer = -1;
+      this.ohsidianPushWindowSize(frameWindow, true);
+      this.ohsidianPublishSystemMode(frameWindow);
+    }, 300);
+  }
+
+  private ohsidianIsTouchTablet(): boolean {
+    if (deviceInfo.deviceType !== 'tablet') {
+      return false;
+    }
+    try {
+      const value: string = settings.getValueSync(this.context, 'window_pcmode_switch_status',
+        'false', settings.domainName.USER_PROPERTY);
+      return value !== 'true';
+    } catch (pcModeException) {
+      return false;
+    }
+  }
+
+  // main 2.3.0 BUG-003: the engine sizes its BrowserWindow from
+  // <filesDir>/<vaultId>.json (CSS/DIP bounds). A remembered free-window rect
+  // makes a touch-fullscreen launch create a small surface in the corner - the
+  // "content does not fill the screen" shape. Rewrite it to the display size
+  // before loadContent starts the engine.
+  private ohsidianRepairTouchWindowState(winObj: window.Window): void {
+    if (deviceInfo.deviceType !== 'tablet' || !this.ohsidianIsTouchTablet()) {
+      return;
+    }
+    try {
+      const st: number = winObj.getWindowStatus() as number;
+      if (st === window.WindowStatusType.FLOATING || st === window.WindowStatusType.SPLIT_SCREEN) {
+        return;
+      }
+    } catch (statusException) {
+      return;
+    }
+    try {
+      const filesDir: string = this.context.getApplicationContext().filesDir;
+      const regPath: string = filesDir + '/obsidian.json';
+      if (!fileIo.accessSync(regPath)) {
+        return;
+      }
+      const reg = JSON.parse(fileIo.readTextSync(regPath)) as Record<string, Object>;
+      const vaults = reg['vaults'] as Record<string, OhsidianVaultRecord> | undefined;
+      if (vaults === undefined || vaults === null) {
+        return;
+      }
+      let active: string = '';
+      const keys: string[] = Object.keys(vaults);
+      for (let i = 0; i < keys.length; i++) {
+        const v = vaults[keys[i]];
+        if (v !== undefined && v !== null && v.open === true) {
+          active = keys[i];
+          break;
+        }
+      }
+      if (active.length === 0) {
+        return;
+      }
+      const statePath: string = filesDir + '/' + active + '.json';
+      if (!fileIo.accessSync(statePath)) {
+        return;
+      }
+      const state = JSON.parse(fileIo.readTextSync(statePath)) as OhsidianWindowStateRecord;
+      const disp = display.getDefaultDisplaySync();
+      // Engine bounds are CSS/DIP; writing physical px made the renderer lay
+      // out a 2800 CSS-px page on a 2.25x tablet (whole UI doubled + clipped).
+      const dpr: number = disp.densityPixels > 0 ? disp.densityPixels : 1;
+      const dipW: number = Math.round(disp.width / dpr);
+      const dipH: number = Math.round(disp.height / dpr);
+      const w: number = state.width !== undefined ? state.width : 0;
+      const h: number = state.height !== undefined ? state.height : 0;
+      if (w === dipW && h === dipH && state.isMaximized === true) {
+        return;
+      }
+      const out: Record<string, Object> = {};
+      out['x'] = 0;
+      out['y'] = 0;
+      out['width'] = dipW;
+      out['height'] = dipH;
+      out['isMaximized'] = true;
+      out['devTools'] = state.devTools === true;
+      out['zoom'] = state.zoom !== undefined ? state.zoom : 0;
+      this.ohsidianWriteModeFile(statePath, out);
+      LogUtil.info(TAG, '[OHSidian] touch window state repaired: ' + w + 'x' + h + ' -> ' +
+        dipW + 'x' + dipH + ' dip (vault ' + active + ')');
+    } catch (repairException) {
+      LogUtil.warn(TAG, 'touch window state repair failed: ' + JSON.stringify(repairException));
+    }
+  }
+
+  // main 2.3.0: converting a fullscreen window into a free window can push the
+  // bottom/right edge beyond the display ("bottom of the window is not visible").
+  private ohsidianClampWindowToWorkArea(winObj: window.Window): void {
+    if (this.ohsidianIsTouchTablet()) {
+      return;
+    }
+    try {
+      const disp = display.getDefaultDisplaySync();
+      const rect = winObj.getWindowProperties().windowRect;
+      const fits: boolean = rect.left >= 0 && rect.top >= 0 &&
+        rect.left + rect.width <= disp.width && rect.top + rect.height <= disp.height;
+      if (fits) {
+        return;
+      }
+      const width: number = Math.min(rect.width, Math.round(disp.width * 0.8));
+      const height: number = Math.min(rect.height, Math.round(disp.height * 0.8));
+      const left: number = Math.max(0, Math.round((disp.width - width) / 2));
+      const top: number = Math.max(0, Math.round((disp.height - height) / 2));
+      winObj.resize(width, height)
+        .then(() => winObj.moveWindowTo(left, top))
+        .then(() => {
+          LogUtil.info(TAG, 'clamped window into display: ' + width + 'x' + height);
+        })
+        .catch((clampError: BusinessError) => {
+          LogUtil.warn(TAG, 'clamp window failed: ' + JSON.stringify(clampError));
+        });
+    } catch (clampException) {
+      LogUtil.warn(TAG, 'clamp window threw: ' + JSON.stringify(clampException));
+    }
+  }
+
+  // main 2.3.0: maximize(ENTER_IMMERSIVE) is not reliable on API 24 tablets -
+  // it can stop at a smaller rect than the display. Force the display rect.
+  private ohsidianForceFullscreenWindow(winObj: window.Window): void {
+    if (!this.ohsidianIsTouchTablet()) {
+      return;
+    }
+    try {
+      const disp = display.getDefaultDisplaySync();
+      const rect = winObj.getWindowProperties().windowRect;
+      if (rect.width >= disp.width && rect.height >= disp.height) {
+        return;
+      }
+      winObj.resize(disp.width, disp.height)
+        .then(() => winObj.moveWindowTo(0, 0))
+        .then(() => {
+          LogUtil.info(TAG, 'forced fullscreen rect: ' + disp.width + 'x' + disp.height);
+          this.ohsidianPushWindowSize(winObj, true);
+        })
+        .catch((forceError: BusinessError) => {
+          LogUtil.warn(TAG, 'force fullscreen failed: ' + JSON.stringify(forceError));
+          if (forceError.code === 1300002) {
+            this.ohsidianScheduleFullscreenRetry(winObj);
+          }
+        });
+    } catch (forceException) {
+      LogUtil.warn(TAG, 'force fullscreen threw: ' + JSON.stringify(forceException));
+    }
+  }
+
+  private ohsidianScheduleFullscreenRetry(winObj: window.Window): void {
+    if (this.ohsidianFullscreenRetryTimer !== -1) {
+      return;
+    }
+    this.ohsidianFullscreenRetryTimer = setTimeout(() => {
+      this.ohsidianFullscreenRetryTimer = -1;
+      this.ohsidianForceFullscreenWindow(winObj);
+    }, 350);
+  }
+
+  // main 2.3.0 detachWindowListeners: a stage rebuild (display/projection
+  // switch) reuses the ability, so listeners of the old window would keep
+  // forwarding geometry of a destroyed window.
+  private ohsidianDetachWindowListeners(): void {
+    const winObj: window.Window | undefined = this.ohsidianWindow;
+    if (winObj !== undefined) {
+      try { winObj.off('windowStatusChange'); } catch (e1) {}
+      try { winObj.off('windowSizeChange'); } catch (e2) {}
+      try { winObj.off('windowRectChange'); } catch (e3) {}
+      try { winObj.off('avoidAreaChange'); } catch (e4) {}
+      try { winObj.off('windowEvent'); } catch (e5) {}
+      try { winObj.off('windowVisibilityChange'); } catch (e6) {}
+      try { winObj.off('keyboardHeightChange'); } catch (e7) {}
+      try { winObj.off('displayIdChange'); } catch (e8) {}
+      try { winObj.off('windowTitleButtonRectChange'); } catch (e9) {}
+    }
+    this.ohsidianWindow = undefined;
   }
 
   private ohsidianPublishSystemMode(frameWindow?: window.Window): void {
@@ -1666,12 +1932,26 @@ export class WebAbility extends WebBaseAbility {
         'l': winL, 't': winT, 'w': winW, 'h': winH,
         'insetsTop': topInset, 'insetsBottom': bottomInset,
         'decor': touchLayout ? (this.ohsidianUserDrawsFrame() ? 'none' : 'system') : 'none',
-        'keyboard': 0, 'xcomponentId': this.xcomponentId
+        'keyboard': this.ohsidianKeyboardCss, 'xcomponentId': this.xcomponentId
       };
-      const wins: Record<string, Object> = {};
+      // Read-modify-write: multi-window (free/PC mode) keeps the OTHER windows'
+      // entries. Replacing the map lost their geometry/keyboard, and the renderer
+      // then fell back to the top-level fields (keyboard/insets crossing windows).
+      const existingWins = cfg['windows'];
+      const wins: Record<string, Object> = (existingWins !== undefined && existingWins !== null)
+        ? existingWins as Record<string, Object> : {};
       wins[this.xcomponentId] = winEntry;
       cfg['windows'] = wins;
-      cfg['focusedWindow'] = this.xcomponentId;
+      // Focus follows the WMS (WINDOW_ACTIVE/INACTIVE), not the publish order: a
+      // background window must not claim the keyboard/geometry slot.
+      if (this.ohsidianFocused) {
+        cfg['focusedWindow'] = this.xcomponentId;
+      } else {
+        const focusedNow = cfg['focusedWindow'];
+        if (focusedNow === this.xcomponentId) {
+          cfg['focusedWindow'] = '';
+        }
+      }
       this.ohsidianWriteModeFile(filePath, cfg);
       LogUtil.info(TAG, '[OHSidian] mode published: systemMode=' + cfg['systemMode'] +
         ' windowDecor=' + cfg['windowDecor']);

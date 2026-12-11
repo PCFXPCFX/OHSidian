@@ -66,6 +66,12 @@ export class IMFAdapter extends BaseAdapter {
 
   @LogMethod
   showTextInput(requestKeyboardReason: number) {
+    // A previous offListenIME() (window switch/blur) removes every listener;
+    // re-register before showing so the soft keyboard actually edits text.
+    if (!this.IMEonListen) {
+      this.onListenIME();
+      this.IMEonListen = true;
+    }
     if (deviceInfo.sdkApiVersion >= 15) {
       this.inputMethodController.showTextInput(requestKeyboardReason).then(() => {
       }).catch((err: BusinessError) => {
@@ -89,6 +95,10 @@ export class IMFAdapter extends BaseAdapter {
     this.inputMethodController.off('deleteRight');
     this.inputMethodController.off('sendFunctionKey');
     this.inputMethodController.off('moveCursor');
+    // Without clearing the latch the NEXT showTextInput() skips onListenIME()
+    // (it only registers when !IMEonListen), so the keyboard appears but every
+    // insertText/deleteLeft callback is gone until the process restarts.
+    this.IMEonListen = false;
   }
 
   private attachTextInputHelper(textConfigIMF: IMFAdapterTextConfig, requestKeyboardReason: number,

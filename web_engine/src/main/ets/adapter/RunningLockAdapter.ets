@@ -73,7 +73,9 @@ export class RunningLockAdapter extends BaseAdapter {
         return;
       }
       runningLock.create('prevent_app_suspension', runningLock.RunningLockType.BACKGROUND_USER_IDLE, (err: Error, lock: runningLock.RunningLock) => {
-        if (typeof err === 'undefined') {
+        // 部分 OpenHarmony 版本成功时回传 err = null，typeof null 是 object，
+        // 旧的 typeof 判断会把「创建成功」当成失败并把锁丢掉。
+        if (!err) {
           LogUtil.error(TAG, 'create running lock: ' + lock);
           this.recordLock = lock;
           try {

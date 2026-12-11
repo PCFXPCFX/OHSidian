@@ -37,7 +37,7 @@ import { ContextAdapter } from './ContextAdapter';
 import { inject, injectable } from 'inversify';
 import LogMethod from '../common/LogDecorator';
 import LogUtil from '../utils/LogUtil';
-import { NewWindowParam, WindowType, WindowBound } from "../interface/CommonInterface"
+import { NewWindowParam, WindowType, WindowBound, IParams } from "../interface/CommonInterface"
 import { WindowStyle, IStyleData, IUpdateStyle } from '../common/WindowStyle';
 
 const TAG: string = 'PopupWindow';
@@ -90,31 +90,55 @@ export class PopupWindowAdapter extends BaseWindowAdapter {
     super.initialize(param.window_id, windowClass);
     this.abilityManager?.addProxy(this);
     windowClass.setSubWindowModal(param.is_modal === true);
-    windowClass.moveWindowTo(param.bounds.left, param.bounds.top, (err: BusinessError) => {
-      let errCode: number = err.code;
-      if (errCode) {
-        LogUtil.error(TAG, `${windowType} failed to move the window. Cause:${JSON.stringify(err)}`);
-        return;
-      }
-      LogUtil.info(TAG, `${windowType} succeeded in moving the window.`);
-    });
-    windowClass.resize(param.bounds.width, param.bounds.height, (err: BusinessError) => {
-      let errCode: number = err.code;
-      if (errCode) {
-        LogUtil.error(TAG, `${windowType} failed to change the window size. Cause:${JSON.stringify(err)}`);
-        return;
-      }
-      LogUtil.info(TAG, `${windowType} succeeded in changing the window size.`);
-    });
+    // The engine can ask for a popup without geometry ({} / undefined): NaN
+    // move/resize is rejected by the WMS with 1300010 and the popup stays where
+    // it was created.
+    const bounds: WindowBound = param.bounds;
+    let left: number = 0;
+    let top: number = 0;
+    let width: number = 0;
+    let height: number = 0;
+    if (bounds !== undefined && bounds !== null) {
+      left = bounds.left;
+      top = bounds.top;
+      width = bounds.width;
+      height = bounds.height;
+    }
+    if (left > 0 || top > 0) {
+      windowClass.moveWindowTo(left, top, (moveError: BusinessError) => {
+        if (moveError.code) {
+          LogUtil.error(TAG, `${windowType} move failed. Cause:${JSON.stringify(moveError)}`);
+        }
+      });
+    }
+    if (width > 0 && height > 0) {
+      windowClass.resize(width, height, (resizeError: BusinessError) => {
+        if (resizeError.code) {
+          LogUtil.error(TAG, `${windowType} resize failed. Cause:${JSON.stringify(resizeError)}`);
+        }
+      });
+    }
 
-    const para: Record<string, string | IUpdateStyle> = {
+    const para: Record<string, string | IUpdateStyle | IParams> = {
       'xcomponentId': param.window_id,
+      // WebNodeHandleSubWindow reads its identity from these three keys; with only
+      // xcomponentId it got abilityId='' / originWindowId=0 / params.id='' and
+      // OnContentLoaded bound an empty identity, so the popup content never
+      // attached to the engine (blank dropdown/date/colour panels).
+      'subWindowParams': {
+        id: param.window_id,
+        size: [width > 0 ? width : 0, height > 0 ? height : 0],
+        initColorRgb: param.init_color_argb
+      },
       'updateStyle': {
         'registerUpdateStyleFunction': WindowStyle.registerUpdateStyleFunction,
         'removeUpdateStyleFunction': WindowStyle.removeUpdateStyleFunction
       }
     };
     let storage: LocalStorage = new LocalStorage(para);
+    const ownerAbilityId: string = this.abilityManager.getProxy(param.parent_id)?.getAbilityId() ?? '';
+    storage.setOrCreate('abilityId', ownerAbilityId);
+    storage.setOrCreate('originWindowId', windowClass.getWindowProperties().id);
     windowClass.loadContent("pages/NodeHandleSubWindow", storage, (err: BusinessError) => {
       let errCode: number = err.code;
       if (errCode) {

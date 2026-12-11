@@ -721,3 +721,69 @@ main 的 `AppWindowAdapter` 有约 20 个 v40 上游没有的窗口方法/守卫
 **仍待评估（影响小）**：`launchContext`（从稳定窗口拉起新窗口）、`isClosing/pruneClosingWindows`（关闭中
 不再拉起的保护）、`SystemFloatingWindowAdapter` 的每侧边框换算。v40 的窗口创建链路与 main 不同，
 这三项需要在真机复现"打开新仓库跳转/关闭后拉起失败"时再决定是否移植。
+
+## 31. 两份审计报告的核验结论与修复（窗口/生命周期/全屏切换）
+
+对 `OHSidian-全屏与自由多窗切换窗口错位-代码级根因报告-v1.0` 与
+`OHSidian-rebase-electron-oh40-窗口与生命周期增量审计-v1.0` 逐条核验后修复。结论：**主因判断正确**，
+个别条目是误报或同源遗留，下面逐条记录。
+
+### 31.1 属实且已修复（P0）
+
+| 报告条目 | 核验 | 修复 |
+| --- | --- | --- |
+| 运行期视口重推用了 `OnWindowInitSize`（只写初值、不发 resize 事件） | 属实：`ohsidianPushWindowSize` 全链路（状态事件/轮询/600-1800-3500 补推）都汇入它；上游 v40 只在创建路径用该 API，运行期一律 `OnWindowSizeChange` | `ohsidianPushWindowSize` 改为 `OnWindowSizeChange(xcomponentId, bound)`，新增 `ohsidianComputeViewportBound`（触摸=windowRect，自由窗=drawableRect）、150ms 同值合并、300ms 单发对账 |
+| 缺少 `repairTouchWindowState`（引擎按旧自由窗矩形建 surface） | 属实 | 移植：`loadContent` 前把当前 vault 状态改写为整屏 DIP + `isMaximized` |
+| 缺少 `clampWindowToWorkArea` / `forceFullscreenWindow` | 属实 | 移植（含 1300002 单发重试） |
+| 缺少 `scheduleViewportReconcile`（状态事件早于动画落定） | 属实 | 移植：300ms 单发、强制重推 |
+| `setWindowLayoutFullScreen` 无值闩锁 | 属实 | 加 `ohsidianLayoutFullscreenApplied`，成功后才闩锁，舞台重建复位 |
+| 几何监听器 `drawableRect.left` 用两次、高度用 left | 属实（三处） | 统一走 `ohsidianComputeViewportBound` |
+| `cfg.windows` 整表替换、`focusedWindow` 无条件写自己 | 属实 | 读-改-写保留其他窗口；焦点改由 `WINDOW_ACTIVE/INACTIVE` + 舞台 ACTIVE 维护 |
+| 键盘高度每次发布被归零 | 属实 | 记住 `ohsidianKeyboardCss` 并写入窗口条目 |
+| 轮询 timer / 监听器不在销毁时清理 | 属实 | `ohsidianDetachWindowListeners` + 清理 poll/reconcile/retry timer、复位闩锁 |
+| 平板启动无条件 layout-fullscreen + 隐藏状态栏 | 属实（在 `getMainWindow` 回调里对每个窗口执行） | 整段删除：形态统一由 `ohsidianApplyWindowMode` 决定 |
+| `createWindow` 单位混用 / 空几何 / 固定 `STARTUP_SHOW` / 丢窗口偏好 | 属实（v40 上游代码，main 已修） | 移植 main 的完整实现：空几何回退 800×650 居中、位置×density、尺寸 DIP、每侧边框 px→DIP、按 `param.show`/触摸形态决定 visibility、透传 minimizable/maximizable/closable/alwaysOntop/resizable/isModal/isPanel |
+| `AppLifecycleAdapter.destroy` 不按 context 去重 | 属实 | 按 `getWindowContext()` 去重后逐个 `terminateSelf` |
+| `IMFAdapter.offListenIME` 不复位 `IMEonListen` | 属实 | 复位标志；`showTextInput` 前按需重新注册监听 |
+| `PopupWindowAdapter` 缺 `abilityId`/`originWindowId`/`subWindowParams` | 属实（`WebNodeHandleSubWindow` 读这三个键） | 补齐（abilityId 取父 ability），并加空几何守卫 |
+| `SystemFloatingWindowAdapter.cacheWindow` 用 active proxy 代替 parent_id | 属实 | 改为按 `param.parent_id` 解析父窗口，分支无 proxy 注册时不再注册（该适配器不实现 WebProxy） |
+| `setWindowLimits`/`SystemFloating.setBounds`/`setWindowLimits` 对称边框 | 属实 | 全部改每侧边框 |
+| `SubWindowAdapter.adjustBounds` 把左边框加到 top | 属实 | 改用 `drawableRect.top` |
+| `SubWindowAdapter` 空几何 / `proxy?.createSubWindow().then` 空值 / `addReuseWindow` 缺 return / `cancelSubWindow` 未 catch | 属实 | 四项逐个补 |
+| `maximize`/`minimize` 缺触摸形态守卫 | 属实 | 触摸形态直接 return（main Round 111 语义） |
+| `setUseNativeFrame` 与 `ohsidianApplyWindowMode` 双入口互相覆盖装饰 | 属实 | 装饰收敛到 `ohsidianApplyWindowMode`；`setUseNativeFrame` 只按策略应用（始终隐藏系统标题栏，触摸全屏按偏好保留三键） |
+| `WebAppAdapter` 硬编码 `com.huawei.ohos_chromium` / 适配器里 `getContext(this)` | 属实 | 改用自身 bundleName + 注入的 ContextAdapter 上下文 |
+| `RunningLockAdapter` 用 `typeof err === 'undefined'` 判成功 | 属实（null 会被误判） | 改 `if (!err)` |
+
+### 31.2 误报 / 不适用（未改）
+
+- **`setFullscreen` 没有退出路径（报告 3.6）**：报告按 main 的 JS 契约 `SetFullscreen(bool,id)` 推测；本分支的
+  原生侧是 v40 的 `libadapter.so`，其绑定与 v40 上游 ArkTS 一致（`SetFullscreen(id)`）。改签名反而会与原生不匹配。
+- **模式文件读-改-写并发（报告 3.7）**：全部写入都是主线程同步 `fileIo` 调用（`ohsidianWriteModeFile`
+  同步读写+rename），单线程下不存在两次读同一份旧内容的交错，误报。
+- **`PopupWindowAdapter` 单例多弹层（报告 2.3）**：与 main 同源设计；v40 的 HTML 弹层走 `SubWindowAdapter`
+  的多实例路径，`PopupWindow.*` 仅在原生显式调用时使用。保持现状，待真机确认是否有调用。
+- **`DeviceInfoAdapter` 死状态**：`registerDeviceModeChange` 在 main 与分支都无调用点（同源遗留）。本轮不激活它
+  （激活会额外引入 `updateAvoidAreaStatus` 的 layout-fullscreen 写入，与新的单入口策略冲突），而是把两个调用点
+  改为直接读系统设置的 `isTouchFormFactorStrict()`。
+- **`SubWindowAdapter.reuseSubWindow` 复用旧 surface（报告 1.5）**：该实现是 v40 上游自身的 NodeHandle 复用
+  机制（`OnContentLoaded` 重新绑定 NodeContent），与 main 时代的 XComponent 复用语义不同，禁用会破坏 v40 的
+  子窗池行为。保持现状。
+
+- **`MAXIMIZE` 是否算"全屏"（报告 3.6）**：本轮的策略是**最大化仍按桌面/自由窗处理**
+  （`layoutFullScreen=false` + 显示状态栏），因为 HarmonyOS 的最大化窗口铺满工作区、状态栏仍在窗口之上，
+  内容不需要延伸到状态栏下方；`FULL_SCREEN`（触摸全屏）才进 touch 形态。若真机出现"最大化后内容被状态栏挤小"
+  再改成 `layoutFullScreen=true` + insets 避让。
+- **`setBounds` 的 `hasFrame` 语义（报告 4.6）**：v40 绑定是 `SetBounds(id, bounds)`，没有 `hasFrame` 参数；
+  本轮在 `setBounds` 里加了 `requested / actual windowRect / drawableRect` 诊断日志，真机抓一次即可判断是否重复
+  加标题条（如果 `actual.height - requested.height` 恒等于一个 caption 高度，说明引擎传的就是外框）。
+
+### 31.3 待真机回归（设备本轮离线，未能执行）
+
+1. 全屏 ↔ 自由多窗各 5 次：无白边/无拉伸，`hilog` 出现 `[OHSidian] viewport pushed:`（而不是 `window bounds pushed:`）；
+2. `ohsidian-mode.json` 中 `windows` 在多窗口时保留两个条目、键盘高度不归零；
+3. 下拉/日期/颜色弹层内容正常、连续开两个弹层无残留；
+4. 关闭应用无大量 `terminateSelf` 失败；
+5. IME：弹出键盘→切窗→再点输入框仍可输入；
+6. PC 模式切换后 layout-fullscreen/状态栏/标题栏立即同步，无需拖动窗口；
+7. 新建仓库窗口尺寸/位置正确（`hilog` 无 `16000067`）。

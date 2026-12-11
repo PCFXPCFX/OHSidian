@@ -7,6 +7,7 @@ import { BusinessError } from '@ohos.base';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { window } from '@kit.ArkUI';
 import { BaseAdapter } from '../common/BaseAdapter';
+import { AbilityManager } from '../common/AbilityManager';
 import LogUtil from '../utils/LogUtil';
 import LogMethod from '../common/LogDecorator';
 import { AdapterType, NewWindowParam, WindowBound } from '../interface/CommonInterface';
@@ -20,15 +21,18 @@ const TAG: string = 'SystemFloatingWindowWindow';
 @injectable()
 export class SystemFloatingWindowAdapter extends BaseAdapter {
   private ctxAdapter: ContextAdapter;
+  private abilityManager: AbilityManager;
   private systemFloatingWindowManager: SystemFloatingWindowManager;
 
   constructor(
     @inject(ContextAdapter) ctxAdapter: ContextAdapter,
     @inject(SystemFloatingWindowManager) systemFloatingWindowManager: SystemFloatingWindowManager,
+    @inject(AbilityManager) abilityManager: AbilityManager,
   ) {
   super();
     this.ctxAdapter = ctxAdapter;
     this.systemFloatingWindowManager = systemFloatingWindowManager;
+    this.abilityManager = abilityManager;
   }
 
   @LogMethod
@@ -78,11 +82,17 @@ export class SystemFloatingWindowAdapter extends BaseAdapter {
       try {
         data.on('windowSizeChange', (size) => {
           const windowProp = data.getWindowProperties();
+          // Per-side borders (round 95): the caption exists only on TOP, so the
+          // width/height must subtract left/top and right/bottom separately.
+          const rightBorder: number = Math.max(0, windowProp.windowRect.width -
+            windowProp.drawableRect.left - windowProp.drawableRect.width);
+          const bottomBorder: number = Math.max(0, windowProp.windowRect.height -
+            windowProp.drawableRect.top - windowProp.drawableRect.height);
           let windowBound: WindowBound = {
-            left: windowProp.windowRect.left + windowProp.drawableRect.left,
-            top: windowProp.windowRect.top + windowProp.drawableRect.top,
-            width: size.width - windowProp.drawableRect.left - windowProp.drawableRect.left,
-            height: size.height - windowProp.drawableRect.top - windowProp.drawableRect.top,
+            left: windowProp.windowRect.left,
+            top: windowProp.windowRect.top,
+            width: size.width - windowProp.drawableRect.left - rightBorder,
+            height: size.height - windowProp.drawableRect.top - bottomBorder,
           };
           this.nativeContext.OnWindowSizeChange(param.window_id, windowBound);
         });
@@ -124,7 +134,7 @@ export class SystemFloatingWindowAdapter extends BaseAdapter {
       }
 
       let windowClass = data;
-      this.cacheWindow(param.window_id, windowClass);
+      this.cacheWindow(param.parent_id, param.window_id, windowClass);
 
       const proxy = this.ctxAdapter.getActiveProxy();
       const windowProperties = windowClass.getWindowProperties();
@@ -203,10 +213,20 @@ export class SystemFloatingWindowAdapter extends BaseAdapter {
     const windowProp = windowClass?.getWindowProperties();
     let xComBorder: number = windowProp?.drawableRect.left || 0;
     let xComTop: number = windowProp?.drawableRect.top || 0;
+    // Per-side borders (round 95, Bug 2): native frames carry only a top
+    // caption - the symmetric "+2x left" grew the height by one caption per call.
+    let xComRight: number = 0;
+    let xComBottom: number = 0;
+    if (windowProp && windowProp.drawableRect.width > 0 && windowProp.drawableRect.height > 0) {
+      xComRight = Math.max(0, windowProp.windowRect.width -
+        windowProp.drawableRect.left - windowProp.drawableRect.width);
+      xComBottom = Math.max(0, windowProp.windowRect.height -
+        windowProp.drawableRect.top - windowProp.drawableRect.height);
+    }
     bounds.left -= xComBorder;
     bounds.top -= xComTop;
-    bounds.width = bounds.width + xComBorder + xComBorder;
-    bounds.height = bounds.height + xComBorder + xComTop;
+    bounds.width = bounds.width + xComBorder + xComRight;
+    bounds.height = bounds.height + xComTop + xComBottom;
 
     try {
       windowClass.moveWindowTo(bounds.left, bounds.top)
@@ -298,13 +318,21 @@ export class SystemFloatingWindowAdapter extends BaseAdapter {
     const windowProp = windowClass?.getWindowProperties();
     let xComBorder: number = windowProp?.drawableRect.left || 0;
     let xComTop: number = windowProp?.drawableRect.top || 0;
+    let xComRight: number = 0;
+    let xComBottom: number = 0;
+    if (windowProp && windowProp.drawableRect.width > 0 && windowProp.drawableRect.height > 0) {
+      xComRight = Math.max(0, windowProp.windowRect.width -
+        windowProp.drawableRect.left - windowProp.drawableRect.width);
+      xComBottom = Math.max(0, windowProp.windowRect.height -
+        windowProp.drawableRect.top - windowProp.drawableRect.height);
+    }
 
     try {
       let windowLimits: window.WindowLimits = {
-        minWidth: minWidth === 0 ? minWidth : minWidth + xComBorder + xComBorder,
-        minHeight: minHeight === 0 ? minHeight : minHeight + xComTop + xComBorder,
-        maxWidth: maxWidth === 0 ? maxWidth : maxWidth + xComBorder + xComBorder,
-        maxHeight: maxHeight === 0 ? maxHeight : maxHeight + xComTop + xComBorder,
+        minWidth: minWidth === 0 ? minWidth : minWidth + xComBorder + xComRight,
+        minHeight: minHeight === 0 ? minHeight : minHeight + xComTop + xComBottom,
+        maxWidth: maxWidth === 0 ? maxWidth : maxWidth + xComBorder + xComRight,
+        maxHeight: maxHeight === 0 ? maxHeight : maxHeight + xComTop + xComBottom,
       };
       windowClass?.setWindowLimits(windowLimits)
         .catch((err: BusinessError) => {
@@ -411,13 +439,21 @@ export class SystemFloatingWindowAdapter extends BaseAdapter {
     return out_bounds;
   }
 
-  private cacheWindow(id: string, windowClass: window.Window) {
-    let mainWindowId = this.ctxAdapter.getActiveProxy().getWindowId();
-    if (mainWindowId) {
+  private cacheWindow(parentId: string, id: string, windowClass: window.Window) {
+    // The parent comes from the ENGINE request (param.parent_id). Using the
+    // active proxy registered the window under the wrong parent (or under none
+    // at all when the active proxy is a FakeWebProxy with an empty id), and the
+    // managed window then could not be found/shown/moved afterwards.
+    let mainWindowId = this.abilityManager.getProxy(parentId)?.getWindowId() ?? '';
+    if (mainWindowId.length === 0) {
+      mainWindowId = this.ctxAdapter.getActiveProxy().getWindowId();
+    }
+    if (mainWindowId.length > 0) {
       this.systemFloatingWindowManager.addSystemFloatingWindow(mainWindowId, {
         "id": id,
         "window": windowClass
       });
     }
+    // This adapter is not a per-window WebProxy (the manager routes every
   }
 };
