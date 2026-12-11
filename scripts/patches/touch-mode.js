@@ -4948,7 +4948,7 @@ function ohsidianSettingsRows(root){
        the published safe-area inset, so nothing hides under the bar). Turning it
        ON hides the bar in touch fullscreen and in window-mode fullscreen. */
     toggleEl(itemEl(basic,"隐藏系统状态栏",
-      "默认关闭：触摸全屏与窗口全屏都显示鸿蒙状态栏。开启后在这两种全屏形态下隐藏状态栏，内容仍按安全区避让。",true),
+      "全屏时隐藏鸿蒙状态栏。",true),
       ohsidianReadUiPrefs().hideSystemBar===true,
       function(on){
         var prefsBar=ohsidianReadUiPrefs();
@@ -4961,11 +4961,11 @@ function ohsidianSettingsRows(root){
         }catch(eBar){}
       });
     toggleEl(itemEl(basic,"隐藏模式下保留系统窗口按钮",
-      "开启：窗口边框样式选「隐藏」时仍显示鸿蒙的关闭/最大化/最小化（重启生效）。关闭：无边框时只显示 Obsidian 自己的标题栏。",true),
+      "边框样式选「隐藏」时仍显示系统窗口按钮。",true),
       ohsidianReadUiPrefs().keepSystemTitleButtons,
       function(on){ohsidianSetKeepSystemTitleButtons(on)});
     toggleEl(itemEl(basic,"嵌入网页跟随界面字体",
-      "开启后 Custom Frames / 网页视图里也使用当前字体（只改正文，代码块与图标字体保持原样）；默认关闭，改动在下次打开该网页时生效。",true),
+      "网页视图也使用当前字体，只改正文。",true),
       ohsidianReadUiPrefs().webviewFonts===true,
       function(on){
         var prefs=ohsidianReadUiPrefs();
@@ -4979,7 +4979,7 @@ function ohsidianSettingsRows(root){
     /* Feature is ON by default; this switch is the opt-OUT that restores the
        previous system widgets (maintainer requirement). */
     var popupCtl=itemEl(basic,"恢复系统默认弹窗控件",
-      "默认使用 Obsidian 样式（下拉、日期、颜色选择跟随主题）；开启则退回系统默认控件，立即生效。",true);
+      "改用系统自带的弹窗控件。",true);
     toggleEl(popupCtl,ohsidianPopupMode==="native",function(on){
       if(on){
         ohsidianPopupMode="native";
@@ -5024,11 +5024,11 @@ function ohsidianSettingsRows(root){
        normal users do not need them. The switch below reveals them and the
        choice is remembered in ui-prefs. */
     var advEls=[];
-    /* --- 旧功能（Legacy）：旧方案开关集中在这里，默认收起 --- */
-    var legacyGroup=collapsibleGroup("旧功能",
-      "旧引擎/旧实现方案的开关；默认收起，普通使用无需更改。",false);
-    toggleEl(itemEl(legacyGroup,"视频使用原生覆盖层（旧方案）",
-      "默认关闭：新 Chromium 引擎用系统硬解直接播放视频（H.264/HEVC 均可）。开启后改为原生 AVPlayer 覆盖层——仅在旧引擎或排查视频兼容问题时使用。",true),
+    /* 折叠分区按创建顺序排列：先建 Pandoc，旧功能在其下方。行内容在后面补。 */
+    var pandocGroup=collapsibleGroup("Pandoc","内置引擎信息与自检。",false);
+    var legacyGroup=collapsibleGroup("旧功能","旧方案的兼容开关。",false);
+    toggleEl(itemEl(legacyGroup,"视频使用原生覆盖层",
+      "用原生播放器覆盖层，视频异常时才需要。",true),
       ohsidianNativeVideoEnabled(),
       function(on){
         var prefs=ohsidianReadUiPrefs();
@@ -5039,8 +5039,7 @@ function ohsidianSettingsRows(root){
         }catch(eN){}
         ohsidianApplyVideoOverlayPref();
       });
-    var showAdvRow=itemEl(basic,"显示高级信息",
-      "展开 Pandoc 内置引擎、诊断与日志分区；普通使用无需开启。");
+    var showAdvRow=itemEl(basic,"显示高级信息","显示诊断与日志。");
     toggleEl(showAdvRow,ohsidianReadUiPrefs().showDiagnostics===true,
       function(on){
         try{
@@ -5053,11 +5052,9 @@ function ohsidianSettingsRows(root){
         }
       });
     /* 手写笔设置现在是独立的“手写笔”选项卡，见 ohsidianBuildStylusTab(). */
-    /* --- Pandoc（内置引擎信息）：独立分区，默认收起 --- */
+    /* --- Pandoc（内置引擎信息） --- */
     /* rev212: info rows only; paths are copy buttons (they were clipped when
        displayed inline). One control per row. */
-    var pandocGroup=collapsibleGroup("Pandoc",
-      "内置 WebAssembly 引擎的版本、位置、外部路径与自检；默认收起。",false);
     var pvInfo=function(){
       try{
         var p=window.__ohsidianPandoc;
@@ -5095,11 +5092,11 @@ function ohsidianSettingsRows(root){
       ctl.appendChild(btn);
     };
     var pandocNow=pvInfo();
-    addInfoValue(pandocGroup,"版本","内置 WebAssembly 引擎版本",pandocNow.version);
-    addInfoValue(pandocGroup,"状态","引擎运行状态",pandocNow.status);
-    addCopyRow(pandocGroup,"位置","随 HAP 安装的资源目录（复制路径）",function(){return pandocNow.dir});
-    addInfoValue(pandocGroup,"宿主","执行进程",pandocNow.host);
-    var extPathCtl=itemEl(pandocGroup,"外部路径","仅用于环境检查，不参与导出");
+    addInfoValue(pandocGroup,"版本","内核版本",pandocNow.version);
+    addInfoValue(pandocGroup,"状态","运行状态",pandocNow.status);
+    addCopyRow(pandocGroup,"位置","随安装包附带的资源目录",function(){return pandocNow.dir});
+    addInfoValue(pandocGroup,"宿主","运行进程",pandocNow.host);
+    var extPathCtl=itemEl(pandocGroup,"外部路径","仅供环境检查");
     if(extPathCtl){
       var extInp=document.createElement("input");
       extInp.type="text";
@@ -5116,7 +5113,7 @@ function ohsidianSettingsRows(root){
       extInp.addEventListener("blur",extSave);
       extPathCtl.appendChild(extInp);
     }
-    var selfTestCtl=itemEl(pandocGroup,"自检","运行内置引擎的 version / html / docx 转换");
+    var selfTestCtl=itemEl(pandocGroup,"自检","执行 version / html / docx 转换");
     if(selfTestCtl){
       var selfTestBtn=mk("button","","运行");
       selfTestBtn.addEventListener("click",function(){
@@ -5170,10 +5167,10 @@ function ohsidianSettingsRows(root){
       }catch(eV){}
       return out;
     })();
-    addInfoValue(diag,"Obsidian 内核","随 HAP 打包的 app.asar 版本",engineVersions.obsidian);
-    addInfoValue(diag,"Chromium 内核","引擎渲染/主进程使用的 Chromium 版本",engineVersions.chromium);
-    addInfoValue(diag,"Electron 版本","Electron-OH 运行时版本",engineVersions.electron);
-    addInfoValue(diag,"Node 版本","引擎内嵌 Node 运行时",engineVersions.node);
+    addInfoValue(diag,"Obsidian 内核","随安装包附带的版本",engineVersions.obsidian);
+    addInfoValue(diag,"Chromium 内核","引擎使用的版本",engineVersions.chromium);
+    addInfoValue(diag,"Electron 版本","Electron-OH 版本",engineVersions.electron);
+    addInfoValue(diag,"Node 版本","内嵌 Node 版本",engineVersions.node);
     diagRunRow(diag,"通用诊断","窗口 / 环境 / 插件概况",function(r){ohsidianShowStatusReport(r)});
     diagRunRow(diag,"Pandoc 诊断","外部路径环境检查 + 内置引擎自检",function(r){ohsidianRunPandocDiag(r)});
     diagRunRow(diag,"插件诊断","插件清单 / 加载状态 / 错误记录",function(r){ohsidianRunPluginIntegrityProbe(r)});
@@ -5187,17 +5184,17 @@ function ohsidianSettingsRows(root){
 
     /* --- 日志（最底部，独立分区；开关 + 选项卡） --- */
     var logGroup=newGroup("日志");
-    var captureRow=itemEl(logGroup,"日志捕获","开启后渲染层日志写入 console.log（默认仅错误）");
+    var captureRow=itemEl(logGroup,"日志捕获","渲染层日志写入文件");
     toggleEl(captureRow,ohsidianLogCaptureOn(),function(on){
       ohsidianSetLogCapture(on);
       if(typeof refreshLogPreview==="function")refreshLogPreview();
     });
-    var verboseRow=itemEl(logGroup,"详细日志","记录 log/info 等全部级别（重启生效）");
+    var verboseRow=itemEl(logGroup,"详细日志","记录全部级别，重启生效");
     toggleEl(verboseRow,ohsidianLogVerboseOn(),function(on){
       ohsidianSetLogVerbose(on);
       if(typeof refreshLogPreview==="function")refreshLogPreview();
     });
-    var logTabRow=itemEl(logGroup,"日志详情","选项卡: 运行日志 / 插件错误");
+    var logTabRow=itemEl(logGroup,"日志详情","运行日志 / 插件错误");
     var logTab="app";
     var tabAppBtn=mk("button","","运行日志");
     var tabPluginBtn=mk("button","","插件错误");
@@ -5254,8 +5251,8 @@ function ohsidianSettingsRows(root){
       });
       clearLogCtl.appendChild(clearLogBtn);
     }
-    addCopyRow(logGroup,"日志文件","console.log 位置（复制路径）",function(){return ohsidianConsoleLogPath()||""});
-    addCopyRow(logGroup,"错误记录","plugin-errors.json 位置（复制路径）",function(){
+    addCopyRow(logGroup,"日志文件","日志文件位置",function(){return ohsidianConsoleLogPath()||""});
+    addCopyRow(logGroup,"错误记录","插件错误位置",function(){
       try{return ohsidianPluginErrorsPath()||""}catch(eE){return ""}
     });
     advEls.push(logGroup.parentNode);
@@ -6296,7 +6293,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="234";
+var OHSIDIAN_PATCH_REV="235";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

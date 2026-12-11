@@ -57,7 +57,7 @@ try {
     // rev219 semantics: the page-style layer is ON by default; this switch is
     // the opt-out that restores the system widgets (label/desc must say so).
     'app popup restore-switch present': app.includes('恢复系统默认弹窗控件') &&
-      app.includes('默认使用 Obsidian 样式') &&
+      app.includes('改用系统自带的弹窗控件') &&
       app.includes('selectPopup'),
     'app popup default-on state':
       app.includes('return (p&&p.selectPopup==="native")?"native":"custom"') &&
@@ -94,13 +94,13 @@ try {
     'app video overlay is engine-aware opt-in':
       app.includes('function ohsidianNativeVideoDefaultOn(') &&
       app.includes('chrome>=138') &&
-      app.includes('视频使用原生覆盖层（旧方案）') &&
+      app.includes('视频使用原生覆盖层') &&
       app.includes('function ohsidianApplyVideoOverlayPref('),
         // rev223: settings > 诊断 states the engine identity (Obsidian asar / Chromium / Electron / Node).
     'app settings engine diagnostics':
       app.includes('Obsidian 内核') && app.includes('Chromium 内核') &&
       app.includes('Electron 版本') && app.includes('Node 版本'),
-    'app touch patch rev 234': app.includes('var OHSIDIAN_PATCH_REV="234";'),
+    'app touch patch rev 235': app.includes('var OHSIDIAN_PATCH_REV="235";'),
     // Ink layer (docs/STYLUS-PEN.md P1/P2). These markers prove the block was
     // injected, the sidecar store + pressure side-channel are wired, and the
     // shared loopback socket was extended for stylus/pen messages.
