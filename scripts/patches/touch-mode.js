@@ -147,16 +147,39 @@ try{
 }catch(eSS){}
 var KEY="EmulateMobile";
 var MODE_FILE="/ohsidian-mode.json";
+/* Font payload lives in its own file: the mode file is rewritten by ArkTS on
+   every geometry change, and parsing ~30KB of fonts on every poll tick was the
+   dominant cost while a window is dragged. */
+var FONTS_FILE="/ohsidian-fonts.json";
+var modeTextCache=null,modeCfgCache=null,modeCacheValid=false;
+var fontsTextCache=null,fontsCfgCache=null;
 function dataDir(){
   try{return require("@electron/remote").app.getPath("userData")}catch(e){}
   try{return require("electron").remote.app.getPath("userData")}catch(e){}
   return null;
 }
 function readMode(){
+  /* Cached: pollTick seeds modeTextCache from the text it already read, so a
+     tick that runs nine consumers performs ONE file read and ONE parse. */
+  if(modeCacheValid)return modeCfgCache;
   try{
     var dir=dataDir();if(!dir)return null;
     var txt=require("fs").readFileSync(dir+MODE_FILE,"utf8");
-    return JSON.parse(txt);
+    modeTextCache=txt;
+    try{modeCfgCache=JSON.parse(txt)}catch(eM){modeCfgCache=null}
+    modeCacheValid=true;
+    return modeCfgCache;
+  }catch(e){return null}
+}
+function invalidateModeCache(){modeCacheValid=false;modeTextCache=null;modeCfgCache=null}
+function readFonts(){
+  try{
+    var dir=dataDir();if(!dir)return null;
+    var txt=require("fs").readFileSync(dir+FONTS_FILE,"utf8");
+    if(txt===fontsTextCache)return fontsCfgCache;
+    fontsTextCache=txt;
+    try{fontsCfgCache=JSON.parse(txt)}catch(eF){fontsCfgCache=null}
+    return fontsCfgCache;
   }catch(e){return null}
 }
 /* Handover WS-1/WS-5 (weak-sandbox decision): ArkTS publishes the sandbox type
@@ -685,11 +708,12 @@ function applyWindowDecor(){
    cycle command) still win over this. */
 var FONT_STYLE_ID="ohsidian-system-fonts";
 var lastAppliedStack=null;
-function styleFontFamilyFromCfg(cfg){
+function styleFontFamilyFromCfg(cfg,fontsCfg){
   try{
     if(!cfg||typeof cfg.fontId!=="string"||!cfg.fontId)return null;
-    if(cfg.styleFonts){
-      var list=JSON.parse(cfg.styleFonts);
+    var sf=(fontsCfg&&fontsCfg.styleFonts)||cfg.styleFonts;
+    if(sf){
+      var list=JSON.parse(sf);
       if(Array.isArray(list)){
         for(var i=0;i<list.length;i++){
           if(list[i]&&list[i].id===cfg.fontId&&list[i].family)return list[i].family;
@@ -790,7 +814,7 @@ function applySystemFonts(){
   try{
     var cfg=readMode();
     applyThemeFontFace(cfg);
-    var mapped=styleFontFamilyFromCfg(cfg); /* diagnostic only */
+    var mapped=styleFontFamilyFromCfg(cfg,readFonts()); /* diagnostic only */
     /* OhosThemeFont first: resolves to the user's style font when one is
        active; silently falls through when it is not. */
     var stack='"OhosThemeFont","HarmonyOS Sans","HarmonyOS Sans SC","HarmonyOS Sans TC",ui-sans-serif,-apple-system,BlinkMacSystemFont,system-ui,"Segoe UI",Roboto,sans-serif;';
@@ -902,6 +926,8 @@ function pollTick(){
       var txt=require("fs").readFileSync(dir+MODE_FILE,"utf8");
       if(txt!==lastModeRaw){
         lastModeRaw=txt;
+        /* Hand the freshly read text to every consumer below. */
+        modeTextCache=txt;modeCfgCache=null;modeCacheValid=true;
         try{lastWant=syncFromSystem(lastWant)}catch(e){}
         /* Back gesture published by the @Entry pages (round 96). */
         try{applyBackPress()}catch(e){}
@@ -928,7 +954,7 @@ document.addEventListener("visibilitychange",function(){
    next file change. */
 try{
   window.addEventListener("focus",function(){
-    try{lastModeRaw=null}catch(e){}
+    try{lastModeRaw=null;invalidateModeCache()}catch(e){}
     try{applySafeArea()}catch(e){}
     try{applyKeyboard()}catch(e){}
   });
@@ -3052,9 +3078,14 @@ try{lastWant=syncFromSystem(lastWant)}catch(e){}
 var FONT_PROBE_SAMPLE="abcdefghijklmnopqrstuvwxyz0123456789";
 function refreshSystemFontGlobals(){
   try{
-    var c=readMode();
+    var f=readFonts();
+    var c=(f&&(f.systemFonts||f.fontFiles))?f:readMode();
     if(c&&c.systemFonts){
-      try{window.__ohsidianSystemFontsRaw=JSON.parse(c.systemFonts)}catch(e1){window.__ohsidianSystemFontsRaw=null}
+      /* Re-parse only when the payload text itself changed. */
+      if(c.systemFonts!==window.__ohsidianSystemFontsRawText){
+        window.__ohsidianSystemFontsRawText=c.systemFonts;
+        try{window.__ohsidianSystemFontsRaw=JSON.parse(c.systemFonts)}catch(e1){window.__ohsidianSystemFontsRaw=null}
+      }
     }
     if(!window.__ohsidianFontUsable)window.__ohsidianFontUsable={};
     if(!window.__ohsidianFontBridge)window.__ohsidianFontBridge={};
@@ -6192,7 +6223,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="231";
+var OHSIDIAN_PATCH_REV="232";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the
@@ -6375,9 +6406,11 @@ var install=function(app){
         var v=window.app&&window.app.vault;
         if(!v||typeof v.setConfig!=="function"){try{new Notice("OHSidian: 仓库未就绪")}catch(e){}return}
         var cfg=readMode()||{};
+        var fcfg=readFonts()||{};
         var fams=["@system"];
         try{
-          var list=cfg.systemFonts?JSON.parse(cfg.systemFonts):[];
+          var famSrc=fcfg.systemFonts||cfg.systemFonts;
+          var list=famSrc?JSON.parse(famSrc):[];
           for(var i=0;i<list.length&&fams.length<60;i++){
             if(typeof list[i]==="string"&&list[i]&&fams.indexOf(list[i])<0)fams.push(list[i]);
           }
@@ -6392,7 +6425,7 @@ var install=function(app){
         var idx=fams.indexOf(curFamily);
         var next=fams[(idx+1+fams.length)%fams.length]||"@system";
         var styleFamily=(function(){
-          try{var f=styleFontFamilyFromCfg(readMode());return typeof f==="string"?f:null}catch(e){return null}
+          try{var f=styleFontFamilyFromCfg(readMode(),readFonts());return typeof f==="string"?f:null}catch(e){return null}
         })();
         var followLabel=styleFamily?("跟随系统("+styleFamily+")"):"跟随系统(默认栈)";
         if(next==="@system"){

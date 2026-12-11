@@ -143,30 +143,30 @@ export class AppWindowAdapter extends BaseAdapter {
   createWindow(param: NewWindowParam) {
     LogUtil.info(TAG, `[ohoswindow] in AppWindowAdapter createWindow, param is ${JSON.stringify(param)}`);
     let abilityName: string = kAbilityMap.get(param.ability_type) ?? 'EntryAbility';
+    // Preferences are only forwarded when the engine actually set them: writing
+    // undefined/false here overrode WebBaseAbility.initParameters() defaults
+    // (minimizable = !hideTitleBar ...) and early windows lost their buttons.
+    const wantParams: Record<string, Object> = {};
+    wantParams['xcomponentId'] = param.window_id;
+    wantParams['hideTitleBar'] = param.hide_title_bar === true;
+    wantParams['useDarkMode'] = param.use_dark_mode === true;
+    wantParams['titleButtonVisible'] = param.caption_button_visible === true;
+    wantParams['focusable'] = param.focusable === true;
+    if (param.minimizable !== undefined) { wantParams['minimizable'] = param.minimizable; }
+    if (param.maximizable !== undefined) { wantParams['maximizable'] = param.maximizable; }
+    if (param.closable !== undefined) { wantParams['closable'] = param.closable; }
+    if (param.always_on_top !== undefined) { wantParams['alwaysOntop'] = param.always_on_top; }
+    if (param.resizable !== undefined) { wantParams['resizable'] = param.resizable; }
+    if (param.is_modal !== undefined) { wantParams['isModal'] = param.is_modal; }
+    if (param.is_panel !== undefined) { wantParams['isPanel'] = param.is_panel; }
+    wantParams['instanceKey'] = param.window_id;
+    wantParams['electronManagedWindow'] = true;
+    wantParams['webappWindow'] = param.app_id;
+    wantParams['initStatus'] = param.status;
     const want: Want = {
       bundleName: this.bundleName,
       abilityName: abilityName,
-      parameters: {
-        'xcomponentId': param.window_id,
-        'hideTitleBar': param.hide_title_bar === true,
-        'useDarkMode': param.use_dark_mode === true,
-        'titleButtonVisible': param.caption_button_visible === true,
-        // Window preferences (main parity): WebBaseAbility.initParameters()
-        // reads these; without them the engine request was silently replaced
-        // by the defaults (minimizable = !hideTitleBar etc.).
-        'minimizable': param.minimizable === true,
-        'maximizable': param.maximizable === true,
-        'closable': param.closable === true,
-        'alwaysOntop': param.always_on_top === true,
-        'resizable': param.resizable === true,
-        'isModal': param.is_modal === true,
-        'isPanel': param.is_panel === true,
-        'focusable': param.focusable === true,
-        instanceKey: param.window_id,
-        'electronManagedWindow': true,
-        'webappWindow': param.app_id,
-        'initStatus': param.status
-      }
+      parameters: wantParams
     };
 
     const windowClass = this.ctxAdapter.getActiveProxy().getWindow();
@@ -406,9 +406,14 @@ export class AppWindowAdapter extends BaseAdapter {
     // Diagnostic for the hasFrame question: v40 binds SetBounds(id, bounds)
     // without the hasFrame flag, so the requested rect is compared against the
     // real window rect here (a double caption add shows up as +1 caption).
-    LogUtil.info(TAG, 'setBounds requested=' + JSON.stringify(bounds) +
-      ' actual=' + JSON.stringify(windowProp?.windowRect) +
-      ' drawable=' + JSON.stringify(windowProp?.drawableRect));
+    // napi WindowBound/Rect stringify to "{}" on device, so print scalars.
+    const rectNow = windowProp?.windowRect;
+    const drawableNow = windowProp?.drawableRect;
+    LogUtil.info(TAG, 'setBounds requested=' + bounds.left + ',' + bounds.top + ' ' +
+      bounds.width + 'x' + bounds.height +
+      ' actual=' + (rectNow?.left ?? -1) + ',' + (rectNow?.top ?? -1) + ' ' +
+      (rectNow?.width ?? -1) + 'x' + (rectNow?.height ?? -1) +
+      ' drawable=' + (drawableNow?.width ?? -1) + 'x' + (drawableNow?.height ?? -1));
 
     try {
       if (windowClass.getWindowStatus() !== window.WindowStatusType.MAXIMIZE &&

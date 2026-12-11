@@ -75,7 +75,7 @@ export class SubWindowAdapter extends BaseAdapter {
         { left: parentProp.windowRect.left, top: parentProp.windowRect.top,
           width: Math.max(0, parentProp.windowRect.width), height: Math.max(0, parentProp.windowRect.height) } :
         { left: 0, top: 0, width: 800, height: 600 };
-      LogUtil.warn(TAG, 'createSubWindow without bounds, using the parent rect');
+      LogUtil.warn(TAG, 'reuseSubWindow without bounds, using the parent rect');
     }
     let fixedBounds = this.adjustBounds(parentId, rawBounds);
     const para: Record<string, IParams> = {
@@ -105,7 +105,7 @@ export class SubWindowAdapter extends BaseAdapter {
         { left: parentProp.windowRect.left, top: parentProp.windowRect.top,
           width: Math.max(0, parentProp.windowRect.width), height: Math.max(0, parentProp.windowRect.height) } :
         { left: 0, top: 0, width: 800, height: 600 };
-      LogUtil.warn(TAG, 'createSubWindow without bounds, using the parent rect');
+      LogUtil.warn(TAG, 'reuseSubWindow without bounds, using the parent rect');
     }
     let fixedBounds = this.adjustBounds(parentId, rawBounds);
     const reusableWindow =
@@ -116,7 +116,14 @@ export class SubWindowAdapter extends BaseAdapter {
         let mainWindowId = this.systemFloatingWindowManager.getMainWindowId(parentId);
         proxy = this.abilityManager.getProxy((mainWindowId as string));
       }
-      this.nativeContext.OnWindowCreated(proxy?.getAbilityId(), reusableWindow.subWindow.getWindowProperties().id,
+      // No ability => the native bind receives an undefined abilityId (the crash
+      // class documented in findReuseableSubWindow). Fall back to a fresh create.
+      if (!proxy) {
+        LogUtil.warn(TAG, `[ohoswindow] reuseSubWindow: parent ability unresolved: ${parentId}`);
+        return "";
+      }
+      const ownerAbilityId: string = proxy.getAbilityId();
+      this.nativeContext.OnWindowCreated(ownerAbilityId, reusableWindow.subWindow.getWindowProperties().id,
         reusableWindow.subWindow.getWindowProperties().name, reusableWindow.id, AdapterType.kSubWindow);
       LogUtil.info(
           TAG,
@@ -153,7 +160,7 @@ export class SubWindowAdapter extends BaseAdapter {
               reusableWindow.id !== reuseId || this.findSubWindow(reuseId) !== reusableWindow) {
             return;
           }
-          this.nativeContext.OnContentLoaded(proxy?.getAbilityId(), reusableWindow.subWindow.getWindowProperties().id,
+          this.nativeContext.OnContentLoaded(ownerAbilityId, reusableWindow.subWindow.getWindowProperties().id,
             reuseId, this.nodeHandleManager.getNodeContent(reuseId));
           return reusableWindow.subWindow.setWindowFocusable(
             this.nativeContext.IsSupportNodeHandleFeature() && param.focusable);

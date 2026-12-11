@@ -44,6 +44,11 @@ interface SecondInstancePayload {
 
 // Electron persists per-vault window state next to obsidian.json; the touch
 // form factor repairs it before the engine starts (main 2.3.0 BUG-003).
+interface OhsidianUiPrefs {
+  drawsFrame: boolean;
+  keepButtons: boolean;
+}
+
 interface OhsidianVaultRecord {
   path?: string;
   open?: boolean;
@@ -87,7 +92,17 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianKeyboardCss: number = 0;
   private ohsidianLastPushedKey: string = '';
   private ohsidianLastPushedAt: number = 0;
-  private ohsidianFocused: boolean = true;
+  // Focus starts FALSE: a STARTUP_HIDE (background) window must not claim the
+  // keyboard/geometry slot before the WMS reports it active.
+  private ohsidianFocused: boolean = false;
+  private ohsidianVisible: boolean = true;
+  private ohsidianIdleTicks: number = 0;
+  // PC-mode form factor cached from the existing key observer: the geometry
+  // events read it per frame, and each read is a settings-service IPC.
+  private ohsidianTouchTabletCache: boolean | undefined = undefined;
+  private ohsidianPublishTimer: number = -1;
+  private ohsidianKeyboardTimer: number = -1;
+  private ohsidianKeyboardPending: number = -1;
   private ohsidianFullscreenRetryTimer: number = -1;
   private static readonly OHSIDIAN_REPUSH_DEDUPE_MS: number = 150;
 
@@ -241,7 +256,8 @@ export class WebAbility extends WebBaseAbility {
           // drawableRect.left twice and used left for the height.
           const windowBound: WindowBound = this.ohsidianComputeViewportBound(data.getWindowProperties());
           this.nativeContext.OnWindowSizeChange(this.xcomponentId, windowBound);
-          this.ohsidianPublishSystemMode(data);
+          // Debounced: one shared-file rewrite per settle, not per frame.
+          this.ohsidianSchedulePublishMode(data);
         });
       } catch (exception) {
         LogUtil.error(TAG,'Failed to listener for window size changes: ' + JSON.stringify(exception));
@@ -253,7 +269,7 @@ export class WebAbility extends WebBaseAbility {
           this.nativeContext.OnWindowRectChange(this.xcomponentId,
             windowBound,
             option.reason.valueOf());
-          this.ohsidianPublishSystemMode(data);
+          this.ohsidianSchedulePublishMode(data);
         });
       } catch (exception) {
         LogUtil.error(TAG,'Failed to listener for window rect changes: ' + JSON.stringify(exception));
@@ -264,7 +280,7 @@ export class WebAbility extends WebBaseAbility {
           if (type == window.WindowEventType.WINDOW_SHOWN) {
             const windowBound: WindowBound = this.ohsidianComputeViewportBound(data.getWindowProperties());
             this.nativeContext.OnWindowRectChange(this.xcomponentId, windowBound, 0);
-            this.ohsidianPublishSystemMode(data);
+            this.ohsidianSchedulePublishMode(data);
           }
           // Focus follows the WMS, not the publish order: the renderer must not
           // hand keyboard/geometry to a background window.
@@ -273,6 +289,7 @@ export class WebAbility extends WebBaseAbility {
             this.ohsidianPublishSystemMode(data);
           } else if (type == window.WindowEventType.WINDOW_INACTIVE) {
             this.ohsidianFocused = false;
+            this.ohsidianSchedulePublishMode(data);
           }
           this.nativeContext.OnWindowEvent(this.xcomponentId, type.valueOf());
         });
@@ -283,6 +300,10 @@ export class WebAbility extends WebBaseAbility {
       try {
         data.on("windowVisibilityChange", (visible) => {
           this.nativeContext.OnWindowVisibilityChange(this.xcomponentId, visible);
+          this.ohsidianVisible = visible;
+          if (visible) {
+            this.ohsidianIdleTicks = 0;
+          }
         });
       } catch (exception) {
        LogUtil.error(TAG, 'Failed to register callback: ' + JSON.stringify(exception));
@@ -294,8 +315,7 @@ export class WebAbility extends WebBaseAbility {
           try {
             const density: number = display.getDefaultDisplaySync().densityPixels;
             const cssHeight: number = density > 0 ? Math.round(height / density) : 0;
-            this.ohsidianKeyboardCss = cssHeight;
-            this.ohsidianPublishKeyboard(cssHeight);
+            this.ohsidianScheduleKeyboard(cssHeight);
           } catch (kbPublishException) {
             LogUtil.warn(TAG, 'keyboard publish failed: ' + JSON.stringify(kbPublishException));
           }
@@ -521,6 +541,14 @@ export class WebAbility extends WebBaseAbility {
       clearTimeout(this.ohsidianFullscreenRetryTimer);
       this.ohsidianFullscreenRetryTimer = -1;
     }
+    if (this.ohsidianPublishTimer !== -1) {
+      clearTimeout(this.ohsidianPublishTimer);
+      this.ohsidianPublishTimer = -1;
+    }
+    if (this.ohsidianKeyboardTimer !== -1) {
+      clearTimeout(this.ohsidianKeyboardTimer);
+      this.ohsidianKeyboardTimer = -1;
+    }
     this.ohsidianLayoutFullscreenApplied = undefined;
     this.ohsidianLastPushedKey = '';
     this.ohsidianLastPushedAt = 0;
@@ -659,6 +687,36 @@ export class WebAbility extends WebBaseAbility {
     }
   }
 
+  // One JSON read per publish/apply instead of one per consumer: the frame
+  // style + button preference live in the same small prefs file.
+  private ohsidianReadUiPrefs(): OhsidianUiPrefs {
+    const prefs: OhsidianUiPrefs = { drawsFrame: false, keepButtons: false };
+    try {
+      const p: string = this.context.getApplicationContext().filesDir + "/ohsidian-ui-prefs.json";
+      if (!fileIo.accessSync(p)) {
+        return prefs;
+      }
+      const cfg = JSON.parse(fileIo.readTextSync(p)) as Record<string, Object>;
+      const style: string = cfg["frameStyle"] as string;
+      prefs.drawsFrame = style === 'hidden' || style === 'custom';
+      prefs.keepButtons = cfg["keepSystemTitleButtons"] === true;
+      return prefs;
+    } catch (prefsException) {
+      return prefs;
+    }
+  }
+
+  private ohsidianModePath(): string {
+    return this.context.getApplicationContext().filesDir + "/ohsidian-mode.json";
+  }
+
+  // Font payload lives in its own file: the mode file is rewritten on every
+  // geometry change, and carrying ~30KB of font data there meant a full
+  // read/parse/serialize/write per frame while a window is dragged.
+  private ohsidianFontsPath(): string {
+    return this.context.getApplicationContext().filesDir + "/ohsidian-fonts.json";
+  }
+
   private ohsidianKeepSystemTitleButtons(): boolean {
     try {
       const p: string = this.context.getApplicationContext().filesDir + "/ohsidian-ui-prefs.json";
@@ -680,12 +738,27 @@ export class WebAbility extends WebBaseAbility {
   // Some OHOS builds do not deliver windowStatusChange/windowSizeChange events
   // to ArkTS abilities reliably; poll once per second and re-apply only on a
   // real shape/size change (fullscreen <-> free window transitions).
+  // Some OHOS builds do not deliver windowStatusChange/windowSizeChange to ArkTS
+  // abilities reliably, so a poll backs the event path up. It must not cost two
+  // synchronous IPCs per second forever: an idle window (or a hidden one) backs
+  // off to a 5s tick.
   private ohsidianPollStart(frameWindow: window.Window): void {
     if (this.ohsidianPollTimer >= 0) {
-      clearInterval(this.ohsidianPollTimer);
+      clearTimeout(this.ohsidianPollTimer);
+      this.ohsidianPollTimer = -1;
     }
-    this.ohsidianPollTimer = setInterval(() => {
-      try {
+    this.ohsidianIdleTicks = 0;
+    this.ohsidianPollTick(frameWindow);
+    LogUtil.info(TAG, '[OHSidian] window mode poll started');
+  }
+
+  private ohsidianPollTick(frameWindow: window.Window): void {
+    let delay: number = 1000;
+    try {
+      if (!this.ohsidianVisible) {
+        // Hidden window: keep a slow liveness check, no geometry IPC storm.
+        delay = 5000;
+      } else {
         const st = frameWindow.getWindowStatus();
         const p = frameWindow.getWindowProperties();
         const w = p.windowRect.width;
@@ -695,16 +768,24 @@ export class WebAbility extends WebBaseAbility {
           this.ohsidianPollLastStatus = st;
           this.ohsidianPollLastW = w;
           this.ohsidianPollLastH = h;
+          this.ohsidianIdleTicks = 0;
           this.ohsidianApplyWindowMode(frameWindow);
           // The poll is the only signal on this device when the WMS swallows
           // both status and size events: reconcile the viewport explicitly.
           this.ohsidianPushWindowSize(frameWindow, true);
           this.ohsidianMaybeRepublishFonts();
+        } else {
+          this.ohsidianIdleTicks++;
+          if (this.ohsidianIdleTicks >= 30) {
+            delay = 5000;
+          }
         }
-      } catch (pollException) {
       }
-    }, 1000);
-    LogUtil.info(TAG, '[OHSidian] window mode poll started');
+    } catch (pollException) {
+    }
+    this.ohsidianPollTimer = setTimeout(() => {
+      this.ohsidianPollTick(frameWindow);
+    }, delay);
   }
 
 
@@ -848,8 +929,7 @@ export class WebAbility extends WebBaseAbility {
       }
       this.ohsidianFontRetries = 0;
       const fingerprint: string = this.ohsidianFontFingerprint(families);
-      const filePath: string = this.context.getApplicationContext().filesDir +
-        '/ohsidian-mode.json';
+      const filePath: string = this.ohsidianFontsPath();
       try {
         if (fileIo.accessSync(filePath)) {
           const prev = JSON.parse(fileIo.readTextSync(filePath)) as Record<string, Object>;
@@ -867,8 +947,18 @@ export class WebAbility extends WebBaseAbility {
       }
       const mappings: Array<Record<string, string>> = [];
       const seen: Set<string> = new Set<string>();
+      // Async descriptor passes FIRST: they resolve nearly every family without a
+      // synchronous font-service round-trip, so the main-thread stall of the
+      // first launch shrinks to the few leftovers the static query still owns.
+      await this.ohsidianAppendDescriptorFonts(mappings, seen, text.SystemFontType.STYLISH);
+      await this.ohsidianAppendDescriptorFonts(mappings, seen, text.SystemFontType.ALL);
+      let staticCalls: number = 0;
       for (let i = 0; i < families.length; i++) {
         const family: string = families[i];
+        if (seen.has(family)) {
+          continue;
+        }
+        staticCalls++;
         try {
           const info = font.getFontByName(family);
           if (info !== undefined && info.path !== undefined && info.path.length > 0) {
@@ -881,9 +971,7 @@ export class WebAbility extends WebBaseAbility {
         } catch (fontInfoException) {
         }
       }
-      LogUtil.info(TAG, 'font static pass: ' + mappings.length);
-      await this.ohsidianAppendDescriptorFonts(mappings, seen, text.SystemFontType.STYLISH);
-      await this.ohsidianAppendDescriptorFonts(mappings, seen, text.SystemFontType.ALL);
+      LogUtil.info(TAG, 'font static pass (leftovers): ' + staticCalls + ' lookups');
       const pickable: Array<string> = [];
       for (let i = 0; i < families.length; i++) {
         if (seen.has(families[i])) {
@@ -896,11 +984,16 @@ export class WebAbility extends WebBaseAbility {
           pickable.push(nm);
         }
       }
-      const patch: Record<string, Object> = {};
-      patch['systemFonts'] = JSON.stringify(pickable);
-      patch['fontFiles'] = JSON.stringify(mappings);
-      patch['systemFontsFingerprint'] = fingerprint;
-      this.ohsidianPatchModeField(patch);
+      // Font payload lives in ohsidian-fonts.json: the mode file is rewritten on
+      // every geometry change, so keeping ~30KB of font data there meant a full
+      // read/parse/serialize/write cycle per frame while dragging a window.
+      const fonts: Record<string, Object> = {};
+      fonts['systemFonts'] = JSON.stringify(pickable);
+      fonts['fontFiles'] = JSON.stringify(mappings);
+      fonts['systemFontsFingerprint'] = fingerprint;
+      this.ohsidianWriteModeFile(filePath, fonts);
+      // Drop the legacy copies from the mode file (older builds wrote them there).
+      this.ohsidianRemoveModeFields(['systemFonts', 'fontFiles', 'systemFontsFingerprint']);
       LogUtil.info(TAG, 'fonts published: mappings=' + mappings.length +
         ', pickable=' + pickable.length);
     } catch (fontsException) {
@@ -1346,9 +1439,21 @@ export class WebAbility extends WebBaseAbility {
               entries.push(item);
             }
           }
-          const patch: Record<string, Object> = {};
-          patch['styleFonts'] = JSON.stringify(entries);
-          this.ohsidianPatchModeField(patch);
+          const fontsPath: string = this.ohsidianFontsPath();
+          let fonts: Record<string, Object> = {};
+          try {
+            if (fileIo.accessSync(fontsPath)) {
+              fonts = JSON.parse(fileIo.readTextSync(fontsPath)) as Record<string, Object>;
+              if (!fonts) {
+                fonts = {};
+              }
+            }
+          } catch (fontsReadException) {
+            fonts = {};
+          }
+          fonts['styleFonts'] = JSON.stringify(entries);
+          this.ohsidianWriteModeFile(fontsPath, fonts);
+          this.ohsidianRemoveModeFields(['styleFonts']);
           LogUtil.info(TAG, 'style fonts published: ' + entries.length);
         }).catch((allException: Error) => {
           LogUtil.warn(TAG, 'style font resolve failed: ' + JSON.stringify(allException));
@@ -1685,11 +1790,29 @@ export class WebAbility extends WebBaseAbility {
     if (deviceInfo.deviceType !== 'tablet') {
       return false;
     }
+    const cached: boolean | undefined = this.ohsidianTouchTabletCache;
+    if (cached !== undefined) {
+      return cached;
+    }
+    return this.ohsidianRefreshTouchTablet();
+  }
+
+  // Reads the system setting and refreshes the cache. Called from the
+  // window_pcmode_switch_status observer (so a PC-mode switch invalidates it)
+  // and lazily on the first geometry event.
+  private ohsidianRefreshTouchTablet(): boolean {
+    if (deviceInfo.deviceType !== 'tablet') {
+      this.ohsidianTouchTabletCache = false;
+      return false;
+    }
     try {
       const value: string = settings.getValueSync(this.context, 'window_pcmode_switch_status',
         'false', settings.domainName.USER_PROPERTY);
-      return value !== 'true';
+      const touch: boolean = value !== 'true';
+      this.ohsidianTouchTabletCache = touch;
+      return touch;
     } catch (pcModeException) {
+      this.ohsidianTouchTabletCache = false;
       return false;
     }
   }
@@ -1768,13 +1891,27 @@ export class WebAbility extends WebBaseAbility {
 
   // main 2.3.0: converting a fullscreen window into a free window can push the
   // bottom/right edge beyond the display ("bottom of the window is not visible").
+  // main 2.3.0: converting a fullscreen window into a free window can push the
+  // bottom/right edge beyond the display ("bottom of the window is not visible").
+  // Only a FLOATING/SPLIT window on the PRIMARY display is corrected: a window on
+  // an external monitor legitimately sits outside the primary display, and
+  // clamping it there dragged it back to the tablet/PC screen on every event.
   private ohsidianClampWindowToWorkArea(winObj: window.Window): void {
     if (this.ohsidianIsTouchTablet()) {
       return;
     }
     try {
+      const prop = winObj.getWindowProperties();
+      const st: number = winObj.getWindowStatus() as number;
+      if (st !== window.WindowStatusType.FLOATING && st !== window.WindowStatusType.SPLIT_SCREEN) {
+        return;
+      }
+      const primaryId: number = display.getPrimaryDisplaySync().id;
+      if (prop.displayId !== primaryId) {
+        return;
+      }
       const disp = display.getDefaultDisplaySync();
-      const rect = winObj.getWindowProperties().windowRect;
+      const rect = prop.windowRect;
       const fits: boolean = rect.left >= 0 && rect.top >= 0 &&
         rect.left + rect.width <= disp.width && rect.top + rect.height <= disp.height;
       if (fits) {
@@ -1855,21 +1992,38 @@ export class WebAbility extends WebBaseAbility {
     this.ohsidianWindow = undefined;
   }
 
+  // Trailing debounce for geometry-driven publishes: a window drag fires
+  // size/rect events every frame, and each publish rewrites the shared file.
+  private ohsidianSchedulePublishMode(frameWindow: window.Window, delay: number = 180): void {
+    if (this.ohsidianPublishTimer !== -1) {
+      clearTimeout(this.ohsidianPublishTimer);
+    }
+    this.ohsidianPublishTimer = setTimeout(() => {
+      this.ohsidianPublishTimer = -1;
+      this.ohsidianPublishSystemMode(frameWindow);
+    }, delay);
+  }
+
   private ohsidianPublishSystemMode(frameWindow?: window.Window): void {
     try {
-      const filesDir: string = this.context.getApplicationContext().filesDir;
-      const filePath: string = filesDir + "/ohsidian-mode.json";
+      const filePath: string = this.ohsidianModePath();
+      let raw: string = '';
       let cfg: Record<string, Object> = {};
       try {
         if (fileIo.accessSync(filePath)) {
-          cfg = JSON.parse(fileIo.readTextSync(filePath)) as Record<string, Object>;
+          raw = fileIo.readTextSync(filePath);
+          cfg = JSON.parse(raw) as Record<string, Object>;
           if (!cfg) {
             cfg = {};
+            raw = '';
           }
         }
       } catch (readException) {
         cfg = {};
+        raw = '';
       }
+      // ONE prefs read for both decor fields (was two full reads).
+      const prefs: OhsidianUiPrefs = this.ohsidianReadUiPrefs();
       let isFullscreen: boolean = deviceInfo.deviceType === 'tablet';
       if (frameWindow) {
         try {
@@ -1878,7 +2032,8 @@ export class WebAbility extends WebBaseAbility {
           isFullscreen = deviceInfo.deviceType === 'tablet';
         }
       }
-      const touchLayout: boolean = deviceInfo.deviceType === 'tablet' && isFullscreen;
+      const touchTablet: boolean = this.ohsidianIsTouchTablet();
+      const touchLayout: boolean = touchTablet && isFullscreen;
       cfg['systemMode'] = touchLayout ? 'touch' : 'desktop';
       // System font-size scale: the renderer applies it with webFrame zoom.
       try {
@@ -1888,13 +2043,12 @@ export class WebAbility extends WebBaseAbility {
       } catch (fontScaleException) {
         cfg['fontScale'] = 1;
       }
-      cfg['windowDecor'] = touchLayout ? (this.ohsidianUserDrawsFrame() ? 'none' : 'system') : 'none';
+      const decor: string = touchLayout ? (prefs.drawsFrame ? 'none' : 'system') : 'none';
+      cfg['windowDecor'] = decor;
       // Diagnostics: this build has no CUSTOM_SANDBOX ACL, so js runtime is strong.
       cfg['sandbox'] = 'strong';
       cfg['sandboxDeclared'] = 'false';
       cfg['sandboxApi'] = '' + deviceInfo.sdkApiVersion;
-      // One avoidance layer only: the renderer pads body by these CSS px; the
-      // ArkUI Index padding and the engine drawableRect offset stay at 0.
       let topInset: number = 0;
       let bottomInset: number = 0;
       let winW: number = 0;
@@ -1904,16 +2058,13 @@ export class WebAbility extends WebBaseAbility {
       if (frameWindow) {
         try {
           const avoid = frameWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
+          const prop = frameWindow.getWindowProperties();
           const density: number = display.getDefaultDisplaySync().densityPixels;
           if (density > 0) {
             if (isFullscreen) {
               topInset = avoid.topRect.height / density;
               bottomInset = avoid.bottomRect.height / density;
-            } else {
-              topInset = 0;
-              bottomInset = 0;
             }
-            const prop = frameWindow.getWindowProperties();
             winL = prop.windowRect.left / density;
             winT = prop.windowRect.top / density;
             winW = prop.windowRect.width / density;
@@ -1926,12 +2077,10 @@ export class WebAbility extends WebBaseAbility {
       }
       const insets: Record<string, number> = { 'top': topInset, 'bottom': bottomInset };
       cfg['insets'] = insets;
-      // Per-window geometry: the renderer size-matches windows[] to resolve its
-      // own entry (overlay identity xcomponentId, keyboard height, focus).
       const winEntry: Record<string, Object> = {
         'l': winL, 't': winT, 'w': winW, 'h': winH,
         'insetsTop': topInset, 'insetsBottom': bottomInset,
-        'decor': touchLayout ? (this.ohsidianUserDrawsFrame() ? 'none' : 'system') : 'none',
+        'decor': decor,
         'keyboard': this.ohsidianKeyboardCss, 'xcomponentId': this.xcomponentId
       };
       // Read-modify-write: multi-window (free/PC mode) keeps the OTHER windows'
@@ -1942,8 +2091,9 @@ export class WebAbility extends WebBaseAbility {
         ? existingWins as Record<string, Object> : {};
       wins[this.xcomponentId] = winEntry;
       cfg['windows'] = wins;
-      // Focus follows the WMS (WINDOW_ACTIVE/INACTIVE), not the publish order: a
-      // background window must not claim the keyboard/geometry slot.
+      // Focus follows the WMS (WINDOW_ACTIVE/INACTIVE + stage ACTIVE), not the
+      // publish order. Single-window fallback: when no window ever claimed the
+      // slot, the primary window takes it so the renderer always has an answer.
       if (this.ohsidianFocused) {
         cfg['focusedWindow'] = this.xcomponentId;
       } else {
@@ -1951,6 +2101,14 @@ export class WebAbility extends WebBaseAbility {
         if (focusedNow === this.xcomponentId) {
           cfg['focusedWindow'] = '';
         }
+        if (cfg['focusedWindow'] === '' &&
+          this.xcomponentId === ConfigData.DEFAULT_WINDOW_ID) {
+          cfg['focusedWindow'] = this.xcomponentId;
+        }
+      }
+      const nextJson: string = JSON.stringify(cfg);
+      if (nextJson === raw) {
+        return;
       }
       this.ohsidianWriteModeFile(filePath, cfg);
       LogUtil.info(TAG, '[OHSidian] mode published: systemMode=' + cfg['systemMode'] +
@@ -1962,6 +2120,29 @@ export class WebAbility extends WebBaseAbility {
 
   // Read-modify-write one field of the shared mode file (keyboard height,
   // font scale): the renderer owns other fields and must keep them.
+  // IME animations fire keyboardHeightChange many times per open/close and
+  // each publish rewrote the whole mode file. Round to whole CSS px and fire
+  // once the animation settles.
+  private ohsidianScheduleKeyboard(cssHeight: number): void {
+    if (Math.abs(cssHeight - this.ohsidianKeyboardCss) < 1 && this.ohsidianKeyboardPending < 0) {
+      return;
+    }
+    this.ohsidianKeyboardPending = cssHeight;
+    if (this.ohsidianKeyboardTimer !== -1) {
+      clearTimeout(this.ohsidianKeyboardTimer);
+    }
+    this.ohsidianKeyboardTimer = setTimeout(() => {
+      this.ohsidianKeyboardTimer = -1;
+      const pending: number = this.ohsidianKeyboardPending;
+      this.ohsidianKeyboardPending = -1;
+      if (pending < 0) {
+        return;
+      }
+      this.ohsidianKeyboardCss = pending;
+      this.ohsidianPublishKeyboard(pending);
+    }, 100);
+  }
+
   private ohsidianPublishKeyboard(cssHeight: number): void {
     try {
       const filesDir: string = this.context.getApplicationContext().filesDir;
@@ -1990,6 +2171,44 @@ export class WebAbility extends WebBaseAbility {
       this.ohsidianWriteModeFile(filePath, cfg);
     } catch (keyboardException) {
       LogUtil.warn(TAG, 'keyboard publish failed: ' + JSON.stringify(keyboardException));
+    }
+  }
+
+  // JSON has no "delete": rebuild the object without the retired keys so the
+  // hot mode file stops carrying the font payload written by older builds.
+  private ohsidianRemoveModeFields(fields: Array<string>): void {
+    try {
+      const filePath: string = this.ohsidianModePath();
+      if (!fileIo.accessSync(filePath)) {
+        return;
+      }
+      const raw: string = fileIo.readTextSync(filePath);
+      const cfg = JSON.parse(raw) as Record<string, Object>;
+      if (!cfg) {
+        return;
+      }
+      let found: boolean = false;
+      for (let i = 0; i < fields.length; i++) {
+        if (cfg[fields[i]] !== undefined) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        return;
+      }
+      const kept: Record<string, Object> = {};
+      const keys: string[] = Object.keys(cfg);
+      for (let i = 0; i < keys.length; i++) {
+        const k: string = keys[i];
+        if (fields.indexOf(k) >= 0) {
+          continue;
+        }
+        kept[k] = cfg[k];
+      }
+      this.ohsidianWriteModeFile(filePath, kept);
+    } catch (removeException) {
+      LogUtil.warn(TAG, 'remove mode fields failed: ' + JSON.stringify(removeException));
     }
   }
 
@@ -2046,23 +2265,16 @@ export class WebAbility extends WebBaseAbility {
   }
 
   private onPadWindowStageCreate(windowClass: window.Window, storage: LocalStorage) {
-    this.updateAvoidAreaStatus(false);
-
+    // Platform-pad stage extras only. Layout-fullscreen, system bars and decor are
+    // owned by ohsidianApplyWindowMode (this used to force updateAvoidAreaStatus
+    // (false) here - i.e. fullscreen layout for a window that may be a free one -
+    // and set the decor a second time).
     this.ohsidianPublishSystemMode(windowClass);
 
-    if (this.ohsidianUserDrawsFrame()) {
-      try {
-        windowClass.setWindowDecorVisible(false);
-        const keep: boolean = this.ohsidianKeepSystemTitleButtons();
-        windowClass.setWindowTitleButtonVisible(keep, keep, keep);
-      } catch (eDecor) {
-        LogUtil.warn(TAG, "ohsidian frame hide failed: " + JSON.stringify(eDecor));
-      }
-    }
-
+    const prefs: OhsidianUiPrefs = this.ohsidianReadUiPrefs();
     let avoidArea = windowClass.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
     let statusBarHeight = avoidArea.topRect.height;
-    storage.setOrCreate('statusBarHeight', this.ohsidianUserDrawsFrame() ? 0 : statusBarHeight);
+    storage.setOrCreate('statusBarHeight', prefs.drawsFrame ? 0 : statusBarHeight);
     this.displayAdapter?.setStatusBarHeight(statusBarHeight);
 
     windowClass.on('avoidAreaChange', (data) => {
@@ -2071,7 +2283,8 @@ export class WebAbility extends WebBaseAbility {
       }
 
       let statusBarHeight = data.area.topRect.height;
-      storage.setOrCreate('statusBarHeight', this.ohsidianUserDrawsFrame() ? 0 : statusBarHeight);
+      const prefs: OhsidianUiPrefs = this.ohsidianReadUiPrefs();
+      storage.setOrCreate('statusBarHeight', prefs.drawsFrame ? 0 : statusBarHeight);
       this.ohsidianPublishSystemMode(windowClass);
       LogUtil.info(TAG, 'Avoidarea changes,statusBarHeight:' + statusBarHeight);
       this.displayAdapter?.setStatusBarHeight(statusBarHeight);
@@ -2080,17 +2293,10 @@ export class WebAbility extends WebBaseAbility {
         this.nativeContext.OnAvoidAreaChangeCallback(statusBarHeight);
       }
 
-      let prop = windowClass.getWindowProperties();
-      prop.drawableRect.height = prop.drawableRect.height + prop.drawableRect.top;
-      prop.drawableRect.top = 0;
-
-      let windowBound: window.Rect = {
-        left: prop.windowRect.left + prop.drawableRect.left,
-        top: prop.windowRect.top + prop.drawableRect.top + statusBarHeight,
-        width: prop.drawableRect.width,
-        height: prop.drawableRect.height - statusBarHeight,
-      };
-      this.nativeContext.OnWindowRectChange(this.xcomponentId, windowBound, 0);
+      // Same per-side viewport computation as the geometry listeners (the old
+      // inline formula subtracted the status bar a second time).
+      this.nativeContext.OnWindowRectChange(this.xcomponentId,
+        this.ohsidianComputeViewportBound(windowClass.getWindowProperties()), 0);
     });
   }
 

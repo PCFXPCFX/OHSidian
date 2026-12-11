@@ -787,3 +787,50 @@ main 的 `AppWindowAdapter` 有约 20 个 v40 上游没有的窗口方法/守卫
 5. IME：弹出键盘→切窗→再点输入框仍可输入；
 6. PC 模式切换后 layout-fullscreen/状态栏/标题栏立即同步，无需拖动窗口；
 7. 新建仓库窗口尺寸/位置正确（`hilog` 无 `16000067`）。
+
+## 32. 第三轮审计（修复核验 + 性能深查）的核验与改进
+
+对 `OHSidian-rebase-electron-oh40-修复核验与性能深度审计-v1.0` 核对代码后的结论与改动。
+
+### 32.1 性能问题：全部属实，已处理
+
+| 报告条目 | 核验 | 处理 |
+| --- | --- | --- |
+| 模式文件 34.6KB（真机 282 字族）在拖窗/缩放时每帧读-解析-序列化-写回 | 属实（`mode-48.json` 实测 34.6KB；size/rect 事件里直接调 `ohsidianPublishSystemMode`） | ①字体负载拆到 `ohsidian-fonts.json`（`systemFonts`/`fontFiles`/`styleFonts`/指纹），并清理模式文件里的旧键 → 热文件降到 ~1KB；②几何事件改走 `ohsidianSchedulePublishMode`（180ms 尾随去抖）；③`ohsidianPublishSystemMode` 先比对文件原文，内容相同直接返回（不写盘、不打印） |
+| `ohsidianIsTouchTablet()` 每几何事件一次设置同步 IPC | 属实 | 加 `ohsidianTouchTabletCache`，由既有 `window_pcmode_switch_status` 观察者失效 |
+| `ohsidianUserDrawsFrame()` 每次发布读两次 prefs | 属实 | 新增 `ohsidianReadUiPrefs()` 一次读到 `{drawsFrame, keepButtons}`，发布/装饰/状态栏都用它 |
+| 渲染层每变化 tick 9 次 `readMode()`（9 次读+解析 34KB） | 属实 | `readMode()` 加文本级缓存，`pollTick` 把自己读到的文本直接注入缓存 → 每 tick 1 次读、1 次解析；`focus`/`blur` 主动失效 |
+| 键盘动画期写风暴 | 属实 | `ohsidianScheduleKeyboard`：高度变化 ≥1px 才排队，100ms 去抖后一次写 |
+| 1 秒轮询无退避、不看可见性 | 属实 | 改成自适应 `setTimeout`：静止 30 tick 后退避到 5s；`windowVisibilityChange` 不可见时只做 5s 存活检查 |
+| 首启字体扫描阻塞主线程 | 属实 | 把**异步 descriptor 扫描提到最前**，`font.getFontByName` 只处理剩余族（原来对 282 族逐个同步 IPC） |
+| `mode published` 日志无去抖 | 属实 | 内容相同即不写不打印 |
+
+### 32.2 修复残留 / 新引入问题
+
+| 报告条目 | 核验 | 处理 |
+| --- | --- | --- |
+| `clampWindowToWorkArea` 只认主显、无形态门，外显窗口被拽回 | 属实 | 只在 `FLOATING`/`SPLIT_SCREEN` 且窗口 `displayId === 主显` 时钳制 |
+| `setBounds` 诊断日志 `JSON.stringify(napi)` 打印 `{}` | 属实（main 有同样的注释） | 改标量拼接（requested / actual / drawable） |
+| 偏好字段 `=== true` 归一化覆盖默认 | 属实 | 改为「引擎传了才写」（`param.minimizable !== undefined` 等），不再把 undefined 变成显式 false |
+| `ohsidianFocused` 初始 true 的首次发布竞态 | 属实 | 初始 false；`WINDOW_ACTIVE`/舞台 ACTIVE 置 true；主窗口在无人认领时兜底写入 `focusedWindow` |
+| `reuseSubWindow` 的 undefined abilityId 原生调用 | 属实 | 父 ability 解析不到时 `return ""`（走 fresh create），abilityId 只取一次 |
+| Popup `(0,0)` 不移动 | 属实 | 改为按坐标有效性判断（`isNaN`） |
+| `reuseSubWindow` 空几何日志文案写错 | 属实 | 已改 |
+| `windowRectChange` 用 `getWindowProperties()` 快照而非事件 rect | 可接受取舍 | 保留（300ms 对账兜底），文档记录 |
+| IMF 双注册 | 行为正确 | 保留（两处都判 `IMEonListen`） |
+
+### 32.3 顺带修掉的同类问题（报告未列）
+
+- `onPadWindowStageCreate()` 仍会 `updateAvoidAreaStatus(false)`（= 对每个平板窗口强制 layout-fullscreen）并二次设置装饰——
+  与 §31 的单入口策略冲突，已删除这两处副作用；`avoidAreaChange` 里的视口换算也改为共用 `ohsidianComputeViewportBound`。
+
+### 32.4 渲染层配套
+
+- `OHSIDIAN_PATCH_REV` 231 → 232，`scripts/verify-asar.cjs` 同步更新标记，asar 已 `--repatch`；
+- 渲染层新增 `readFonts()`：优先读 `ohsidian-fonts.json`，旧安装回退到模式文件里的旧字段（平滑升级）；
+- 字体选择器/样式字体解析同样改为先读字体文件。
+
+### 32.5 真机回归项（承接 §31.3）
+
+新增统计项：拖窗 30s 的 `mode published` 行数、`ohsidian-mode.json` mtime 频率、键盘开合一次的文件写入次数、
+静置 10 分钟的轮询频率（应退避到 5s）、外显窗口最大化/恢复不再被拽回主显。

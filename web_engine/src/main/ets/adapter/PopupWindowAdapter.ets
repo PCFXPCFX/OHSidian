@@ -104,7 +104,8 @@ export class PopupWindowAdapter extends BaseWindowAdapter {
       width = bounds.width;
       height = bounds.height;
     }
-    if (left > 0 || top > 0) {
+    // (0,0) is a legitimate popup position: gate on validity, not on > 0.
+    if (!isNaN(left) && !isNaN(top)) {
       windowClass.moveWindowTo(left, top, (moveError: BusinessError) => {
         if (moveError.code) {
           LogUtil.error(TAG, `${windowType} move failed. Cause:${JSON.stringify(moveError)}`);
