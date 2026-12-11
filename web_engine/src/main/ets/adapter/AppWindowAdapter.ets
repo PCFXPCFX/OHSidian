@@ -1339,6 +1339,13 @@ export class AppWindowAdapter extends BaseAdapter {
     if (this.isTabletPcMode()) {
       return true;
     }
+    // Round-12 (audit F1/M2): 自由多窗 is a PROCESS-level fact. Inside it the
+    // window status is FULL_SCREEN/MAXIMIZE, so a status-only predicate answers
+    // the opposite of WebAbility and the two writers fight over the decor. The
+    // shape machine carries the flag WebAbility maintains.
+    if (WindowShapeMachine.isFreeWindowMode()) {
+      return true;
+    }
     if (!windowClass) {
       return false;
     }

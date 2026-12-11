@@ -1192,3 +1192,41 @@ main（2.3.0，hweb 引擎）与 rebase（v40 Electron-OH）不是同一个引�
 | 深浅色 | ArkTS `SetThemeSource`（引擎 JSI） | ArkTS 启动推送 + 模式文件 `colorScheme` + **主进程 `nativeTheme.themeSource`**（引擎自带 Electron 模块） | rebase 双保险；引擎里确有 nativeTheme/prefers-color-scheme 实现 |
 | 矩形纠正 | `correctTouchFullscreen` 自愈 + clamp | 形态机自愈 + 事件口径强制 + clamp | 一致 |
 | 重试 | force 失败 1 次上限 | 同左 + 3s 沉浸提升保护 | 一致 |
+
+## 43. 按《oh40 vs main 差异清单与问题台账》逐条修复（Round-12）
+
+依据随附 XLSX（问题台账 B-01~B-18）与 DOCX（§4/§6 的代码落点与 main 对照）逐条处理。
+
+### 43.1 已修
+
+| 台账 | 缺陷 | 落点与做法 |
+|---|---|---|
+| B-02 / S1 | 底部 inset 只取 TYPE_SYSTEM，手势胶囊（TYPE_NAVIGATION_INDICATOR）漏掉 | 新增 \ohsidianBottomBarPx\：两类 avoid area 取 max，均为 0 时回退 drawable/window 差值 |
+| B-03 / S2 | 顶部 inset 未减 drawableRect.top，布局全屏被拒时双避让 | \	opPx = max(0, avoid.top - drawableRect.top)\ 后再除密度 |
+| B-04 / S3 | 状态栏颜色闩锁从不重置 | freeWindowModeChange、poll 形态翻转、onWindowStageDestroy、ui-prefs 变更、onConfigurationUpdate 五处重置 |
+| B-05 / S5 | FULL_SCREEN 下仍可能按偏好“显示”栏；MAXIMIZE 下发无效 IPC | FULL_SCREEN 直接强制 hidden 并返回；MAXIMIZE 且偏好关闭时不发 show |
+| B-06 / S6 | 主题切换不重申图标颜色 | onConfigurationUpdate 中重置闩锁并立即重下发 |
+| B-07 / F1 | \AppWindowAdapter.inWindowForm\ 不含自由多窗信号，与 WebAbility 谓词相反 | \WindowShapeMachine\ 增加静态 freeWindowMode 标记（WebAbility 在启动读取/事件/轮询三处写入），Adapter 读取它 |
+| B-08 / F2 | 自由窗 + 应用自绘样式会隐藏系统标题栏，浮窗失去拖动/最大化面 | 恢复 main BUG-003 语义：自由窗且非 PC 模式时强制系统标题栏；PC 模式仍尊重「窗口边框样式」 |
+| B-09 / M1 | 400ms 形态迟滞把 force 挡到 FULL_SCREEN 之后 | \ohsidianForceFullscreenWindow\：事件状态为 FULL_SCREEN/MAXIMIZE 时跳过 settled 门，仍在 FLOATING 窗口期执行 |
+| B-10 / F3 | ensureSystemCaption 半成功也写闩锁 | 只有 decor 调用成功才写；失败返回 false 让上游走隐藏分支 |
+| B-12 / F5 | 子窗 limits 用对称边框公式 | 改为 per-side（左右/上下分别加），与 AppWindowAdapter 一致 |
+| B-13 | 丢失 obsidian:// 与系统分享 skills | \electron/src/main/module.json5\ 补回 obsidian scheme + sendData/sendMultipleData + UTD 列表 |
+| B-14 | electron 模块 INTERNET/VIBRATE 权限为 0 | module.json5 补回两项（普通权限，无弹窗） |
+| B-16 / S4 | coversDisplay 仅 0.85 启发式，大浮窗误判为铺满 | 增加 \getAvailableArea\ 缓存（每次 apply 刷新），先比可用区再退回 85% |
+| B-01 / P0 | 引擎窗口 scale 滞留（本机实测：自由窗内 1644px 被折成 732 CSS，应 860） | 壳层无法重编译引擎，改为**闭环校准**：渲染层把真实 \innerWidth/innerHeight/dpr\ 写入模式文件（rev238），ArkTS 用 \窗口像素 ÷ 视口像素\ 算出系数再推视口，偏差 ≤2% 自动清除。文档 §1 已注明该系数不能修输入坐标（引擎侧根治仍需重编译） |
+
+### 43.2 未修（附原因）
+
+| 台账 | 原因 |
+|---|---|
+| B-11 / F4 | 未恢复整个 WindowDecorCapability 类；改为每个 setter 独立 try/catch 且仅在状态变化时打日志，801 噪声已降但未彻底去重 |
+| B-15 | PRIVACY_WINDOW / WINDOW_TOPMOST 属需要签名 ACL 的权限，单纯写回 module.json5 会静默失败；建议在设置页明确禁用并说明，而不是假装恢复 |
+| B-17 | \setWindowTitleMoveEnabled\ 在本机恒 801，且 SDK 无 \setWindowMoveEnabled\；需在 UI 上禁用该开关（未做） |
+| B-18 | \setOpacity\ 只改背景 alpha，需要引擎透明度通道，ArkTS 无解 |
+| §6.2 兜底 | 未接 relaunch 兜底：每次自由多窗往返都重启应用不可接受；等引擎修复 |
+
+### 43.3 关于深色模式
+
+用户诊断输出已显示 \深色查询: dark\，说明引擎的 \prefers-color-scheme\ 已跟随系统（Round-11 的 \
+ativeTheme.themeSource\ 生效）。若 Obsidian 仍显示浅色，则该应用的「基础颜色」被显式设成了浅色而非“跟随系统”，属应用内设置，不在壳层。

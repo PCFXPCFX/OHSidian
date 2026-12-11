@@ -927,6 +927,28 @@ function applyFontScale(){
    ArkTS side writes on every keyboardHeightChange / fontScale change, so
    consumers follow within one tick without dedicated polling ladders. */
 var modePollMs=200,hiddenPollMs=1000,lastModeRaw=null;
+/* Viewport report: the engine latches its device scale factor at window
+   creation, so after the system lowers the density (自由多窗) the web viewport no
+   longer matches the window pixels. ArkTS calibrates from these numbers. */
+function ohsidianPublishViewport(){
+  try{
+    var dir=dataDir();if(!dir)return;
+    var fs=require("fs");
+    var p=dir+MODE_FILE;
+    var cfg=JSON.parse(fs.readFileSync(p,"utf8"));
+    var next={
+      w:Math.round(window.innerWidth||0),
+      h:Math.round(window.innerHeight||0),
+      dpr:window.devicePixelRatio||1,
+      ts:Date.now()
+    };
+    var prev=cfg.viewport;
+    if(prev&&prev.w===next.w&&prev.h===next.h&&Math.abs((prev.dpr||0)-next.dpr)<0.001)return;
+    cfg.viewport=next;
+    writeModeFileSync(cfg);
+  }catch(e){}
+}
+
 function pollTick(){
   try{
     /* Round 100: a hidden window used to SKIP the read entirely and wait for
@@ -966,6 +988,15 @@ function pollTick(){
   }catch(e){}
   setTimeout(pollTick,document.hidden?hiddenPollMs:modePollMs);
 }
+try{
+  var vpTimer=-1;
+  window.addEventListener("resize",function(){
+    if(vpTimer!==-1)clearTimeout(vpTimer);
+    vpTimer=setTimeout(function(){vpTimer=-1;ohsidianPublishViewport();},250);
+  });
+  setTimeout(ohsidianPublishViewport,1500);
+  setInterval(ohsidianPublishViewport,5000);
+}catch(eVp){}
 document.addEventListener("visibilitychange",function(){
   if(!document.hidden){lastModeRaw=null}
 });
@@ -6293,7 +6324,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="237";
+var OHSIDIAN_PATCH_REV="238";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

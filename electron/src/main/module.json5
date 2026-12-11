@@ -17,6 +17,18 @@
     "deliveryWithInstall": true,
     "installationFree": false,
     "pages": "$profile:main_pages",
+    // Audit B-14: main declared INTERNET and VIBRATE here; oh40 dropped both.
+    // INTERNET is the loopback IPC between the renderer and the native video
+    // overlay, VIBRATE is the stylus/squeeze feedback. Normal permissions, no
+    // user prompt impact; devices without a motor simply reject the call.
+    "requestPermissions": [
+      {
+        "name": "ohos.permission.INTERNET"
+      },
+      {
+        "name": "ohos.permission.VIBRATE"
+      }
+    ],
     "metadata": [
       {
         "name": "electron_exec_path_ohos",
@@ -81,6 +93,39 @@
               {
                 "scheme": "link"
               }
+            ]
+          },
+          {
+            // Audit B-13: register the obsidian:// scheme again so OAuth deep-link
+            // callbacks (Remotely Save / 坚果云 login) and "open in Obsidian" links
+            // are routed to this app. main had it; oh40 dropped it while the
+            // ArkTS side still handles the Want (dead code + feature regression).
+            "actions": [
+              "ohos.want.action.viewData"
+            ],
+            "uris": [
+              {
+                "scheme": "obsidian"
+              }
+            ]
+          },
+          {
+            // Audit B-13: system share target (分享面板 / 华为分享 / 碰一碰). The
+            // system matches shared UTD types against this declaration, so every
+            // accepted type must be listed; maxFileSupported defaults to 0
+            // (= never listed), hence the explicit counts.
+            "actions": [
+              "ohos.want.action.sendData",
+              "ohos.want.action.sendMultipleData"
+            ],
+            "uris": [
+              { "scheme": "file", "utd": "general.image", "maxFileSupported": 9 },
+              { "scheme": "file", "utd": "general.video", "maxFileSupported": 9 },
+              { "scheme": "file", "utd": "general.audio", "maxFileSupported": 9 },
+              { "scheme": "file", "utd": "general.file", "maxFileSupported": 9 },
+              { "scheme": "file", "utd": "general.plain-text", "maxFileSupported": 1 },
+              { "scheme": "file", "utd": "general.hyperlink", "maxFileSupported": 1 },
+              { "scheme": "file", "utd": "general.html", "maxFileSupported": 1 }
             ]
           }
         ],

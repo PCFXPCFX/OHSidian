@@ -617,13 +617,22 @@ export class SubWindowAdapter extends BaseAdapter {
       return;
     }
     const prop = item.subWindow.getWindowProperties();
-    const border = prop?.drawableRect.left || 0;
-    const top = prop?.drawableRect.top || 0;
+    // Audit F5/B-12: per-side borders, same formula as AppWindowAdapter
+    // (main round 95). The symmetric formula added one caption too many to
+    // minHeight and one border too many to minWidth.
+    const xComLeft: number = prop?.drawableRect.left || 0;
+    const xComTop: number = prop?.drawableRect.top || 0;
+    let xComRight: number = 0;
+    let xComBottom: number = 0;
+    if (prop && prop.drawableRect.width > 0 && prop.drawableRect.height > 0) {
+      xComRight = Math.max(0, prop.windowRect.width - prop.drawableRect.left - prop.drawableRect.width);
+      xComBottom = Math.max(0, prop.windowRect.height - prop.drawableRect.top - prop.drawableRect.height);
+    }
     const limits: window.WindowLimits = {
-      minWidth: minWidth === 0 ? 0 : minWidth + border + border,
-      minHeight: minHeight === 0 ? 0 : minHeight + top + border,
-      maxWidth: maxWidth === 0 ? 0 : maxWidth + border + border,
-      maxHeight: maxHeight === 0 ? 0 : maxHeight + top + border,
+      minWidth: minWidth === 0 ? 0 : minWidth + xComLeft + xComRight,
+      minHeight: minHeight === 0 ? 0 : minHeight + xComTop + xComBottom,
+      maxWidth: maxWidth === 0 ? 0 : maxWidth + xComLeft + xComRight,
+      maxHeight: maxHeight === 0 ? 0 : maxHeight + xComTop + xComBottom,
     };
     item.subWindow.setWindowLimits(limits, true).catch((err: BusinessError) => {
       LogUtil.error(TAG, 'Failed to set SubWindow limits: ' + JSON.stringify(err));

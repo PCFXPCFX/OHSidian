@@ -127,6 +127,22 @@ export class WindowShapeMachine {
     return WindowShapeMachine.shared;
   }
 
+  // Round-12 (audit F1/M2): 自由多窗 is a PROCESS-level fact, not a per-ability
+  // one. The adapters (setUseNativeFrame / setBounds / setFullscreen) guard WMS
+  // calls and must answer with the same predicate WebAbility uses; without this
+  // they read the window status only, which is FULL_SCREEN/MAXIMIZE inside a
+  // maximized free window and therefore the opposite answer. Kept as a static
+  // so the pure class still performs no WMS calls - WebAbility maintains it.
+  private static freeWindowModeFlag: boolean = false;
+
+  static setFreeWindowMode(on: boolean): void {
+    WindowShapeMachine.freeWindowModeFlag = on;
+  }
+
+  static isFreeWindowMode(): boolean {
+    return WindowShapeMachine.freeWindowModeFlag;
+  }
+
   getProfile(): LayoutProfile {
     return this.profile;
   }
