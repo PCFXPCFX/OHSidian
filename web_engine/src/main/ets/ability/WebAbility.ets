@@ -614,7 +614,8 @@ export class WebAbility extends WebBaseAbility {
             this.ohsidianScheduleViewportReconcile(window);
             this.ohsidianSchedulePublishMode(window);
           });
-          this.ohsidianFreeWindowModeCache = window.isInFreeWindowMode();
+          const bootFreeMode: boolean | undefined = this.ohsidianQueryFreeWindowMode(window);
+          this.ohsidianFreeWindowModeCache = bootFreeMode === true;
           LogUtil.info(TAG, '[OHSidian] free window mode at boot: ' + this.ohsidianFreeWindowModeCache);
         } catch (freeModeRegisterException) {
           LogUtil.warn(TAG, 'freeWindowModeChange registration failed: ' +
@@ -954,7 +955,9 @@ export class WebAbility extends WebBaseAbility {
         // run the form transition, otherwise the app "does not react".
         if (deviceInfo.sdkApiVersion >= 22) {
           try {
-            const freeNow: boolean = frameWindow.isInFreeWindowMode();
+            const freeLive: boolean | undefined = this.ohsidianQueryFreeWindowMode(frameWindow);
+            const freeNow: boolean = freeLive === undefined
+              ? this.ohsidianFreeWindowModeCache : freeLive;
             if (freeNow !== this.ohsidianFreeWindowModeCache) {
               this.ohsidianFreeWindowModeCache = freeNow;
               LogUtil.info(TAG, '[OHSidian] free window mode (poll): ' + freeNow);
@@ -2338,6 +2341,13 @@ export class WebAbility extends WebBaseAbility {
 
   // Settled predicate used by every geometry/decor decision.
   private ohsidianInWindowForm(status: number = -1): boolean {
+    // A live FLOATING/SPLIT window is a window-form window by definition; this
+    // keeps the viewport/clamp decisions correct even while the form state is
+    // still settling (or when a flag lags a transition).
+    const st: number = status >= 0 ? status : this.ohsidianWindowStatusType(this.ohsidianWindow);
+    if (this.ohsidianStatusIsFreeWindow(st)) {
+      return true;
+    }
     return this.ohsidianWindowFormStable;
   }
 
@@ -2381,17 +2391,25 @@ export class WebAbility extends WebBaseAbility {
       status === window.WindowStatusType.MAXIMIZE;
   }
 
+  // Pure read of the event-maintained cache. The cache is written ONLY by the
+  // boot read, the freeWindowModeChange event and the poll comparison - never by
+  // a live query: the WMS updates its own flag slightly AFTER firing the event,
+  // so re-reading here returned false right after "entered 自由多窗" and the
+  // form snapped back to touch (viewport pushed as windowRect -> content
+  // shifted, the window looked like it did not fill).
   private ohsidianInFreeWindowMode(winObj?: window.Window): boolean {
+    return this.ohsidianFreeWindowModeCache;
+  }
+
+  private ohsidianQueryFreeWindowMode(winObj?: window.Window): boolean | undefined {
     const target: window.Window | undefined = winObj === undefined ? this.ohsidianWindow : winObj;
     if (target === undefined || deviceInfo.sdkApiVersion < 22) {
-      return this.ohsidianFreeWindowModeCache;
+      return undefined;
     }
     try {
-      const live: boolean = target.isInFreeWindowMode();
-      this.ohsidianFreeWindowModeCache = live;
-      return live;
+      return target.isInFreeWindowMode();
     } catch (freeModeException) {
-      return this.ohsidianFreeWindowModeCache;
+      return undefined;
     }
   }
 
