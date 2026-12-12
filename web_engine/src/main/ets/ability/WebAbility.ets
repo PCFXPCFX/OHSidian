@@ -1025,7 +1025,7 @@ export class WebAbility extends WebBaseAbility {
             // density signal instead of freezing.
             const densityNow: number = this.ohsidianDensityPixels();
             const freeByDensity: boolean = this.ohsidianBootDensity > 0 &&
-              densityNow > 0 && densityNow < this.ohsidianBootDensity - 0.05;
+              densityNow > 0 && densityNow < this.ohsidianBootDensity * 0.9;
             const freeNow: boolean = freeLive === undefined ? freeByDensity : freeLive;
             if (freeNow !== this.ohsidianFreeWindowModeCache) {
               this.ohsidianFreeWindowModeCache = freeNow;
@@ -1183,7 +1183,11 @@ export class WebAbility extends WebBaseAbility {
       // hide its own titlebar.
       if (status === window.WindowStatusType.MAXIMIZE) {
         this.ohsidianCaptionApplied = true;
-        this.ohsidianDecorPublished = 'system';
+        // R1: when the device cannot show the system caption at all, hiding the
+        // renderer's own titlebar would leave the window with no bar - publish
+        // 'none' so Obsidian keeps drawing its own (the frame IPC already
+        // downgrades to "hidden" in that case).
+        this.ohsidianDecorPublished = this.ohsidianCaptionCapability === false ? 'none' : 'system';
         return;
       }
       const freeWindowNow: boolean = this.ohsidianInFreeWindowMode(win) ||
@@ -1238,6 +1242,12 @@ export class WebAbility extends WebBaseAbility {
       } catch (readException) {
         cfg = {};
       }
+      // R2: the capability is part of what the caption decision depends on, so a
+      // change must force the next poll to re-apply (no re-entrant apply here -
+      // this runs inside one).
+      this.ohsidianAppliedPrefsKey = '';
+      this.ohsidianDecorApplied = undefined;
+      this.ohsidianCaptionApplied = false;
       cfg['systemCaptionAvailable'] = available;
       const tmp: string = p + '.tmp-' + Date.now();
       try {
@@ -2700,7 +2710,9 @@ export class WebAbility extends WebBaseAbility {
     }
     // Density fallback for the form: only a real drop counts as 自由多窗.
     if (this.ohsidianBootDensity > 0) {
-      const freeByDensity: boolean = density < this.ohsidianBootDensity - 0.05;
+      // R3: a RATIO, not an absolute delta: display-density tweaks on other
+      // devices can be smaller than 0.05 while still meaning "free window".
+      const freeByDensity: boolean = density < this.ohsidianBootDensity * 0.9;
       if (freeByDensity !== this.ohsidianFreeWindowModeCache) {
         this.ohsidianFreeWindowModeCache = freeByDensity;
         WindowShapeMachine.setFreeWindowMode(freeByDensity);
@@ -2984,7 +2996,11 @@ export class WebAbility extends WebBaseAbility {
     // opportunity. When the EVENT says FULL_SCREEN/MAXIMIZE the window is on its
     // way back to the touch regime, so the display-rect correction runs even if
     // the settled form still reports window mode.
-    const eventFullscreen: boolean = this.ohsidianWindowFullscreenShape(status);
+    // R4: only a FULL_SCREEN event in the TOUCH regime opens the correction
+    // window; a MAXIMIZE event inside 自由多窗 must not be "corrected" to the
+    // display rect (that would fight the window the user just maximized).
+    const eventFullscreen: boolean = status === window.WindowStatusType.FULL_SCREEN &&
+      !this.ohsidianInFreeWindowMode(winObj);
     if (!eventFullscreen && this.ohsidianInWindowForm(status)) {
       return;
     }

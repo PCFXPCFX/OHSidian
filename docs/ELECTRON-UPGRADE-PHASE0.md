@@ -1265,3 +1265,20 @@ ative、无能力探测、晚注册 | 属实 | 主进程 __ohEffectiveFrame 读�
 
 - **完整 WindowModeStateMachine 类**：方向正确，但当前 apply 层已按状态显式分支（TOUCH/FULL_SCREEN/MAXIMIZE/FLOATING 各自动作），再把 decor/bar 写入收敛进一个纯类需要同时改写 5 个写入者，风险与收益不匹配。本轮先落实审计给出的**转换表规则**（MAXIMIZE 归 WMS、FLOATING 才允许应用操作标题栏、FULL_SCREEN 隐藏、TOUCH 无标题栏），把类化列为后续结构性工作。
 - §3.4 多写入者合并：updateAvoidAreaStatus 在上一轮已改为只设置布局全屏（不再写系统栏），setUseNativeFrame 本轮加了 MAXIMIZE 门，写入者已从 5 个降到 3 个（apply / setUseNativeFrame / applySystemBars），剩余合并随状态机一起做。
+
+## 45. 按《d2373f4 完整审计终稿》修复残留 R1-R5（Round-14）
+
+终稿对我上一轮的核验（19 项修复）与 6 个残留判断基本准确。逐条处理：
+
+| 残留 | 级别 | 处理 |
+|---|---|---|
+| R1 MAXIMIZE 分支 decor 恒为 system，capability 降级时 Obsidian 自绘栏也不显示 | P2 | MAXIMIZE 分支按 ohsidianCaptionCapability 决定发布值：能力不可用（探测抛 801）时发布 decor='none'，让渲染层保留自绘标题栏；可用时仍为 system |
+| R2 ohsidianRecordCaptionCapability 不重置值键 | P2 | 能力变化时清空 ohsidianAppliedPrefsKey、装饰/标题栏闩锁，让下一次轮询重新 apply（不在 apply 内部递归调用） |
+| R3 密度回退阈值是绝对值 0.05 | P2 | 改为比例阈值 density < bootDensity × 0.9（轮询回退与密度主动回退两处） |
+| R4 eventFullscreen 含 MAXIMIZE，口径偏宽 | P3 | 收窄为 status === FULL_SCREEN && !isInFreeWindowMode()：自由多窗内的最大化不再触发触摸矩形纠正 |
+| R5 三处 setWindowLimits 未做 DIP→px 换算 | P3 | AppWindowAdapter / SubWindowAdapter / SystemFloatingWindowAdapter 统一先按 densityPixels 把 DIP 转 px，再加 per-side 边框（边框本来就是 px） |
+| R6 B-11/B-15/B-17/B-18 有意搁置 | P3 | 维持原判（文档 §43.2 / §43.4 已记录理由）；设置页禁用文案属产品决策，未自行改动 |
+
+### 45.1 状态
+
+构建通过（release HAP）。设备离线，本轮与上一轮的安装验证都未完成——待设备上线后按终稿 §6.1 的矩阵验收。

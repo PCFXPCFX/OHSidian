@@ -4,6 +4,7 @@
 
 import { inject, injectable } from 'inversify';
 import window from '@ohos.window';
+import { display } from '@kit.ArkUI';
 import { IParams,
          ISubWindowInfo,
          NewWindowParam,
@@ -628,11 +629,27 @@ export class SubWindowAdapter extends BaseAdapter {
       xComRight = Math.max(0, prop.windowRect.width - prop.drawableRect.left - prop.drawableRect.width);
       xComBottom = Math.max(0, prop.windowRect.height - prop.drawableRect.top - prop.drawableRect.height);
     }
+
+    // R5: the bridge speaks CSS/DIP (Electron semantics); window.WindowLimits is
+    // px. Without this the min/max limits were enforced at 1/density of the
+    // intended size (a 450-DIP minimum behaved like 200 DIP, so content could be
+    // clipped). Borders below are already px.
+    let densityPx: number = 1;
+    try {
+      const d: number = display.getDefaultDisplaySync().densityPixels;
+      if (d > 0) {
+        densityPx = d;
+      }
+    } catch (densityException) {
+      densityPx = 1;
+    }
+    const toPx = (v: number): number => v === 0 ? 0 : Math.round(v * densityPx);
+
     const limits: window.WindowLimits = {
-      minWidth: minWidth === 0 ? 0 : minWidth + xComLeft + xComRight,
-      minHeight: minHeight === 0 ? 0 : minHeight + xComTop + xComBottom,
-      maxWidth: maxWidth === 0 ? 0 : maxWidth + xComLeft + xComRight,
-      maxHeight: maxHeight === 0 ? 0 : maxHeight + xComTop + xComBottom,
+      minWidth: toPx(minWidth) === 0 ? 0 : toPx(minWidth) + xComLeft + xComRight,
+      minHeight: toPx(minHeight) === 0 ? 0 : toPx(minHeight) + xComTop + xComBottom,
+      maxWidth: toPx(maxWidth) === 0 ? 0 : toPx(maxWidth) + xComLeft + xComRight,
+      maxHeight: toPx(maxHeight) === 0 ? 0 : toPx(maxHeight) + xComTop + xComBottom,
     };
     item.subWindow.setWindowLimits(limits, true).catch((err: BusinessError) => {
       LogUtil.error(TAG, 'Failed to set SubWindow limits: ' + JSON.stringify(err));

@@ -5,7 +5,7 @@
 import { inject, injectable } from 'inversify';
 import { BusinessError } from '@ohos.base';
 import { deviceInfo } from '@kit.BasicServicesKit';
-import { window } from '@kit.ArkUI';
+import { display, window } from '@kit.ArkUI';
 import { BaseAdapter } from '../common/BaseAdapter';
 import { AbilityManager } from '../common/AbilityManager';
 import LogUtil from '../utils/LogUtil';
@@ -327,12 +327,28 @@ export class SystemFloatingWindowAdapter extends BaseAdapter {
         windowProp.drawableRect.top - windowProp.drawableRect.height);
     }
 
+
+    // R5: the bridge speaks CSS/DIP (Electron semantics); window.WindowLimits is
+    // px. Without this the min/max limits were enforced at 1/density of the
+    // intended size (a 450-DIP minimum behaved like 200 DIP, so content could be
+    // clipped). Borders below are already px.
+    let densityPx: number = 1;
+    try {
+      const d: number = display.getDefaultDisplaySync().densityPixels;
+      if (d > 0) {
+        densityPx = d;
+      }
+    } catch (densityException) {
+      densityPx = 1;
+    }
+    const toPx = (v: number): number => v === 0 ? 0 : Math.round(v * densityPx);
+
     try {
       let windowLimits: window.WindowLimits = {
-        minWidth: minWidth === 0 ? minWidth : minWidth + xComBorder + xComRight,
-        minHeight: minHeight === 0 ? minHeight : minHeight + xComTop + xComBottom,
-        maxWidth: maxWidth === 0 ? maxWidth : maxWidth + xComBorder + xComRight,
-        maxHeight: maxHeight === 0 ? maxHeight : maxHeight + xComTop + xComBottom,
+        minWidth: toPx(minWidth) === 0 ? 0 : toPx(minWidth) + xComBorder + xComRight,
+        minHeight: toPx(minHeight) === 0 ? 0 : toPx(minHeight) + xComTop + xComBottom,
+        maxWidth: toPx(maxWidth) === 0 ? 0 : toPx(maxWidth) + xComBorder + xComRight,
+        maxHeight: toPx(maxHeight) === 0 ? 0 : toPx(maxHeight) + xComTop + xComBottom,
       };
       windowClass?.setWindowLimits(windowLimits)
         .catch((err: BusinessError) => {
