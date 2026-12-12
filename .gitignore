@@ -124,3 +124,9 @@ scripts/stylus-eval/config.local.json
 # Python cache (scripts/ci helpers)
 __pycache__/
 *.pyc
+
+# 设备截图含个人信息，不入库（真机取证放本地或 .dsh-tmp）
+docs/images/electron-upgrade/
+screenshot_*.jpg
+screenshot_*.png
+Screenshot_*.png

@@ -104,9 +104,9 @@
 - 两线 **`Configure invalid argument` 计数 = 0**（旧 132 基座的三层缺陷 L1 症状不再出现）；
 - 观察项：循环/flush 边界会出现 `OhosVideoDecoder::DequeueOutput failed/drained` 警告，未影响持续播放（Phase 1 回归观察项）。
 
-![v37.2.1 HEVC 60s](images/electron-upgrade/spike-v37-hevc-60s.jpg)
+（v37.2.1 HEVC 60 秒真机截图已移除，见提交说明）
 
-![v40.0.1 HEVC 60s](images/electron-upgrade/spike-v40-hevc-60s.jpg)
+（v40.0.1 HEVC 60 秒真机截图已移除，见提交说明）
 
 > 判定：**双线通过**（§8.3 第一分支）→ 目标基座取更新代际 **v40.0.1**；`NativeVideoOverlay` 降为默认关闭的兜底；
 > W 路线（WebCodecs + Canvas）可重估。HEVC 8/10-bit 内联 `<video>` 在两条线上都真实出帧，
@@ -161,7 +161,7 @@ OHSidian 独有（必须迁移）：`CloudSyncAdapter`、`PasteBoardApadter`、`
 **真机验证（MatePad Air / API 26）**：签名安装成功、EntryAbility 拉起，
 **OHSidian 的 Obsidian 负载在 v40.0.1 引擎上正常显示**（见截图；视频标签为此前会话遗留）。
 
-![Phase 1: v40 基座启动 Obsidian](images/electron-upgrade/phase1-v40-base-obsidian.jpg)
+（Phase 1 基座启动截图已移除，见提交说明）
 
 **下一步（L2）**：以 v40 壳为基，把 98 文件/13.8k 行的 OHSidian 定制合并回来（窗口族 NodeHandle 挂接、
 touch-mode 补丁、NativeVideoOverlay、IME、弹窗接管等），并按 §7 的 D16–D20 逐项回归。
@@ -181,7 +181,7 @@ touch-mode 补丁、NativeVideoOverlay、IME、弹窗接管等），并按 §7 �
 hilog 中 `HCODEC` 走 `SurfaceImage-*` 输出、`ohsidian-native-videoSurface` 出现 **0 次**、`Configure invalid argument` **0 次**
 ——即覆盖层确实关闭，视频由新 Chromium 的平台硬解直接播放。
 
-![v40: 覆盖层关闭，原生 video + 硬解](images/electron-upgrade/video-overlay-off-v40.jpg)
+（覆盖层关闭时的原生视频截图已移除，见提交说明）
 
 > 注：v40 分支当前只合并了上游壳，`NativeVideoOverlay` 组件尚未随迁，因此分支上"手动开启"暂时不会出现覆盖层；
 > 该开关在旧 132 引擎（2.3.x）立即生效，待 L2-d 把组件接回 v40 后同样生效。
