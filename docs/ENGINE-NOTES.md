@@ -1,0 +1,112 @@
+# 引擎事实与已知问题
+
+> 本文记录代码无法表达的内容：当前引擎基座、实测取证、向引擎上游反馈的问题。
+> 迁移过程的逐轮记录已归档到 `archive/ELECTRON-UPGRADE-PHASE0.md`。
+
+## 1. 当前基座
+
+| 项 | 值 | 来源 |
+|---|---|---|
+| 运行时 | Electron-OH v40.0.1，引擎自报 `electron=40.0.1-release` | 发布包 `v40.0.1.20261028.2-release.zip` |
+| Chromium | 144.0.7559.76 | `libelectron.so` 字符串与 `process.versions.chrome` |
+| Node | 24.11.1 | 同上 |
+| 发布包 | 385,446,137 B，sha256 `5268fe3c…b1ac` | CPF-Electron releases |
+| `libelectron.so` | 186,990,528 B，sha256 `3afb8387…de46` | `electron/libs/arm64-v8a` |
+| `libadapter.so` | 7,807,136 B，sha256 `d6ab5617…d687` | 同上 |
+| `libffmpeg.so` | 2,206,464 B | 同上 |
+| Obsidian | 1.15.1，asar sha256 `42bf7f34…bb2eb` | `scripts/obsidian-artifacts.json` |
+| 渲染补丁 | rev 239 | `scripts/patches/touch-mode.js` |
+
+`libadapter.so` 与 `libelectron.so` 必须同代。只替换引擎二进制、保留旧 ArkTS 壳，
+或反向操作，都会出现接口缺失。
+
+## 2. 已知引擎缺陷：窗口缩放因子不跟随显示密度
+
+### 2.1 现象
+
+自由多窗打开时，系统把显示密度从 2.25 降到 1.9125。退出后密度恢复 2.25，
+窗口矩形也恢复为 `[0 0 2800 1840]`。引擎仍按 1.9125 换算：
+
+```
+2800 / 1.9125 = 1465 CSS 像素（正确值 1244）
+1465 × 2.25 = 3296 像素（超出窗口 18%）
+```
+
+自由多窗内方向相反：窗口 1644 像素，引擎按 2.25 折算成 732 CSS 像素，
+正确值 860，网页内容比窗口小 15%。
+
+### 2.2 取证
+
+设备日志（MatePad Air，API 26，2030055 构建）：
+
+| 时刻 | 场景 | 系统密度 | 渲染层视口 | 换算 |
+|---|---|---|---|---|
+| 20:37:02 | 触摸全屏 | 2.25 | 1245×818 | 2801 像素，等于窗口 |
+| 20:37:11 | 自由多窗内 | 1.9125 | 860×609 | 1644 像素，等于窗口 |
+| 20:37:18 | 退出自由多窗后 | 2.25 | 1465×963 | 3296 像素，超出窗口 |
+
+二进制取证：`UpdateWindowDeviceModeSwitchCB` 的处理函数位于 `0xf3b20`，
+只把模式写入全局变量后返回，不更新窗口缩放。`ScreenAdapter::ConvertDisplay`
+（`0x700b08`）能读到最新密度，但窗口的 px→DIP 换算不使用它。
+
+`OnDisplayChangeCallback` 不会让既有窗口重新读取密度。重新推送同一矩形无效，
+因为换算仍用旧缩放。
+
+### 2.3 壳层兜底：乘性校准
+
+`ohsidianCalibrateViewport`（`WebAbility.ets:2762`）做闭环校正。
+
+```
+渲染层报告 innerWidth/innerHeight/dpr → ohsidian-viewport.json
+分子 = 实际推送的视口（可绘制区）
+s ← s × (推送值 / 渲染值)，钳位 [0.5, 2]
+收敛后比值≈1，保持系数，不再清零
+窗口尺寸变化超过 8 像素或密度变化时重置系数
+```
+
+推导：设引擎缩放为 `e`，推送 `p` 后渲染层报告 `p/e`，则 `s ← s × e`。
+`s` 收敛到 `e` 后渲染值等于推送值，控制器停止。
+
+限制：校准只修正布局。输入坐标仍由引擎按旧缩放换算，右侧与底部约 18% 的区域
+可能点击偏移。彻底解决需要引擎修复。
+
+### 2.4 上游建议
+
+在 `ScreenAdapter::OnDisplayChange` 中通知所有 `WindowAdapter` 重新读取密度，
+并重发窗口尺寸事件；或新增 JSI `AppWindow.SetDeviceScaleFactor`。
+
+## 3. 与 main 分支的机制对照
+
+main 使用旧引擎，rebase 分支使用 v40。两者不是同一套接口，不能逐行平移。
+
+| 关注点 | main | rebase 现状 |
+|---|---|---|
+| 形态判定 | 电脑模式开关加实时窗口状态 | 电脑模式或 `isInFreeWindowMode()` 或实时浮窗状态；密度兜底 |
+| 发布 `systemMode` | 形态机按形状记忆决定 | 实时形态决定 |
+| 布局全屏 | 触摸形态与全屏窗口都开启 | 相同 |
+| 系统栏显隐 | `setWindowSystemBarEnable([])`，始终隐藏 | 同一接口，可配置；隐藏要求处于全屏状态 |
+| 状态栏配色 | 未处理 | 透明底色加深浅色图标 |
+| 标题栏策略 | `appDrawsFrame()` 判据；平板自由窗强制系统标题栏 | 同一判据；自由窗强制，电脑模式尊重用户样式 |
+| 视口基准 | 触摸用整窗，窗口用可绘制区 | 相同 |
+| 安全区发布 | 覆盖显示区时隐藏只给底部，可见给顶部加底部 | 相同 |
+| 深浅色 | ArkTS 推送主题源 | ArkTS 推送加主进程 `nativeTheme.themeSource` |
+| 矩形纠正 | 触摸形态自愈加钳制 | 形态机自愈加事件口径强制加钳制 |
+
+## 4. 引擎接口接线状态
+
+| 接口 | 状态 |
+|---|---|
+| `registerDisplayMonitor` | 已接，启动时注册 |
+| `registerAvailableAreaMonitor` | 已接 |
+| `OnDisplayChangeCallback` | 密度校正时手动调用，监视器自动调用 |
+| `UpdateWindowDeviceModeSwitchCB` | 已接，只写模式，不影响缩放 |
+| `SetWindowShadow` / `SetWindowIcon` / `SetFocusable` | 已实现 |
+| `ShiftWindowMouse/TouchEvent` | 已实现 |
+| `SetContentProtection` / `SetAlwaysOnTop` | 已实现，需要 ACL 权限，当前降级 |
+| `setWindowLimits`（三个适配器） | 已实现，输入按 DIP 处理并换算为像素 |
+
+## 5. 待上游修复清单
+
+1. 窗口缩放跟随显示密度（第 2 节）。
+2. `setWindowTitleMoveEnabled` 在平板恒返回 801。
+3. 引擎透明通道缺失，`setOpacity` 只影响窗口背景。

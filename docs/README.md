@@ -1,15 +1,26 @@
 # 文档索引
 
-> 发布前只需要读 **发布** 一栏；`archive/` 是历史取证，不是当前行为。
-> 新增内容请并入下面对应文件，不要再建平行文档。
+> 文档与代码冲突时，以代码为准。本文索引之外的内容属于历史取证，不作为行为依据。
+>
+> 新增内容请并入下面对应文件，不要另建平行文档。
+
+## 给 AI 辅助开发的阅读顺序
+
+1. 本索引
+2. [ARCHITECTURE](ARCHITECTURE.md)：分层与目录
+3. [WINDOW-BEHAVIOR](WINDOW-BEHAVIOR.md)：窗口行为表
+4. [ENGINE-NOTES](ENGINE-NOTES.md)：引擎事实与已知问题
+5. 升级期追加：[GUIDE](ELECTRON-UPGRADE-GUIDE.md)、[PLAYBOOK](ELECTRON-UPGRADE-PLAYBOOK.md)
+
+其他文档按需阅读，不要整仓喂入。
 
 ## 发布
 
 | 文档 | 用途 |
 |---|---|
-| [RELEASE](RELEASE.md) | 发布前检查清单、CI、签名、哈希、tag 流程 |
-| [CHANGELOG](CHANGELOG.md) | 对外版本记录（2.0.0 / 1.x） |
-| [STYLUS](STYLUS.md) | 手写笔方案、18 场景评测、发版验收清单 |
+| [RELEASE](RELEASE.md) | 发布前检查清单、签名、哈希、tag 流程 |
+| [CHANGELOG](CHANGELOG.md) | 对外版本记录 |
+| [STYLUS](STYLUS.md) | 手写笔方案、18 个评测场景、发版验收 |
 | [PERFORMANCE](PERFORMANCE.md) | 真机性能结论与已修复项 |
 
 ## 使用与功能
@@ -17,7 +28,7 @@
 | 文档 | 用途 |
 |---|---|
 | [README](../README.md) / [README_EN](../README_EN.md) | 项目介绍、构建、文档入口 |
-| [FEATURES](FEATURES.md) | 相对原版 Obsidian 的功能与差异 |
+| [FEATURES](FEATURES.md) | 相对原版 Obsidian 的功能差异 |
 | [tablet-demo](tablet-demo.md) | 平板功能演示（含 GIF） |
 
 ## 开发与设计
@@ -25,29 +36,29 @@
 | 文档 | 用途 |
 |---|---|
 | [ARCHITECTURE](ARCHITECTURE.md) | 分层、模块、适配器、目录结构 |
-| [DEV-ENV-SETUP](DEV-ENV-SETUP.md) | 从零搭建 DevEco 环境并装到平板 |
-| [window-state-machine](window-state-machine.md) | 三种窗口形态的状态机与历史修正 |
-| [PLATFORM-ADAPTATION](PLATFORM-ADAPTATION.md) | 平台能力差异清单与优先级 |
-| [DRAG-DROP-INBOUND](DRAG-DROP-INBOUND.md) | 拖入/分享/碰一碰的入站管线 |
-| [B-NATIVE-OVERLAY](B-NATIVE-OVERLAY.md) | 内联原生视频覆盖层设计 |
-| [HEVC-HARDWARE-DECODE-ANALYSIS](HEVC-HARDWARE-DECODE-ANALYSIS.md) | HEVC 硬解可行性评估 |
-| [ELECTRON-UPGRADE-PHASE0](ELECTRON-UPGRADE-PHASE0.md) | Electron 基座迁移 Phase 0（L0-1 双线核验） |
-| [ELECTRON-UPGRADE-GUIDE](ELECTRON-UPGRADE-GUIDE.md) | 后续如何跟随 Electron-OH / Chromium 升级 |
-| [ELECTRON-UPGRADE-PLAYBOOK](ELECTRON-UPGRADE-PLAYBOOK.md) | 升级可执行手册：步骤、分类合并法、回归矩阵、回滚 |
+| [DEV-ENV-SETUP](DEV-ENV-SETUP.md) | 从零搭建 DevEco 环境并安装到平板 |
+| [WINDOW-BEHAVIOR](WINDOW-BEHAVIOR.md) | 窗口形态、标题栏归属、状态栏、视口口径 |
+| [ENGINE-NOTES](ENGINE-NOTES.md) | 引擎基座事实、已知缺陷、与 main 的机制对照 |
+| [PLATFORM-ADAPTATION](PLATFORM-ADAPTATION.md) | 平台能力差异与弱沙箱、插件加载结论 |
+| [DRAG-DROP-INBOUND](DRAG-DROP-INBOUND.md) | 拖入、分享、碰一碰的入站管线 |
+| [IME-BRIDGE](IME-BRIDGE.md) | 输入法桥接 |
+| [ELECTRON-UPGRADE-GUIDE](ELECTRON-UPGRADE-GUIDE.md) | 何时升级、升到哪个版本 |
+| [ELECTRON-UPGRADE-PLAYBOOK](ELECTRON-UPGRADE-PLAYBOOK.md) | 升级操作步骤、合并方法、回归矩阵、回滚 |
 
-## 历史与问题记录
+## 历史取证
 
-| 文档 | 说明 |
+| 位置 | 说明 |
 |---|---|
-| [CHANGES-2026-09](CHANGES-2026-09.md) / [CHANGES-2026-10](CHANGES-2026-10.md) / [CHANGES-2026-11](CHANGES-2026-11.md) / [CHANGES-2026-12](CHANGES-2026-12.md) | 逐轮开发日志，含真机取证；只用于追溯 |
-| [archive/](archive/README.md) | 审计、性能、体积等已完成的历史报告 |
+| [archive/](archive/README.md) | 逐轮开发日志、审计报告、迁移期记录。只用于追溯，不作为行为依据 |
+
+历史结论已合并进 `WINDOW-BEHAVIOR`、`ENGINE-NOTES` 与 `PLATFORM-ADAPTATION`。
+两份视频文档的结论：HEVC 硬解受限于引擎解码桥缺少像素格式，等上游修复；
+原生视频覆盖层保留为设置项，默认关闭。
 
 ## 维护约定
 
-1. **一个主题一个文件**：手写只改 `STYLUS.md`，发布只改 `RELEASE.md`，不要另起
-   `STYLUS-XXX.md` / `RELEASE-NOTES-XXX.md`。
-2. **结论与证据分离**：当前行为写进顶层文档；一次性取证、审计、长日志放
-   `archive/` 或 CHANGES，顶层只留结论和链接。
-3. **版本号只写一处事实源**：`AppScope/app.json5`；README、CHANGELOG、RELEASE
-   必须与它一致。
-4. **发布前跑链接检查**：`node scripts/check-docs.cjs`（相对链接必须存在）。
+1. 一个主题一个文件。手写只改 `STYLUS.md`，发布只改 `RELEASE.md`。
+2. 当前行为写进顶层文档。一次性取证、审计、长日志放 `archive/`。
+3. 版本号只以 `AppScope/app.json5` 与 `OHSIDIAN_PATCH_REV` 为准。写文档前核对。
+4. 发布前执行 `node scripts/check-docs.cjs`，相对链接必须存在。
+5. 写作用语参考《中文技术文档写作规范》：结论直述，不写反转句式，中英文之间加空格。

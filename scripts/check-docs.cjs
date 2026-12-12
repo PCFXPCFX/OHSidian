@@ -11,24 +11,18 @@ const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
 const SKIP_DIRS = new Set(['node_modules', '.git', '.cache', 'oh_modules', 'artifacts', 'reports', '.dsh-tmp']);
-const SKIP_FILES = new Set([
-  'CHANGES-2026-09.md',
-  'CHANGES-2026-10.md',
-  'CHANGES-2026-11.md',
-  'CHANGES-2026-12.md',
-  'HEVC-HARDWARE-DECODE-ANALYSIS.md',
-  'B-NATIVE-OVERLAY.md',
-]);
+// 归档目录整体跳过：历史文件里的路径与版本号停留在写作时。
 
 function walk(dir, out) {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
     if (ent.name.startsWith('.') && ent.name !== '.github') continue;
+    if (ent.name === 'archive') continue;
     const p = path.join(dir, ent.name);
     if (ent.isDirectory()) {
       if (SKIP_DIRS.has(ent.name)) continue;
       walk(p, out);
     } else if (ent.isFile() && ent.name.endsWith('.md')) {
-      if (!SKIP_FILES.has(ent.name)) out.push(p);
+      out.push(p);
     }
   }
   return out;

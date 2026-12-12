@@ -12,3 +12,8 @@
 | [HAP-SIZE](HAP-SIZE.md) | HAP 压缩参数与实测体积 | 一次性工程结论，发布流程不再展开 |
 
 归档文件里的路径/行号/版本号停留在写作时；引用补丁位置请以函数名或唯一子串为准。
+| [CHANGES-2026-09](CHANGES-2026-09.md) / [CHANGES-2026-10](CHANGES-2026-10.md) / [CHANGES-2026-11](CHANGES-2026-11.md) / [CHANGES-2026-12](CHANGES-2026-12.md) | 逐轮开发日志（1.13.7 到 1.15.1，含真机取证） | 结论已并入代码与顶层文档 |
+| [ELECTRON-UPGRADE-PHASE0](ELECTRON-UPGRADE-PHASE0.md) | Electron 基座迁移全过程（46 节） | 持续价值已提炼到 [ENGINE-NOTES](../ENGINE-NOTES.md) 与 [WINDOW-BEHAVIOR](../WINDOW-BEHAVIOR.md) |
+| [window-state-machine](window-state-machine.md) | 旧引擎窗口状态机规范（main 分支） | 与 v40 代码冲突，已由 [WINDOW-BEHAVIOR](../WINDOW-BEHAVIOR.md) 取代 |
+| [HEVC-HARDWARE-DECODE-ANALYSIS](HEVC-HARDWARE-DECODE-ANALYSIS.md) | HEVC 硬解可行性取证 | 结论一句话：引擎解码桥缺像素格式，等上游修复 |
+| [B-NATIVE-OVERLAY](B-NATIVE-OVERLAY.md) | 内联原生视频覆盖层设计 | 已改为引擎感知设置项，默认关闭 |

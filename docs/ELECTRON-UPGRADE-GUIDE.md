@@ -1,7 +1,7 @@
 # Electron-OH 基座升级与 Chromium 跟随指南
 
 > 面向维护者：如何在后续 Electron-OH / CPF-Electron 发版时，把 OHSidian 平滑升级到新的
-> Chromium / Electron 内核。Phase 0 的实测依据见 [ELECTRON-UPGRADE-PHASE0](ELECTRON-UPGRADE-PHASE0.md)。
+> Chromium / Electron 内核。Phase 0 的实测依据见 [ELECTRON-UPGRADE-PHASE0](archive/ELECTRON-UPGRADE-PHASE0.md)。
 
 ## 1. 当前基座（2026-12-09 起）
 
@@ -75,7 +75,7 @@
 
 ## 5. 相关文档
 
-- Phase 0 实测与目标选线：[ELECTRON-UPGRADE-PHASE0](ELECTRON-UPGRADE-PHASE0.md)
-- 窗口状态机与历史修正：[window-state-machine](window-state-machine.md)
-- HEVC 硬解定谳（旧基座根因）：[HEVC-HARDWARE-DECODE-ANALYSIS](HEVC-HARDWARE-DECODE-ANALYSIS.md)
+- Phase 0 实测与目标选线：[ELECTRON-UPGRADE-PHASE0](archive/ELECTRON-UPGRADE-PHASE0.md)
+- 窗口状态机与历史修正：[window-state-machine](WINDOW-BEHAVIOR.md)
+- HEVC 硬解定谳（旧基座根因）：[HEVC-HARDWARE-DECODE-ANALYSIS](archive/HEVC-HARDWARE-DECODE-ANALYSIS.md)
 - 第三方组件与引擎来源：[THIRD-PARTY-NOTICES](../THIRD-PARTY-NOTICES.md)

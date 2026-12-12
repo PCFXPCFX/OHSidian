@@ -1,7 +1,7 @@
 # Electron-OH 基座升级 Playbook（可执行手册）
 
 > 目标：把「升级 Electron / Chromium 基座」从一次性的探险变成**照单执行**的流程。
-> 背景与实测数据见 [ELECTRON-UPGRADE-PHASE0](ELECTRON-UPGRADE-PHASE0.md)；
+> 背景与实测数据见 [ELECTRON-UPGRADE-PHASE0](archive/ELECTRON-UPGRADE-PHASE0.md)；
 > 跟随策略与流程概览见 [ELECTRON-UPGRADE-GUIDE](ELECTRON-UPGRADE-GUIDE.md)。
 > 本文件是操作层：命令、检查点、验收表、回滚路径。
 
@@ -274,6 +274,16 @@ git checkout -- AppScope/app.json5
 
 ---
 
+### 7.1 窗口五项验收
+
+| # | 操作 | 预期 | 日志锚点 |
+|---|---|---|---|
+| 1 | 关闭自由多窗 | 500 毫秒内切回触摸布局 | `free window mode (density fallback)` |
+| 2 | 自由多窗内最大化 | 系统标题栏与还原按钮全程可见，可还原 | 无 decor 801 报错 |
+| 3 | 边框样式选「隐藏」后重启 | 启动即无系统边框 | `ui-prefs changed` 首次即触发 |
+| 4 | 退出自由多窗后静置 10 秒 | 视口校准收敛，不振荡 | `viewport calibration` 收敛后静默 |
+| 5 | 点击窗口右侧与底部 | 命中正确，无偏移 | 无 |
+
 ## 8. 步骤 F：收口（文档 + 提交 + 分支策略）
 
 1. **更新文档**：
@@ -370,9 +380,12 @@ node scripts/check-docs.cjs        # 文档链接门禁
 
 ---
 
-## 13. 当前迁移状态（2026-12-11，rebase/electron-oh40）
+## 13. 迁移状态
 
-下面是 132→v40 迁移完成度的快照，下次升级时可直接当"ours 基线清单"使用。
+状态属于发布记录，见 [CHANGELOG](CHANGELOG.md)。升级时按本节作为 ours 基线清单使用。
+
+当前基座见 [ENGINE-NOTES](ENGINE-NOTES.md) 第 1 节。窗口行为见
+[WINDOW-BEHAVIOR](WINDOW-BEHAVIOR.md)。
 
 **已完成**
 

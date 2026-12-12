@@ -3,7 +3,7 @@
 > 本文只保留**结论与已落地改动**，详细取证、代码锚点与公式在
 > [archive/APP-PERF-AUDIT](archive/APP-PERF-AUDIT.md)、
 > [archive/PDF-PERF-AUDIT](archive/PDF-PERF-AUDIT.md) 与
-> [HEVC-HARDWARE-DECODE-ANALYSIS](HEVC-HARDWARE-DECODE-ANALYSIS.md)。
+> [HEVC-HARDWARE-DECODE-ANALYSIS](archive/HEVC-HARDWARE-DECODE-ANALYSIS.md)。
 > 设备：BKY-W10，2800×1840，dpr 2.25，HarmonyOS 7.0.0.111。
 
 ## 1. 当前基线
@@ -35,7 +35,7 @@
   不足且会闪抽屉，已回滚。
 - **HEVC/H.265 应用内播放**：引擎 Chromium 132 只走平台解码，OHOS 移植的呈现环有缺陷；
   换引擎、开开关、软解都被证否。可行路线是原生覆盖层/W 方案，详见
-  [HEVC 分析](HEVC-HARDWARE-DECODE-ANALYSIS.md)。
+  [HEVC 分析](archive/HEVC-HARDWARE-DECODE-ANALYSIS.md)。
 
 ## 4. 复测方式
 

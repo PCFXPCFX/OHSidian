@@ -1,13 +1,12 @@
 # 版本记录
 
-> 只记**对外发布**的版本与用户可感知的变化。逐轮实现细节、真机取证与回归分析见
-> [CHANGES-2026-09](CHANGES-2026-09.md)、[CHANGES-2026-10](CHANGES-2026-10.md)、
-> [CHANGES-2026-11](CHANGES-2026-11.md) / [CHANGES-2026-12](CHANGES-2026-12.md)
-> （开发日志，不是发布说明）。
+> 本文件只记录对外发布与用户可感知的变化，每条一行。
+> 逐轮实现细节与真机取证见 [archive/CHANGES](archive/README.md)。
+> 版本号以 `AppScope/app.json5` 为准，渲染补丁版本以 `OHSIDIAN_PATCH_REV` 为准。
 
-## 2.3.0（弹窗接管 + 启动/窗口审计修复）
+## 2.3.0（弹窗接管 + 窗口/边框/状态栏修复）
 
-`versionCode 2030000` · Obsidian 1.15.1 · 内核 `ink rev 63` / touch `rev 220` · pandoc rev 213
+`versionCode 2030055` · Obsidian 1.15.1 · 渲染补丁 `rev 239` · 内核 `ink rev 63` · pandoc rev 213
 
 ---
 
@@ -259,4 +258,4 @@
 - 性能：PDF 墨迹层按需分配、单页像素上限、pdf.js 真 worker；具体数据见
   [PERFORMANCE](PERFORMANCE.md)。
 
-更早的逐轮记录从 [CHANGES-2026-09](CHANGES-2026-09.md) 开始。
+更早的逐轮记录从 [CHANGES-2026-09](archive/CHANGES-2026-09.md) 开始。
