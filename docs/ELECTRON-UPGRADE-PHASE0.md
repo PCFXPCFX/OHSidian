@@ -1240,3 +1240,28 @@ ativeTheme.themeSource\ 生效）。若 Obsidian 仍显示浅色，则该应用�
 | §6.9 setWindowShadow 半径单位 | **未改**：15px 在 2.25 屏上偏小，需先确认真机观感再调 |
 | §3.4 / §7.2 ContextPathAdapter 旧绑定消失 | **未改**：属接口换血，需逐个确认 Obsidian/插件是否调用旧名；贸然加回会产生两套语义 |
 | §6.2 relaunch 兜底 | **未接**：每次自由多窗往返都重启不可接受；等引擎侧 B-01 修复 |
+
+## 44. 按《d23423b 自由多窗关闭与边框状态机审计》修复（Round-13）
+
+### 44.1 已修
+
+| 审计条目 | 结论 | 修法 |
+|---|---|---|
+| §2.2 快轮询分支是空的（P0） | **属实，是我上一轮引入的 bug**：else if (fastPollUntil) 只改 delay=250，2 秒内密度/prefs/自由多窗/系统栏/校准/状态尺寸检查全部被跳过 | 检查永远执行，快轮询只缩短下一次间隔 |
+| §2.3 isInFreeWindowMode() 返回 undefined 时轮询永久失明 | 属实 | ① undefined 时改用密度信号（本机 1.9125 vs 启动 2.25）；② 密度变化本身作为形态回退：降到 bootDensity−0.05 以下视为自由多窗，翻转缓存 + 设置快轮询 + 立即 apply |
+| §2.4 400ms settle 叠加延迟 | 属实 | 离开窗口形态的迟滞 400 → 200ms |
+| §2.5.2 强制全屏 >= 早退，窗口比屏幕大也不缩回 | 属实 | 改为"几乎等于（±1px）且在原点"才早退；过大时 esize(display) 缩回 |
+| §3.2 MAXIMIZE 下调用 decor/button API（801 → 还原按钮消失） | 属实，且是"最大化后无法缩回"的直接原因 | ohsidianApplyCaption 增加 MAXIMIZE 显式分支：WMS 拥有标题栏与三键，应用**不调用**任何 decor API，只发布 decor='system' 让渲染层隐藏自绘标题栏；AppWindowAdapter.setUseNativeFrame 同样在 MAXIMIZE 直接返回 |
+| §3.2 失败回退隐藏全部三键 | 属实 | 失败回退改为保留三键（keepButtons=true），保证窗口始终有还原路径 |
+| §3.1 ui-prefs 首次调用只记 mtime 不应用、mtime 秒级精度 | 属实（"打开有系统边框，全屏再缩小又没了"的成因） | 去掉 mtime 快路径与 first 跳过，改为比对 rameStyle|keepSystemTitleButtons|hideSystemBar 的值键，任何变化立即 apply |
+| §3.3.1 rame=custom + 系统标题栏的 30px 空白带 | 属实 | pplyWindowDecor 在 decor=system 时同时把 ody.is-frameless 的 30px padding 归零（rev239） |
+| §4（上一轮报告 §4.2）rame IPC 默认 
+ative、无能力探测、晚注册 | 属实 | 主进程 __ohEffectiveFrame 读取 systemCaptionAvailable，不可用时降级为 "hidden"（Obsidian 画自己的标题栏）；rame IPC 改为模块加载即注册；ArkTS 在 caption 调用抛错时记录该能力标记 |
+| §5.6 模式文件读写竞争 | 属实 | 渲染层视口上报拆到独立文件 ohsidian-viewport.json（rev239） |
+| §5.2/§5.4/§5.5/§5.7 校准振荡、口径、键盘、未重置 | 属实 | 校准改为**乘性更新**（s ← s × bound/rendered）并锁存：收敛后 ratio≈1 不再清零；分子用实际推送的 bound（drawableRect）；键盘打开时跳过；destroy/密度变化时重置 |
+| §2.5.1 引擎 scale 本身（B-01） | 仍属引擎侧 | 校准只是可用性兜底；输入坐标偏差需引擎修复，文档已记录 |
+
+### 44.2 未采纳
+
+- **完整 WindowModeStateMachine 类**：方向正确，但当前 apply 层已按状态显式分支（TOUCH/FULL_SCREEN/MAXIMIZE/FLOATING 各自动作），再把 decor/bar 写入收敛进一个纯类需要同时改写 5 个写入者，风险与收益不匹配。本轮先落实审计给出的**转换表规则**（MAXIMIZE 归 WMS、FLOATING 才允许应用操作标题栏、FULL_SCREEN 隐藏、TOUCH 无标题栏），把类化列为后续结构性工作。
+- §3.4 多写入者合并：updateAvoidAreaStatus 在上一轮已改为只设置布局全屏（不再写系统栏），setUseNativeFrame 本轮加了 MAXIMIZE 门，写入者已从 5 个降到 3 个（apply / setUseNativeFrame / applySystemBars），剩余合并随状态机一起做。

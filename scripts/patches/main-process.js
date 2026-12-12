@@ -466,15 +466,33 @@ var __ohEl=require("electron");
 var __ohApp=__ohEl&&__ohEl.app;
 var __ohIpc=__ohEl&&__ohEl.ipcMain;
 if(__ohApp&&__ohIpc&&typeof __ohIpc.on==="function"){
-  var __ohEffectiveFrame=function(){
+  var __ohSystemCaptionAvailable=function(){
+  /* Audit I: on devices where setWindowDecorVisible is rejected (801) the
+     system titlebar never appears. Answering "native" then leaves the window
+     with NO titlebar at all, because Obsidian only builds its own frameDom when
+     the answer is not "native". ArkTS probes the capability once per boot and
+     records it in ui-prefs; default (missing) keeps the historical "native". */
+  try{
+    var fs3=require("fs"),np3=require("path");
+    var p2=np3.join(__ohApp.getPath("userData"), "ohsidian-ui-prefs.json");
+    if(!fs3.existsSync(p2))return true;
+    var j2=JSON.parse(fs3.readFileSync(p2,"utf8"));
+    return !(j2&&j2.systemCaptionAvailable===false);
+  }catch(e){return true}
+};
+var __ohEffectiveFrame=function(){
     try{
       var fs2=require("fs"),np=require("path");
       var p=np.join(__ohApp.getPath("userData"),"obsidian.json");
       if(!fs2.existsSync(p))return "native";
       var j=JSON.parse(fs2.readFileSync(p,"utf8"));
       var f=j&&j.frame;
-      if(f==="native"||f==="custom"||f==="hidden")return f;
-      return "native";   /* unset -> native, same rule as window creation */
+      var effective=(f==="native"||f==="custom"||f==="hidden")?f:"native";
+      /* Audit I: a "native" answer is only honest when the system caption can
+         actually be shown; otherwise Obsidian must keep drawing its own frame,
+         or the window has no titlebar at all (and no drag surface). */
+      if(effective==="native"&&!__ohSystemCaptionAvailable())return "hidden";
+      return effective;
     }catch(e){return "native"}
   };
   var __ohInstallFrameIpc=function(){
@@ -488,13 +506,15 @@ if(__ohApp&&__ohIpc&&typeof __ohIpc.on==="function"){
       try{console.log("[OHSidian] frame IPC -> "+__ohEffectiveFrame()+" (unset counts as native)")}catch(e){}
     }catch(e){}
   };
-  if(__ohApp.isReady&&__ohApp.isReady()){
-    __ohInstallFrameIpc();
-  }else if(typeof __ohApp.whenReady==="function"){
-    __ohApp.whenReady().then(__ohInstallFrameIpc).catch(function(){});
-  }else{
-    setTimeout(__ohInstallFrameIpc,0);
-  }
+  /* Audit J: the renderer calls sendSync("frame") while it boots, which can be
+     before whenReady() resolves; ipcMain.on needs no app readiness, so install
+     now and keep the whenReady pass as an idempotent safety net. */
+  __ohInstallFrameIpc();
+  try{
+    if(typeof __ohApp.whenReady==="function"){
+      __ohApp.whenReady().then(__ohInstallFrameIpc).catch(function(){});
+    }
+  }catch(eReady){}
 }
 }catch(e){}})();/*OHSIDIAN-MAIN-PATCH-END*/
 ;(function(){try{

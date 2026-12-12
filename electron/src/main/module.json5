@@ -74,6 +74,28 @@
                 "scheme": 'file',
                 "linkFeature": "FileOpen"
               },
+              // Audit P2-2: main also offered image / video / audio / plain text
+              // ("open with Obsidian"); oh40 only had pdf/html/mimearchive.
+              {
+                "type": "general.image",
+                "scheme": 'file',
+                "linkFeature": "FileOpen"
+              },
+              {
+                "type": "general.video",
+                "scheme": 'file',
+                "linkFeature": "FileOpen"
+              },
+              {
+                "type": "general.audio",
+                "scheme": 'file',
+                "linkFeature": "FileOpen"
+              },
+              {
+                "type": "general.plain-text",
+                "scheme": 'file',
+                "linkFeature": "FileOpen"
+              },
               {
                 "scheme": "http"
               },

@@ -684,7 +684,12 @@ function applyWindowDecor(){
     try{mobile=!!(document.body&&document.body.classList&&
       document.body.classList.contains("is-mobile"))}catch(eM){}
     var css="";
-    if(system)css+=".titlebar{display:none!important}";
+    if(system)css+=".titlebar{display:none!important}"+
+      /* Audit L: the system caption replaces Obsidian's titlebar, so the
+         30px body reservation left behind by frame=custom is a blank band
+         right below the system title bar. */
+      "body.is-frameless:not(.is-hidden-frameless,.is-fullscreen){padding-top:0!important}"+
+      "body.is-frameless:not(.is-hidden-frameless,.is-fullscreen) .titlebar{height:0!important}";
     if(mobile)css+="body.is-mobile .titlebar{display:none!important}"+
       "body.is-mobile.is-frameless{padding-top:0!important}"+
       "body.is-mobile .titlebar-button-container{display:none!important}"+
@@ -934,18 +939,20 @@ function ohsidianPublishViewport(){
   try{
     var dir=dataDir();if(!dir)return;
     var fs=require("fs");
-    var p=dir+MODE_FILE;
-    var cfg=JSON.parse(fs.readFileSync(p,"utf8"));
+    /* Own file: ArkTS owns ohsidian-mode.json (systemMode/insets/colorScheme),
+       the renderer owns this one. Two read-modify-write cycles on ONE file lost
+       updates in both directions (audit §5.6). */
+    var p=dir+"/ohsidian-viewport.json";
     var next={
       w:Math.round(window.innerWidth||0),
       h:Math.round(window.innerHeight||0),
       dpr:window.devicePixelRatio||1,
       ts:Date.now()
     };
-    var prev=cfg.viewport;
+    var prev=null;
+    try{prev=JSON.parse(fs.readFileSync(p,"utf8"))}catch(e0){}
     if(prev&&prev.w===next.w&&prev.h===next.h&&Math.abs((prev.dpr||0)-next.dpr)<0.001)return;
-    cfg.viewport=next;
-    writeModeFileSync(cfg);
+    fs.writeFileSync(p,JSON.stringify(next));
   }catch(e){}
 }
 
@@ -6324,7 +6331,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="238";
+var OHSIDIAN_PATCH_REV="239";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

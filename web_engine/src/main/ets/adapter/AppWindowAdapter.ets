@@ -653,11 +653,21 @@ export class AppWindowAdapter extends BaseAdapter {
     try {
       const appDrawsFrame: boolean = this.userDrawsFrame();
       const inWindowForm: boolean = this.inWindowForm(windowClass);
-      let fullscreen: boolean = false;
+      let liveStatus: number = -1;
       try {
-        fullscreen = windowClass?.getWindowStatus() === window.WindowStatusType.FULL_SCREEN;
+        liveStatus = windowClass?.getWindowStatus() as number;
       } catch (statusException) {
-        fullscreen = false;
+        liveStatus = -1;
+      }
+      const fullscreen: boolean = liveStatus === window.WindowStatusType.FULL_SCREEN;
+      // Audit §3.2.4: MAXIMIZE is NOT a free-window state - the decor/button
+      // APIs answer 801 there and the WMS owns the caption and the restore
+      // button. Writing decor here is what made a maximized window lose its
+      // titlebar and become impossible to shrink back.
+      if (liveStatus === window.WindowStatusType.MAXIMIZE) {
+        LogUtil.info(TAG, '[OHSidian] setUseNativeFrame=' + useNativeFrame +
+          ' -> MAXIMIZE: WMS owns the caption, no decor write');
+        return;
       }
       if (!appDrawsFrame && inWindowForm) {
         // 系统边框样式 + 窗口形态：系统标题栏是合法的（拖动/最大化都靠它）。

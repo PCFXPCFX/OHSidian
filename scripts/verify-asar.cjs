@@ -100,7 +100,7 @@ try {
     'app settings engine diagnostics':
       app.includes('Obsidian 内核') && app.includes('Chromium 内核') &&
       app.includes('Electron 版本') && app.includes('Node 版本'),
-    'app touch patch rev 238': app.includes('var OHSIDIAN_PATCH_REV="238";'),
+    'app touch patch rev 239': app.includes('var OHSIDIAN_PATCH_REV="239";'),
     // Ink layer (docs/STYLUS-PEN.md P1/P2). These markers prove the block was
     // injected, the sidecar store + pressure side-channel are wired, and the
     // shared loopback socket was extended for stylus/pen messages.
@@ -330,7 +330,7 @@ try {
     // rev238: the renderer reports its real viewport so ArkTS can calibrate
     // the engine's stale device scale factor (自由多窗 density change).
     'app viewport report present':
-      app.includes('function ohsidianPublishViewport(') && app.includes('cfg.viewport=next'),
+      app.includes('function ohsidianPublishViewport(') && app.includes('ohsidian-viewport.json'),
     'app status bar switch present':
       app.includes('隐藏系统状态栏') && app.includes('hideSystemBar'),
     'app path rows are copy buttons':

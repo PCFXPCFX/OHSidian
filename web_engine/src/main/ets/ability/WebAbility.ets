@@ -121,10 +121,16 @@ export class WebAbility extends WebBaseAbility {
   // keep being laid out for the old density (window fills the display but the
   // content is ~18% too large). Track the density and re-feed the engine.
   private ohsidianLastDensity: number = 0;
+  // Density observed when the engine created its window: the free-window form
+  // lowers it and closing restores it, which is the fallback signal when
+  // isInFreeWindowMode() is unavailable (audit §2.3).
+  private ohsidianBootDensity: number = 0;
   private ohsidianDensityTimer: number = -1;
   // Round-8: ui-prefs mtime, so a renderer switch (隐藏系统状态栏 / 边框样式 / 系统
   // 窗口按钮) is picked up within one poll tick instead of on the next launch.
   private ohsidianPrefsMtime: number = -1;
+  // Value key of the ui-prefs fields this class acts on (see checkUiPrefs).
+  private ohsidianAppliedPrefsKey: string = '';
   // Audit M3: hold the poll at 250ms for 2s after a form flip so the
   // free-window/status transition converges fast instead of taking ~1.85s.
   private ohsidianFastPollUntil: number = 0;
@@ -156,7 +162,17 @@ export class WebAbility extends WebBaseAbility {
   // 860, i.e. a band at the bottom). The renderer reports its real viewport in
   // the mode file; the factor below maps window pixels onto what the engine
   // accepts.
-  private ohsidianViewportScale: number = 1;
+  private ohsidianViewportScaleW: number = 1;
+  private ohsidianViewportScaleH: number = 1;
+  // Window size the current calibration was derived from; the coefficient is
+  // LATCHED until the window size changes materially or the density changes.
+  // Clearing it whenever the renderer already matched produced a 1s oscillation
+  // (1465 -> 1244 -> 1465, audit §5.2).
+  private ohsidianCalibratedRectW: number = 0;
+  // Last recorded "can the system caption be shown" answer (see the main-process
+  // frame IPC downgrade).
+  private ohsidianCaptionCapability: boolean | undefined = undefined;
+  private ohsidianCalibratedRectH: number = 0;
   // Timestamp of an in-flight MAXIMIZE -> immersive FULL_SCREEN promotion.
   private ohsidianImmersiveRequestAt: number = 0;
   private ohsidianReconcileTimer: number = -1;
@@ -184,7 +200,22 @@ export class WebAbility extends WebBaseAbility {
   public override updateAvoidAreaStatus(isFullScreen: boolean) {
     this.ohsidianLayoutFullscreenApplied = undefined;
     this.ohsidianDecorApplied = undefined;
-    super.updateAvoidAreaStatus(isFullScreen);
+    this.ohsidianBarsReassertAt = 0;
+    // Audit 3.1.5: the base implementation also calls
+    // setSpecificSystemBarEnabled('status', ...), which fights the single owner
+    // (ohsidianApplySystemBars). Only the layout flag belongs here.
+    try {
+      const win: window.Window | undefined = this.ohsidianWindow;
+      if (win !== undefined) {
+        win.setWindowLayoutFullScreen(isFullScreen).catch((layoutError: BusinessError) => {
+          LogUtil.warn(TAG, 'layout fullscreen (avoid area) rejected: ' +
+            JSON.stringify(layoutError));
+        });
+        this.ohsidianApplySystemBars(win);
+      }
+    } catch (avoidException) {
+      LogUtil.warn(TAG, 'updateAvoidAreaStatus failed: ' + JSON.stringify(avoidException));
+    }
   }
 
   onConfigurationUpdate(config: Configuration) {    if (config.fontSizeScale !== undefined && config.fontSizeScale > 0) {
@@ -761,6 +792,13 @@ export class WebAbility extends WebBaseAbility {
     this.ohsidianDecorVisibleLast = undefined;
     this.ohsidianDecorPublished = 'none';
     WindowShapeMachine.unbind(this.ohsidianShape);
+    // Audit §3.3.2: the flag is process-wide; a stage rebuilt outside 自由多窗
+    // must not inherit the previous session's answer.
+    WindowShapeMachine.setFreeWindowMode(false);
+    this.ohsidianViewportScaleW = 1;
+    this.ohsidianViewportScaleH = 1;
+    this.ohsidianCalibratedRectW = 0;
+    this.ohsidianCalibratedRectH = 0;
     this.ohsidianLastPushedKey = '';
     this.ohsidianLastPushedAt = 0;
     if (CheckEmptyUtils.isEmpty(this.xcomponentId)) {
@@ -970,11 +1008,6 @@ export class WebAbility extends WebBaseAbility {
       if (!this.ohsidianVisible) {
         // Hidden window: keep a slow liveness check, no geometry IPC storm.
         delay = 5000;
-      } else if (Date.now() < this.ohsidianFastPollUntil) {
-        // Audit M3: right after a form/status flip the whole chain
-        // (event -> form settle -> apply -> viewport) must converge in a few
-        // hundred ms, not the ~1.85s a 1s poll budget implies.
-        delay = 250;
       } else {
         // Density can change WITHOUT a status/size change on the WMS side
         // (自由多窗 closes after the window already reached display size), so
@@ -987,8 +1020,13 @@ export class WebAbility extends WebBaseAbility {
         if (deviceInfo.sdkApiVersion >= 22) {
           try {
             const freeLive: boolean | undefined = this.ohsidianQueryFreeWindowMode(frameWindow);
-            const freeNow: boolean = freeLive === undefined
-              ? this.ohsidianFreeWindowModeCache : freeLive;
+            // Audit §2.3: an undefined answer used to keep the cache forever, so
+            // one API failure blinded the poll permanently. Fall back to the
+            // density signal instead of freezing.
+            const densityNow: number = this.ohsidianDensityPixels();
+            const freeByDensity: boolean = this.ohsidianBootDensity > 0 &&
+              densityNow > 0 && densityNow < this.ohsidianBootDensity - 0.05;
+            const freeNow: boolean = freeLive === undefined ? freeByDensity : freeLive;
             if (freeNow !== this.ohsidianFreeWindowModeCache) {
               this.ohsidianFreeWindowModeCache = freeNow;
               WindowShapeMachine.setFreeWindowMode(freeNow);
@@ -1005,6 +1043,12 @@ export class WebAbility extends WebBaseAbility {
             }
           } catch (freeModePollException) {
           }
+        }
+        // Audit §2.2: the fast-poll window shortens the INTERVAL, it must never
+        // skip the checks themselves - the previous else-if branch turned the
+        // 2s after a transition into 2s of doing nothing.
+        if (Date.now() < this.ohsidianFastPollUntil) {
+          delay = 250;
         }
         // main's 1s bar watcher: the WMS re-shows its bars on its own.
         this.ohsidianApplySystemBars(frameWindow);
@@ -1131,6 +1175,17 @@ export class WebAbility extends WebBaseAbility {
       // app-drawn frame style - otherwise the floating window has no title bar,
       // no drag area and no maximize button. PC-mode windows keep honoring the
       // frame style (main does the same).
+      // Audit §3.2: MAXIMIZE (and FULL_SCREEN) are NOT free-window states. The
+      // decor/button APIs answer 801 there, and the old fallback then hid the
+      // whole caption - leaving a maximized window with no restore button, which
+      // is the "最大化后边框消失、无法缩回" report. In MAXIMIZE the WMS owns the
+      // caption and the buttons, so the only thing we do is tell the renderer to
+      // hide its own titlebar.
+      if (status === window.WindowStatusType.MAXIMIZE) {
+        this.ohsidianCaptionApplied = true;
+        this.ohsidianDecorPublished = 'system';
+        return;
+      }
       const freeWindowNow: boolean = this.ohsidianInFreeWindowMode(win) ||
         this.ohsidianStatusIsFreeWindow(this.ohsidianWindowStatusType(win));
       const forceCaption: boolean = freeWindowNow && !this.ohsidianPcMode();
@@ -1142,7 +1197,9 @@ export class WebAbility extends WebBaseAbility {
           decor = 'system';
         } else {
           this.ohsidianCaptionApplied = false;
-          this.ohsidianHideCaption(win, false, layoutFullscreen);
+          // Audit §3.2: never leave a window without ANY restore path - a failed
+          // caption keeps the system buttons visible.
+          this.ohsidianHideCaption(win, true, layoutFullscreen);
         }
       } else {
         this.ohsidianCaptionApplied = false;
@@ -1155,6 +1212,50 @@ export class WebAbility extends WebBaseAbility {
       LogUtil.warn(TAG, 'decor apply failed: ' + JSON.stringify(decorException));
     }
     this.ohsidianDecorPublished = decor;
+  }
+
+  // Audit I: the main process answers Obsidian's "frame" IPC. Answering
+  // "native" on a device that rejects the system caption leaves the window with
+  // NO titlebar (Obsidian only draws its own when the answer is not native), so
+  // the capability is recorded here and the main process downgrades to "hidden".
+  // Only a THROWN rejection counts as unavailable: getWindowDecorVisible() can
+  // report false on this tablet while the caption IS up, so it is not probed.
+  private ohsidianRecordCaptionCapability(available: boolean): void {
+    try {
+      if (this.ohsidianCaptionCapability === available) {
+        return;
+      }
+      this.ohsidianCaptionCapability = available;
+      const p: string = this.context.getApplicationContext().filesDir + "/ohsidian-ui-prefs.json";
+      let cfg: Record<string, Object> = {};
+      try {
+        if (fileIo.accessSync(p)) {
+          cfg = JSON.parse(fileIo.readTextSync(p)) as Record<string, Object>;
+          if (!cfg) {
+            cfg = {};
+          }
+        }
+      } catch (readException) {
+        cfg = {};
+      }
+      cfg['systemCaptionAvailable'] = available;
+      const tmp: string = p + '.tmp-' + Date.now();
+      try {
+        const file = fileIo.openSync(tmp,
+          fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+        try {
+          fileIo.writeSync(file.fd, JSON.stringify(cfg, null, 2));
+        } finally {
+          fileIo.closeSync(file);
+        }
+        fileIo.renameSync(tmp, p);
+      } catch (writeException) {
+        try { fileIo.unlinkSync(tmp); } catch (cleanupException) {}
+      }
+      LogUtil.info(TAG, '[OHSidian] system caption available: ' + available);
+    } catch (capabilityException) {
+      LogUtil.warn(TAG, 'caption capability record failed: ' + JSON.stringify(capabilityException));
+    }
   }
 
   private ohsidianWindowRect(win: window.Window): window.Rect {
@@ -1288,8 +1389,26 @@ export class WebAbility extends WebBaseAbility {
       // there would bring the system bar back over immersive content. MAXIMIZE
       // keeps its bars by design, so a "show" call in that state is a no-op IPC.
       if (statusNow === window.WindowStatusType.FULL_SCREEN) {
-        this.ohsidianBarsHidden = true;
-        this.ohsidianBarsReassertAt = Date.now() + 2000;
+        // FULL_SCREEN is barless by definition: actually hide them instead of
+        // only claiming it, otherwise the latch makes publishSystemMode skip the
+        // status-bar inset while the bar is still covering the content.
+        if (!this.ohsidianBarsHidden) {
+          win.setWindowSystemBarEnable([])
+            .then(() => {
+              this.ohsidianBarsHidden = true;
+              this.ohsidianBarsReassertAt = Date.now() + 2000;
+              this.ohsidianSchedulePublishMode(win, 120);
+            })
+            .catch((fullscreenBarError: BusinessError) => {
+              LogUtil.warn(TAG, 'fullscreen bar hide rejected: ' +
+                JSON.stringify(fullscreenBarError));
+            });
+        }
+        return;
+      }
+      // A maximize window keeps its bars by design; "showing" them there is a
+      // no-op IPC on this platform (audit §3.1.3).
+      if (statusNow === window.WindowStatusType.MAXIMIZE && !hidePref) {
         return;
       }
       const wantHidden: boolean = hidePref && fullscreenLike;
@@ -1402,8 +1521,10 @@ export class WebAbility extends WebBaseAbility {
       if (!decorOk) {
         this.ohsidianCaptionApplied = false;
         this.ohsidianDecorVisibleLast = undefined;
+        this.ohsidianRecordCaptionCapability(false);
         return false;
       }
+      this.ohsidianRecordCaptionCapability(true);
       this.ohsidianCaptionApplied = true;
       // A later hide must re-assert even if the value key repeats.
       this.ohsidianDecorApplied = undefined;
@@ -2314,9 +2435,14 @@ export class WebAbility extends WebBaseAbility {
     status: number = -1): void {
     try {
       const bound: WindowBound = this.ohsidianComputeViewportBound(frameWindow.getWindowProperties(), status);
-      if (Math.abs(this.ohsidianViewportScale - 1) > 0.001) {
-        bound.width = Math.round(bound.width * this.ohsidianViewportScale);
-        bound.height = Math.round(bound.height * this.ohsidianViewportScale);
+      // Width and height are calibrated SEPARATELY: a free window with a system
+      // caption has a drawableRect shorter than windowRect, so averaging the two
+      // ratios over-scaled the width (audit §5.4).
+      if (Math.abs(this.ohsidianViewportScaleW - 1) > 0.001) {
+        bound.width = Math.round(bound.width * this.ohsidianViewportScaleW);
+      }
+      if (Math.abs(this.ohsidianViewportScaleH - 1) > 0.001) {
+        bound.height = Math.round(bound.height * this.ohsidianViewportScaleH);
       }
       const key: string = bound.left + ',' + bound.top + ',' + bound.width + ',' + bound.height;
       const now: number = Date.now();
@@ -2501,7 +2627,7 @@ export class WebAbility extends WebBaseAbility {
           this.ohsidianApplyWindowMode(w);
           this.ohsidianScheduleViewportReconcile(w);
         }
-      }, 400);
+      }, 200);
     }
     return true;
   }
@@ -2569,8 +2695,25 @@ export class WebAbility extends WebBaseAbility {
     const first: boolean = this.ohsidianLastDensity === 0;
     this.ohsidianLastDensity = density;
     if (first) {
+      this.ohsidianBootDensity = density;
       return;
     }
+    // Density fallback for the form: only a real drop counts as 自由多窗.
+    if (this.ohsidianBootDensity > 0) {
+      const freeByDensity: boolean = density < this.ohsidianBootDensity - 0.05;
+      if (freeByDensity !== this.ohsidianFreeWindowModeCache) {
+        this.ohsidianFreeWindowModeCache = freeByDensity;
+        WindowShapeMachine.setFreeWindowMode(freeByDensity);
+        LogUtil.info(TAG, '[OHSidian] free window mode (density fallback): ' + freeByDensity);
+        this.ohsidianFastPollUntil = Date.now() + 2000;
+        this.ohsidianApplyWindowMode(win);
+      }
+    }
+    // A density change invalidates the latched calibration (§5.7).
+    this.ohsidianViewportScaleW = 1;
+    this.ohsidianViewportScaleH = 1;
+    this.ohsidianCalibratedRectW = 0;
+    this.ohsidianCalibratedRectH = 0;
     LogUtil.info(TAG, '[OHSidian] display density changed: ' + density +
       ', re-feeding the engine');
     if (this.ohsidianDensityTimer !== -1) {
@@ -2596,18 +2739,26 @@ export class WebAbility extends WebBaseAbility {
   // Round-8: ohsidian-ui-prefs.json is written by the renderer settings page.
   // A change must not wait for the next launch: reset the decor/status-bar
   // latches and re-apply the window mode once the file moves.
-  // Reads the renderer's reported viewport and derives the calibration factor.
-  // rendererPx = innerWidth * dpr must equal the window's pixel width; when it
-  // does not, the engine is laying out with a stale scale and the pushed size is
-  // scaled by windowPx / rendererPx.
+  // Reads the renderer's reported viewport and derives the calibration factors.
+  // The renderer owns ohsidian-viewport.json (its own file: sharing the mode
+  // file made the two read-modify-write cycles clobber each other's fields,
+  // audit §5.6).
+  private ohsidianViewportReportPath(): string {
+    return this.context.getApplicationContext().filesDir + "/ohsidian-viewport.json";
+  }
+
   private ohsidianCalibrateViewport(win: window.Window): void {
     try {
-      const p: string = this.ohsidianModePath();
+      // The on-screen keyboard shrinks innerHeight without changing the window:
+      // calibrating during that window would inflate the height factor (§5.5).
+      if (this.ohsidianKeyboardCss > 0) {
+        return;
+      }
+      const p: string = this.ohsidianViewportReportPath();
       if (!fileIo.accessSync(p)) {
         return;
       }
-      const cfg = JSON.parse(fileIo.readTextSync(p)) as Record<string, Object>;
-      const vp = cfg['viewport'] as Record<string, Object>;
+      const vp = JSON.parse(fileIo.readTextSync(p)) as Record<string, Object>;
       if (vp === undefined || vp === null) {
         return;
       }
@@ -2617,29 +2768,51 @@ export class WebAbility extends WebBaseAbility {
       if (!(cw > 0) || !(ch > 0) || !(dpr > 0)) {
         return;
       }
-      const rect = win.getWindowProperties().windowRect;
       const renderedW: number = cw * dpr;
       const renderedH: number = ch * dpr;
       if (renderedW < 1 || renderedH < 1) {
         return;
       }
-      const scaleW: number = rect.width / renderedW;
-      const scaleH: number = rect.height / renderedH;
-      let scale: number = (scaleW + scaleH) / 2;
-      if (Math.abs(scale - 1) <= 0.02) {
-        if (Math.abs(this.ohsidianViewportScale - 1) > 0.001) {
-          this.ohsidianViewportScale = 1;
-          LogUtil.info(TAG, '[OHSidian] viewport calibration cleared');
-          this.ohsidianPushWindowSize(win, true);
-        }
+      // Numerator = what we actually PUSH (drawableRect based), not windowRect:
+      // the caption strip is not part of the web viewport (§5.4).
+      const bound = this.ohsidianComputeViewportBound(win.getWindowProperties(), -1);
+      if (!(bound.width > 0) || !(bound.height > 0)) {
         return;
       }
-      scale = Math.max(0.5, Math.min(2, scale));
-      if (Math.abs(scale - this.ohsidianViewportScale) > 0.01) {
-        this.ohsidianViewportScale = scale;
-        LogUtil.info(TAG, '[OHSidian] viewport calibration: window=' + rect.width + 'x' +
-          rect.height + ' renderer=' + Math.round(renderedW) + 'x' + Math.round(renderedH) +
-          ' -> scale ' + scale.toFixed(3));
+      // A material window change invalidates the latched coefficient.
+      const rectChanged: boolean = Math.abs(bound.width - this.ohsidianCalibratedRectW) > 8 ||
+        Math.abs(bound.height - this.ohsidianCalibratedRectH) > 8;
+      if (rectChanged) {
+        this.ohsidianCalibratedRectW = bound.width;
+        this.ohsidianCalibratedRectH = bound.height;
+        this.ohsidianViewportScaleW = 1;
+        this.ohsidianViewportScaleH = 1;
+      }
+      // MULTIPLICATIVE update: rendered = pushed * dpr / engineScale, so
+      // s_next = s_now * (bound / rendered). Once converged rendered == bound and
+      // the factor stops moving - no clearing, no oscillation (audit §5.2). A
+      // "ratio ~ 1 means we can drop the factor" rule was exactly the bug: after
+      // a compensating push the renderer's viewport IS 1:1 with the window.
+      const ratioW: number = bound.width / renderedW;
+      const ratioH: number = bound.height / renderedH;
+      let scaleW: number = Math.max(0.5, Math.min(2, this.ohsidianViewportScaleW * ratioW));
+      let scaleH: number = Math.max(0.5, Math.min(2, this.ohsidianViewportScaleH * ratioH));
+      if (Math.abs(ratioW - 1) <= 0.01) {
+        scaleW = this.ohsidianViewportScaleW;
+      }
+      if (Math.abs(ratioH - 1) <= 0.01) {
+        scaleH = this.ohsidianViewportScaleH;
+      }
+      if (Math.abs(ratioW - 1) <= 0.01 && Math.abs(ratioH - 1) <= 0.01) {
+        return;
+      }
+      if (Math.abs(scaleW - this.ohsidianViewportScaleW) > 0.01 ||
+        Math.abs(scaleH - this.ohsidianViewportScaleH) > 0.01) {
+        this.ohsidianViewportScaleW = scaleW;
+        this.ohsidianViewportScaleH = scaleH;
+        LogUtil.info(TAG, '[OHSidian] viewport calibration: bound=' + bound.width + 'x' +
+          bound.height + ' rendered=' + Math.round(renderedW) + 'x' + Math.round(renderedH) +
+          ' -> ' + scaleW.toFixed(3) + '/' + scaleH.toFixed(3));
         this.ohsidianPushWindowSize(win, true);
       }
     } catch (calibrateException) {
@@ -2652,16 +2825,18 @@ export class WebAbility extends WebBaseAbility {
       if (!fileIo.accessSync(p)) {
         return;
       }
-      const stat = fileIo.statSync(p);
-      const mtime: number = stat.mtime;
-      if (mtime === this.ohsidianPrefsMtime) {
+      // Audit §3.1: the mtime fast-path was blind in two ways - the FIRST call
+      // only recorded the stamp (so a frameStyle the renderer wrote before the
+      // first poll never applied: "打开还有系统边框，全屏再缩小又没了"), and
+      // stat.mtime is second-precision. Compare the values that matter instead.
+      const cfg = JSON.parse(fileIo.readTextSync(p)) as Record<string, Object>;
+      const style: string = cfg['frameStyle'] === undefined ? '' : cfg['frameStyle'] as string;
+      const key: string = style + '|' + (cfg['keepSystemTitleButtons'] === true) + '|' +
+        (cfg['hideSystemBar'] === true);
+      if (key === this.ohsidianAppliedPrefsKey) {
         return;
       }
-      const first: boolean = this.ohsidianPrefsMtime === -1;
-      this.ohsidianPrefsMtime = mtime;
-      if (first) {
-        return;
-      }
+      this.ohsidianAppliedPrefsKey = key;
       LogUtil.info(TAG, '[OHSidian] ui-prefs changed, re-applying the window mode');
       this.ohsidianDecorApplied = undefined;
       this.ohsidianBarsReassertAt = 0;
@@ -2819,7 +2994,11 @@ export class WebAbility extends WebBaseAbility {
     try {
       const disp = display.getDefaultDisplaySync();
       const rect = winObj.getWindowProperties().windowRect;
-      if (rect.width >= disp.width && rect.height >= disp.height) {
+      // Audit §2.5.2: ">=" also matched a window LARGER than the display, so an
+      // oversized restore was never shrunk back ("窗口过大、底部超出屏幕").
+      const sameW: boolean = Math.abs(rect.width - disp.width) <= 1;
+      const sameH: boolean = Math.abs(rect.height - disp.height) <= 1;
+      if (sameW && sameH && rect.left <= 0 && rect.top <= 0) {
         return;
       }
       winObj.resize(disp.width, disp.height)
