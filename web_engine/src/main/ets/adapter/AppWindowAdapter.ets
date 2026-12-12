@@ -676,6 +676,18 @@ export class AppWindowAdapter extends BaseAdapter {
         liveStatus = -1;
       }
       const fullscreen: boolean = liveStatus === window.WindowStatusType.FULL_SCREEN;
+      // Audit R-04: 自由多窗 NEEDS the system caption as its drag surface and
+      // maximize button even when the user picked an app-drawn frame style -
+      // exactly the forceCaption predicate WebAbility.ohsidianApplyCaption()
+      // uses. Without it this branch hid the caption in a free window, and the
+      // renderer (publishing decor='system') hid Obsidian's own titlebar too:
+      // the window ended up with NO bar at all.
+      const freeWindowNow: boolean =
+        WindowShapeMachine.isFreeWindowMode() ||
+          liveStatus === window.WindowStatusType.FLOATING ||
+          liveStatus === window.WindowStatusType.SPLIT_SCREEN;
+      const forceCaption: boolean = freeWindowNow && !this.isTabletPcMode() &&
+        liveStatus !== window.WindowStatusType.FULL_SCREEN;
       // Audit §3.2.4: MAXIMIZE is NOT a free-window state - the decor/button
       // APIs answer 801 there and the WMS owns the caption and the restore
       // button. Writing decor here is what made a maximized window lose its
@@ -685,13 +697,21 @@ export class AppWindowAdapter extends BaseAdapter {
           ' -> MAXIMIZE: WMS owns the caption, no decor write');
         return;
       }
-      if (!appDrawsFrame && inWindowForm) {
+      if (forceCaption) {
+        windowClass?.setWindowDecorVisible(true);
+        windowClass?.setWindowTitleButtonVisible(true, true, true);
+        windowClass?.setWindowTitleMoveEnabled(true);
+        WindowShapeMachine.bumpDecorWriteEpoch();
+        LogUtil.info(TAG, '[OHSidian] setUseNativeFrame=' + useNativeFrame +
+          ' free window -> forced decor=system (drag surface)');
+      } else if (!appDrawsFrame && inWindowForm) {
         // 系统边框样式 + 窗口形态：系统标题栏是合法的（拖动/最大化都靠它）。
         // 文档：setWindowDecorVisible 只在自由窗口状态生效，全屏下系统自行隐藏。
         windowClass?.setWindowDecorVisible(!fullscreen);
         const showButtons: boolean = !fullscreen;
         windowClass?.setWindowTitleButtonVisible(showButtons, showButtons, showButtons);
         windowClass?.setWindowTitleMoveEnabled(true);
+        WindowShapeMachine.bumpDecorWriteEpoch();
         LogUtil.info(TAG, '[OHSidian] setUseNativeFrame=' + useNativeFrame +
           ' frameStyle=system -> decor=' + (!fullscreen) + ', buttons=' + showButtons);
       } else {
@@ -699,6 +719,7 @@ export class AppWindowAdapter extends BaseAdapter {
         windowClass?.setWindowDecorVisible(false);
         windowClass?.setWindowTitleButtonVisible(keep, keep, keep);
         windowClass?.setWindowTitleMoveEnabled(true);
+        WindowShapeMachine.bumpDecorWriteEpoch();
         LogUtil.info(TAG, '[OHSidian] setUseNativeFrame=' + useNativeFrame +
           ' frameStyle=' + (appDrawsFrame ? 'hidden/custom' : 'system(fullscreen)') +
           ' -> decor hidden, buttons=' + keep);
@@ -719,7 +740,11 @@ export class AppWindowAdapter extends BaseAdapter {
       if (!fileIo.accessSync(p)) {
         return {};
       }
-      const cfg = JSON.parse(fileIo.readTextSync(p)) as Record<string, Object>;
+      // Audit R-09: the renderer writes this file and some tooling adds a UTF-8
+      // BOM. Parsing it raw made this adapter read "system frame" while
+      // WebAbility read "hidden" - the exact two-writer disagreement the R-04
+      // fix is about. One BOM-tolerant parse.
+      const cfg = JSON.parse(fileIo.readTextSync(p).replace(/^\uFEFF/, '')) as Record<string, Object>;
       return cfg !== null && cfg !== undefined ? cfg : {};
     } catch (e) {
       return {};

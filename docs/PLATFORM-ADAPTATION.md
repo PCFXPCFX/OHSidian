@@ -120,11 +120,11 @@ profile 由 AGC 签名，改动一个字节即验签失败。
 | 编号 | 能力 | 版本 | 状态 |
 | --- | --- | --- | --- |
 | H6-01 | 窗口缩放跟随显示密度 | — | 未修，属引擎缺陷，见 [ENGINE-NOTES](ENGINE-NOTES.md) 第 2 节 |
-| H6-02 | 子窗跟随父窗（`setRelativePositionToParentWindowEnabled`） | 20 | 已接。`SubWindowAdapter.enableRelativePosition`，创建与复用时调用，失败只记录日志 |
+| H6-02 | 子窗跟随父窗（`setRelativePositionToParentWindowEnabled`） | 20 | **已回退（`227daba`）**。引擎仍以绝对屏坐标 `setBounds`/`moveWindowToAsync` 定位子窗，相对定位会重基坐标系、与绝对坐标叠加造成弹层整体偏移（"多个窗口内容错乱"），未装机验证前不启用 |
 | H6-03 | 窗口姿态模式（`isInWindowPostureMode`） | 26 | 不采纳。SDK 文档规定 `DESKTOP_MODE` 要求折叠屏半折叠与折痕区域条件；平板电脑模式不满足，继续使用 `window_pcmode_switch_status` |
 | H6-04 | 窗口容器配色（`setWindowContainerColor`） | 20 | 未接。需要焦点与非焦点配色设计，`SET_WINDOW_TRANSPARENT` 权限暂时闲置，不影响功能 |
-| H6-05 | 窗口模式与最小尺寸声明 | — | 已接。`module.json5` 声明 `supportWindowMode`（全屏、分屏、悬浮）与最小尺寸 320×240 vp |
-| H6-06 | targetSdkVersion | — | 已升。target 由 `6.1.1(24)` 改为 `26.0.0`，compatible 保持 `6.0.2(22)`；CI 默认值与 README 同步 |
+| H6-05 | 窗口模式与最小尺寸声明 | — | **已回退（`227daba`）**。`module.json5` 不再声明 `supportWindowMode` 与最小尺寸；官方默认值已是全屏/分屏/悬浮三种，声明本身会改变系统呈现路径，未验证 |
+| H6-06 | targetSdkVersion | — | **已回退到 `6.1.1(24)`（`227daba`）**，compatible 保持 `6.0.2(22)`。26.0.0 的 18 条行为变更（权限策略、EmbeddedComponent 获焦、Core File Kit 探测等）一条都未回归，提升时须先过回归矩阵 |
 | H6-07 | 应用预加载（`appPreloadPhase`） | 20 | 未配置。需实测冷启动收益后再定阶段 |
 | H6-08 | 外观服务（`uiAppearance`） | 20 | 未接。字体缩放与深浅色已有来源，`fontWeightScale` 当前无消费方 |
 | H6-09 | 笔输入报点预测（C API） | 20 | 未接。点预测由渲染层自研，待引擎缩放缺陷修复后评估 |

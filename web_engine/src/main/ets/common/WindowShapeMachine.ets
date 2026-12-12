@@ -135,12 +135,31 @@ export class WindowShapeMachine {
   // so the pure class still performs no WMS calls - WebAbility maintains it.
   private static freeWindowModeFlag: boolean = false;
 
+  // Audit R-04/R-05 (decoration single owner): AppWindowAdapter.setUseNativeFrame
+  // is an external decor writer triggered by the ENGINE, and it used to write
+  // decor=hidden inside a free window - the window then had neither the system
+  // caption nor the app-drawn titlebar (no drag surface, no maximize button).
+  // The adapter now mirrors WebAbility's predicate, but WebAbility's caption
+  // latches also need to know that someone else touched the decor: every
+  // external write bumps this process-wide counter, WebAbility compares it and
+  // re-asserts its own decision instead of trusting a stale latch. Pure counter -
+  // no WMS calls in this class.
+  private static decorWriteEpoch: number = 0;
+
   static setFreeWindowMode(on: boolean): void {
     WindowShapeMachine.freeWindowModeFlag = on;
   }
 
   static isFreeWindowMode(): boolean {
     return WindowShapeMachine.freeWindowModeFlag;
+  }
+
+  static bumpDecorWriteEpoch(): void {
+    WindowShapeMachine.decorWriteEpoch++;
+  }
+
+  static getDecorWriteEpoch(): number {
+    return WindowShapeMachine.decorWriteEpoch;
   }
 
   getProfile(): LayoutProfile {

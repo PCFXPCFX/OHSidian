@@ -1310,3 +1310,37 @@ ative、无能力探测、晚注册 | 属实 | 主进程 __ohEffectiveFrame 读�
 
 安装后自由窗口内容恢复正常（视口 860×609@1.9125 = 窗口可绘制区 1644×1164 像素，无空白）。N-01 的三轮往返验收、N-02 的最大化开关来回仍需真机按审计 §5 脚本执行。
 
+## 47. 按《最新代码回归审计——自由多窗·边框样式·视口校准专项》修复（Round-16）
+
+审计基线是 `68481e0`（21:44），晚于它的 `227daba`（22:24）已处理其 R-02/R-08/R-12，
+本轮逐条复核后处理余下各项。**本轮按要求不连接设备**：只做代码与编译验证（hvigor
+`BUILD SUCCESSFUL`），真机验收待设备可用时按审计 §6 矩阵执行。
+
+### 47.1 复核：审计基线之后已处理项
+
+| 审计项 | 状态 |
+|---|---|
+| R-02 密度/销毁不复位签名 | 已由 `227daba`（N-01）修复；本轮再补 `onWindowStageDestroy` 的签名与延迟门复位 |
+| R-08 子窗相对定位（H6-02） | 已由 `227daba` 回退；本轮把 `PLATFORM-ADAPTATION` 能力表从「已接」改为「已回退」 |
+| R-12 targetSdkVersion 26.0.0 | 已由 `227daba` 回退到 `6.1.1(24)`；平台文档同步 |
+
+### 47.2 修复
+
+| 审计项 | 级别 | 修法 |
+|---|---|---|
+| **R-01 止损后无恢复路径** | P0 | 新增 `ohsidianResetCalibration`：系数+已校准矩形+上报签名整组复位，并加 400ms「等新读数」门。复位键是几何事件：形态翻转（`ohsidianApplyWindowMode` 内比较 `ohsidianLastFormWindow`）、密度变化、窗口矩形变化 > 8px（`ohsidianCalibrateViewport` 改为先算矩形、变化则复位后 return，不再用旧矩形下的读数学习） |
+| **R-03 转换期事件次序竞态** | P1 | `ohsidianPushWindowSize` 增加「系数只属于它学到的矩形」门控：离开窗口形态的 200ms 迟滞未到点，或矩形已偏离已校准矩形 > 8px 时，推送不带系数。状态事件抢在密度恢复前到达时不再把 3293px 推给 2800px 窗口 |
+| **R-04 双写入者缺 forceCaption 谓词** | P1 | `AppWindowAdapter.setUseNativeFrame` 增加与主入口同口径的自由窗强制系统标题栏分支（`isFreeWindowMode()` 或实时 FLOATING/SPLIT，且非电脑模式），并在每次写装饰后递增装饰纪元 |
+| **R-05 标题栏闩锁短路** | P1 | `ohsidianEnsureSystemCaption` 只有在「闩锁为真**且** `ohsidianDecorVisibleLast === true`」时才直通；主入口在轮询中发现装饰纪元变化即清闩锁并重新断言策略 |
+| **R-06 MAXIMIZE 分支闩锁谎言** | P2 | MAXIMIZE 分支不再写 `CaptionApplied = true`，改为 `false` + 清 `DecorVisibleLast`，从最大化还原后 ensure 真正重断言 |
+| **R-07 自由窗内调 DPI 后密度兜底失明** | P3 | 密度的「最高档记忆」改为「分档记忆」：`ohsidianNormalDensity` 只在非自由档更新，新增 `ohsidianFreeDensity` 记住自由档；判定 = 低于正常档 90% **或** 与自由档相差 < 0.02 |
+| **R-09 ui-prefs BOM** | P3 | 四个读取点统一走新增的 `ohsidianReadPrefsJson()`（BOM 容忍的唯一解析入口），`checkUiPrefs` 不再因 BOM 静默失效 |
+| **R-10 死状态 `ohsidianPromotedFullscreen`** | P4 | 删除；最大化隐藏状态栏改为按观测到的系统栏可见性重新下发 |
+| **R-11 leaveImmersive 尾步硬编码布局全屏** | P2 | 恢复链第 3 步改用 `ohsidianWantedLayoutFullscreen`（主入口按当前形态记录的目标值），自由窗形态不再被强上触摸布局 |
+
+### 47.3 未采纳/待验证
+
+- **装饰单一 owner 的类化改造**（审计 §5.3 根治方案）：本轮只做谓词对齐 + 装饰纪元握手，没有把 WMS 写入收敛进 `WindowShapeMachine`。理由同 §44.2：需要同时改写 5 个写入者，风险与收益不匹配；本轮已消除「外部写入把自由窗标题栏藏掉」的实际病灶。
+- **R-12 target 26 的 A/B 剥离实验**：需要真机双包，本轮不连接设备故未做；改动已回退，仍按 `6.1.1(24)` 发布。
+- 真机验收清单（审计 §6 第 1-8 项）全部待执行：形态往返 ×5、最大化往返、边框三档切换、自由窗内弹层位置、状态栏开关 ×3。
+

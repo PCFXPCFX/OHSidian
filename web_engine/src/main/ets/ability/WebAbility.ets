@@ -115,18 +115,29 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianCaptionApplied: boolean = false;
   private ohsidianDecorVisibleLast: boolean | undefined = undefined;
   private ohsidianDecorPublished: string = 'none';
+  // Audit R-04/R-05: AppWindowAdapter.setUseNativeFrame is an external decor
+  // writer launched by the engine. Its write bumps the shape machine's epoch;
+  // when this value moves, the caption latches above are invalid and the next
+  // apply must re-assert the caption instead of trusting them.
+  private ohsidianDecorWriteEpochSeen: number = 0;
   // Round-7: the system changes the DISPLAY density when 自由多窗 opens/closes
   // (2.25 <-> 1.9125). Chromium latched the window scale from the display info
   // it had at that moment and does not follow the restore, so the web contents
   // keep being laid out for the old density (window fills the display but the
   // content is ~18% too large). Track the density and re-feed the engine.
   private ohsidianLastDensity: number = 0;
-  // Highest density ever observed: the free-window form lowers the density and
-  // closing restores it, so a drop below 90% of this value means "entered free
-  // window". Used only as a one-way fallback when isInFreeWindowMode() is
-  // unavailable (audit §2.3) - it must never force the state back to false, or
-  // an app that booted inside 自由多窗 would flap every tick.
+  // Last NON-free density observed (R-07 replaced the old max-ever latch with
+  // this per-regime value): the free-window form lowers the density and closing
+  // restores it, so a drop below 90% of this value means "entered free window".
+  // Used only as a one-way fallback when isInFreeWindowMode() is unavailable
+  // (audit §2.3) - it must never force the state back to false, or an app that
+  // booted inside 自由多窗 would flap every tick.
   private ohsidianNormalDensity: number = 0;
+  // Audit R-07 (was N-07): last density observed INSIDE 自由多窗. The system's
+  // drop is "minimum tier", not a fixed 0.85 ratio, and a DPI the user changed
+  // inside the free window is kept on exit - so the 90%-of-normal rule can go
+  // blind. Remembering the free tier itself makes an exact-tier match a signal.
+  private ohsidianFreeDensity: number = 0;
   private ohsidianDensityTimer: number = -1;
   // Round-8: ui-prefs mtime, so a renderer switch (隐藏系统状态栏 / 边框样式 / 系统
   // 窗口按钮) is picked up within one poll tick instead of on the next launch.
@@ -158,9 +169,15 @@ export class WebAbility extends WebBaseAbility {
   // bars on its own; main uses a 1s watcher for the same reason).
   private ohsidianBarsReassertAt: number = 0;
   private ohsidianLeaveImmersiveAt: number = 0;
-  // True when THIS ability promoted a maximized window to immersive full screen
-  // only to hide the bars; turning the preference off must undo it.
-  private ohsidianPromotedFullscreen: boolean = false;
+  // Audit R-10: the former ohsidianPromotedFullscreen latch is GONE. The
+  // rev-240 "promote a maximized window to immersive FULL_SCREEN to hide the
+  // bars" path was a one-way status transition, and the latch had become
+  // write-only dead state. The maximize bar-hide issues layout-flag + bar-enable
+  // and re-issues on the OBSERVED bar state, so no extra flag is needed.
+  // Audit R-11: the layout-fullscreen value the CURRENT form asks for, recorded
+  // by ohsidianApplyWindowMode and reused by the bar-restore chain. The chain
+  // used to hard-code `true`, which gave a window-form window the touch layout.
+  private ohsidianWantedLayoutFullscreen: boolean = false;
   private ohsidianSystemBarColorApplied: string = '';
   // Closed-loop viewport calibration. The engine keeps the density it latched
   // at window creation; after 自由多窗 lowers the system density the web viewport
@@ -181,6 +198,16 @@ export class WebAbility extends WebBaseAbility {
   // from the same stale reading diverged the factor to the clamp and pushed a
   // 3288px viewport into a 1644px window (device log 21:15:18-20).
   private ohsidianCalibReportSig: string = '';
+  // Audit R-01/R-03: a form flip or a material window change invalidates the
+  // calibration group. This is the re-arm gate: calibration stays quiet for a
+  // short settle window after such a change, because the renderer report read
+  // during that window still describes the PREVIOUS geometry - learning from a
+  // stale reading is what produced the 18% overshoot after leaving 自由多窗.
+  private ohsidianCalibDeferUntil: number = 0;
+  // Last settled form seen by ohsidianApplyWindowMode (touch = false, window =
+  // true). The edge re-arms the calibration group; undefined until the first
+  // apply so the boot pass only records it.
+  private ohsidianLastFormWindow: boolean | undefined = undefined;
   // Last recorded "can the system caption be shown" answer (see the main-process
   // frame IPC downgrade).
   private ohsidianCaptionCapability: boolean | undefined = undefined;
@@ -811,6 +838,11 @@ export class WebAbility extends WebBaseAbility {
     this.ohsidianViewportScaleH = 1;
     this.ohsidianCalibratedRectW = 0;
     this.ohsidianCalibratedRectH = 0;
+    // Audit R-02: the handled-report signature belongs to the same group; a
+    // rebuilt stage must not inherit "this report was already handled".
+    this.ohsidianCalibReportSig = '';
+    this.ohsidianCalibDeferUntil = 0;
+    this.ohsidianLastFormWindow = undefined;
     this.ohsidianLastPushedKey = '';
     this.ohsidianLastPushedAt = 0;
     if (CheckEmptyUtils.isEmpty(this.xcomponentId)) {
@@ -935,16 +967,30 @@ export class WebAbility extends WebBaseAbility {
   // made the page avoid the bar TWICE (Index padding + drawableRect offset), the
   // reported "顶部避让过度". Native frame keeps the real inset.
   private ohsidianUserDrawsFrame(): boolean {
+    const cfg = this.ohsidianReadPrefsJson();
+    if (cfg === undefined) {
+      return false;
+    }
+    const st: string = cfg["frameStyle"] as string;
+    return st === "hidden" || st === "custom";
+  }
+
+  // Audit R-09: every reader of the renderer-written prefs file goes through
+  // this ONE BOM-tolerant parse. The rev-240 fix only covered
+  // ohsidianReadUiPrefs, so a BOM (PowerShell/user tooling writes one) still
+  // silently disabled the ui-prefs CHANGE detection in ohsidianCheckUiPrefs.
+  private ohsidianReadPrefsJson(): Record<string, Object> | undefined {
     try {
       const p: string = this.context.getApplicationContext().filesDir + "/ohsidian-ui-prefs.json";
       if (!fileIo.accessSync(p)) {
-        return false;
+        return undefined;
       }
-      const cfg = JSON.parse(fileIo.readTextSync(p)) as Record<string, Object>;
-      const st: string = cfg["frameStyle"] as string;
-      return st === "hidden" || st === "custom";
-    } catch (e) {
-      return false;
+      // Some editors/tools write a UTF-8 BOM; JSON.parse rejects it and the
+      // caller would fall back to defaults (silently losing the user's setting).
+      const cfg = JSON.parse(fileIo.readTextSync(p).replace(/^\uFEFF/, '')) as Record<string, Object>;
+      return cfg === null || cfg === undefined ? undefined : cfg;
+    } catch (prefsException) {
+      return undefined;
     }
   }
 
@@ -952,23 +998,15 @@ export class WebAbility extends WebBaseAbility {
   // style + button preference live in the same small prefs file.
   private ohsidianReadUiPrefs(): OhsidianUiPrefs {
     const prefs: OhsidianUiPrefs = { drawsFrame: false, keepButtons: false, hideSystemBar: false };
-    try {
-      const p: string = this.context.getApplicationContext().filesDir + "/ohsidian-ui-prefs.json";
-      if (!fileIo.accessSync(p)) {
-        return prefs;
-      }
-      // Some editors/tools write a UTF-8 BOM; JSON.parse rejects it and the
-      // caller would fall back to defaults (silently losing the user's setting).
-      const rawPrefs: string = fileIo.readTextSync(p).replace(/^\uFEFF/, '');
-      const cfg = JSON.parse(rawPrefs) as Record<string, Object>;
-      const style: string = cfg["frameStyle"] as string;
-      prefs.drawsFrame = style === 'hidden' || style === 'custom';
-      prefs.keepButtons = cfg["keepSystemTitleButtons"] === true;
-      prefs.hideSystemBar = cfg["hideSystemBar"] === true;
-      return prefs;
-    } catch (prefsException) {
+    const cfg = this.ohsidianReadPrefsJson();
+    if (cfg === undefined) {
       return prefs;
     }
+    const style: string = cfg["frameStyle"] as string;
+    prefs.drawsFrame = style === 'hidden' || style === 'custom';
+    prefs.keepButtons = cfg["keepSystemTitleButtons"] === true;
+    prefs.hideSystemBar = cfg["hideSystemBar"] === true;
+    return prefs;
   }
 
   private ohsidianModePath(): string {
@@ -983,16 +1021,8 @@ export class WebAbility extends WebBaseAbility {
   }
 
   private ohsidianKeepSystemTitleButtons(): boolean {
-    try {
-      const p: string = this.context.getApplicationContext().filesDir + "/ohsidian-ui-prefs.json";
-      if (!fileIo.accessSync(p)) {
-        return false;
-      }
-      const cfg = JSON.parse(fileIo.readTextSync(p)) as Record<string, Object>;
-      return cfg["keepSystemTitleButtons"] === true;
-    } catch (e) {
-      return false;
-    }
+    const cfg = this.ohsidianReadPrefsJson();
+    return cfg !== undefined && cfg["keepSystemTitleButtons"] === true;
   }
 
   // OHSidian: hand the renderer its layout mode. Without this file the touch
@@ -1029,6 +1059,19 @@ export class WebAbility extends WebBaseAbility {
         // it gets its own check outside the change detection below.
         this.ohsidianCheckDensity(frameWindow);
         this.ohsidianCheckUiPrefs(frameWindow);
+        // Audit R-04/R-05: setUseNativeFrame (the engine-triggered decor writer)
+        // just touched the decor. Its write bypasses every latch here, so drop
+        // them and re-assert the caption policy now instead of waiting for the
+        // next shape/size event - a hidden caption in a free window has no drag
+        // surface and no maximize button.
+        if (this.ohsidianDecorWriteEpochSeen !== WindowShapeMachine.getDecorWriteEpoch()) {
+          this.ohsidianDecorWriteEpochSeen = WindowShapeMachine.getDecorWriteEpoch();
+          LogUtil.info(TAG, '[OHSidian] external decor write detected, re-asserting the caption');
+          this.ohsidianCaptionApplied = false;
+          this.ohsidianDecorVisibleLast = undefined;
+          this.ohsidianDecorApplied = undefined;
+          this.ohsidianApplyWindowMode(frameWindow);
+        }
         // Leaving/entering 自由多窗 can happen with NO status or size change
         // (the window is already display-sized): detect the mode flip here and
         // run the form transition, otherwise the app "does not react".
@@ -1038,9 +1081,15 @@ export class WebAbility extends WebBaseAbility {
             // Audit §2.3: an undefined answer used to keep the cache forever, so
             // one API failure blinded the poll permanently. Fall back to the
             // density signal instead of freezing.
+            // Audit R-07: an exact match of the remembered free tier counts too
+            // (the "90% of normal" test misses when the user changed the DPI
+            // inside 自由多窗 and the system kept it on exit).
             const densityNow: number = this.ohsidianDensityPixels();
+            const nearFreeTier: boolean = this.ohsidianFreeDensity > 0 && densityNow > 0 &&
+              Math.abs(densityNow - this.ohsidianFreeDensity) < 0.02;
             const freeByDensity: boolean = this.ohsidianNormalDensity > 0 &&
-              densityNow > 0 && densityNow < this.ohsidianNormalDensity * 0.9;
+              densityNow > 0 &&
+              (densityNow < this.ohsidianNormalDensity * 0.9 || nearFreeTier);
             const freeNow: boolean = freeLive === undefined ? freeByDensity : freeLive;
             if (freeNow !== this.ohsidianFreeWindowModeCache) {
               this.ohsidianFreeWindowModeCache = freeNow;
@@ -1136,6 +1185,22 @@ export class WebAbility extends WebBaseAbility {
       // whatever bars stay visible.
       const wantLayoutFullscreen: boolean = touchDevice &&
         (!inWindowForm || this.ohsidianWindowFullscreenShape(status));
+      // Audit R-11: remember what THIS form asks for; the bar-restore chain
+      // re-uses it instead of hard-coding the touch value.
+      this.ohsidianWantedLayoutFullscreen = wantLayoutFullscreen;
+      // Audit R-01/R-02/R-03: a form flip is the recovery edge the rev-240
+      // stop-loss was missing. Everything the calibration learned belongs to the
+      // previous form (the engine scale only changes with the density, which
+      // flips with the form); re-arm it BEFORE the push below, otherwise the
+      // stale factor goes out with the first geometry event and pushes an ~18%
+      // oversized viewport into the new (smaller) window.
+      if (this.ohsidianLastFormWindow !== inWindowForm) {
+        const firstForm: boolean = this.ohsidianLastFormWindow === undefined;
+        this.ohsidianLastFormWindow = inWindowForm;
+        if (!firstForm) {
+          this.ohsidianResetCalibration(inWindowForm ? 'form -> window' : 'form -> touch');
+        }
+      }
       if (touchDevice && this.ohsidianLayoutFullscreenApplied !== wantLayoutFullscreen) {
         try {
           frameWindow.setWindowLayoutFullScreen(wantLayoutFullscreen)
@@ -1184,6 +1249,17 @@ export class WebAbility extends WebBaseAbility {
     layoutFullscreen: boolean): void {
     let decor: string = 'none';
     try {
+      // Audit R-04/R-05: an external decor write (AppWindowAdapter
+      // .setUseNativeFrame, engine-triggered) makes the caption latches below
+      // wrong. Treat the epoch move as "nothing is applied" so this pass
+      // re-asserts the policy.
+      const decorEpoch: number = WindowShapeMachine.getDecorWriteEpoch();
+      if (decorEpoch !== this.ohsidianDecorWriteEpochSeen) {
+        this.ohsidianDecorWriteEpochSeen = decorEpoch;
+        this.ohsidianCaptionApplied = false;
+        this.ohsidianDecorVisibleLast = undefined;
+        this.ohsidianDecorApplied = undefined;
+      }
       const prefs: OhsidianUiPrefs = this.ohsidianReadUiPrefs();
       // Audit F2/B-08 (main BUG-003): a tablet free window needs the SYSTEM
       // caption as its drag + maximize surface, even when the user picked an
@@ -1197,7 +1273,12 @@ export class WebAbility extends WebBaseAbility {
       // caption and the buttons, so the only thing we do is tell the renderer to
       // hide its own titlebar.
       if (status === window.WindowStatusType.MAXIMIZE) {
-        this.ohsidianCaptionApplied = true;
+        // Audit R-06: this used to SET captionApplied=true without doing any
+        // work - a lie that made the next ensure() short-circuit. Restoring the
+        // window (MAXIMIZE -> FLOATING inside 自由多窗, no form flip and no
+        // freeWindowModeChange) then never re-asserted the caption.
+        this.ohsidianCaptionApplied = false;
+        this.ohsidianDecorVisibleLast = undefined;
         // R1: when the device cannot show the system caption at all, hiding the
         // renderer's own titlebar would leave the window with no bar - publish
         // 'none' so Obsidian keeps drawing its own (the frame IPC already
@@ -1246,16 +1327,13 @@ export class WebAbility extends WebBaseAbility {
       }
       this.ohsidianCaptionCapability = available;
       const p: string = this.context.getApplicationContext().filesDir + "/ohsidian-ui-prefs.json";
+      // R-09: read-modify-write through the BOM-tolerant reader. Parsing the raw
+      // file here used to fail on a BOM, fall back to {}, and then REWRITE the
+      // file without the user's frameStyle/buttons/status-bar preferences.
       let cfg: Record<string, Object> = {};
-      try {
-        if (fileIo.accessSync(p)) {
-          cfg = JSON.parse(fileIo.readTextSync(p)) as Record<string, Object>;
-          if (!cfg) {
-            cfg = {};
-          }
-        }
-      } catch (readException) {
-        cfg = {};
+      const existingPrefs = this.ohsidianReadPrefsJson();
+      if (existingPrefs !== undefined) {
+        cfg = existingPrefs;
       }
       // R2: the capability is part of what the caption decision depends on, so a
       // change must force the next poll to re-apply (no re-entrant apply here -
@@ -1421,23 +1499,27 @@ export class WebAbility extends WebBaseAbility {
       return;
     }
     this.ohsidianLeaveImmersiveAt = Date.now();
-    this.ohsidianPromotedFullscreen = false;
     this.ohsidianBarsHidden = false;
     this.ohsidianBarsReassertAt = 0;
     LogUtil.info(TAG, '[OHSidian] leaving immersive state, restoring the system bars');
     // Order matters. The bar API needs the full-screen LAYOUT off to accept a
-    // "show", but the touch regime must run with the layout ON again afterwards:
-    // with the layout off the drawable rect starts BELOW the status bar while
-    // the engine still renders the whole window, which shifts all content up by
-    // the bar height (device: the tab strip slid under the status bar).
+    // "show", but the form's own layout must be back afterwards: with the layout
+    // off the drawable rect starts BELOW the status bar while the engine still
+    // renders the whole window, which shifts all content up by the bar height
+    // (device: the tab strip slid under the status bar).
+    // Audit R-11: the third step used to hard-code `true` (the touch value).
+    // Reaching this path for a MAXIMIZE window INSIDE 自由多窗 gave a window-form
+    // window the touch layout; use the value the current form asks for.
+    const restoreLayout: boolean = this.ohsidianWantedLayoutFullscreen;
     win.setWindowLayoutFullScreen(false)
       .then(() => {
         return win.setWindowSystemBarEnable(['status', 'navigation']);
       })
       .then(() => {
-        return win.setWindowLayoutFullScreen(true);
+        return win.setWindowLayoutFullScreen(restoreLayout);
       })
       .then(() => {
+        this.ohsidianLayoutFullscreenApplied = restoreLayout;
         try {
           const p = win.getWindowProperties();
           LogUtil.info(TAG, '[OHSidian] bars restored: window=' + p.windowRect.width + 'x' +
@@ -1544,10 +1626,9 @@ export class WebAbility extends WebBaseAbility {
       // work in both directions here, so a maximized window hides its bars
       // through the same pair instead of a status transition.
       if (wantHidden && this.ohsidianWindowStatusType(win) === window.WindowStatusType.MAXIMIZE) {
-        if (this.ohsidianPromotedFullscreen) {
-          return;
-        }
-        this.ohsidianPromotedFullscreen = true;
+        // The observation above already proved the bars are up again (a pure
+        // latch would let the WMS restore them for good), so re-issuing here is
+        // always the correction.
         LogUtil.info(TAG, '[OHSidian] maximize: bars hidden through the layout flag');
         win.setWindowLayoutFullScreen(true)
           .then(() => {
@@ -1616,7 +1697,10 @@ export class WebAbility extends WebBaseAbility {
   // then alternated decor=system/none in every subsequent publication
   // (device log 23:16:57).
   private ohsidianEnsureSystemCaption(win: window.Window): boolean {
-    if (this.ohsidianCaptionApplied) {
+    // Audit R-05: a true latch is not proof that the caption is still up - an
+    // external writer (setUseNativeFrame) can have hidden it in between. Only
+    // claim "already applied" when OUR last write also recorded decor visible.
+    if (this.ohsidianCaptionApplied && this.ohsidianDecorVisibleLast === true) {
       return true;
     }
     try {
@@ -2558,13 +2642,24 @@ export class WebAbility extends WebBaseAbility {
     status: number = -1): void {
     try {
       const bound: WindowBound = this.ohsidianComputeViewportBound(frameWindow.getWindowProperties(), status);
+      // Audit R-03: the latched factor belongs to the rect it was learned from.
+      // Two situations must NOT use it: (a) the leave-window-form settle timer
+      // is still pending, so the form decision (and the engine scale that goes
+      // with it) belongs to the OLD form; (b) the rect already moved away from
+      // the calibrated one - that is the "status event won the race against the
+      // density restore" case, and using the old factor pushed ~3293px into a
+      // 2800px window. Send the uncalibrated rect instead; the form-flip apply
+      // and the follow-up reconcile push carry the calibrated one.
+      const formInFlux: boolean = this.ohsidianFormSettleTimer !== -1 ||
+        Math.abs(bound.width - this.ohsidianCalibratedRectW) > 8 ||
+        Math.abs(bound.height - this.ohsidianCalibratedRectH) > 8;
       // Width and height are calibrated SEPARATELY: a free window with a system
       // caption has a drawableRect shorter than windowRect, so averaging the two
       // ratios over-scaled the width (audit §5.4).
-      if (Math.abs(this.ohsidianViewportScaleW - 1) > 0.001) {
+      if (!formInFlux && Math.abs(this.ohsidianViewportScaleW - 1) > 0.001) {
         bound.width = Math.round(bound.width * this.ohsidianViewportScaleW);
       }
-      if (Math.abs(this.ohsidianViewportScaleH - 1) > 0.001) {
+      if (!formInFlux && Math.abs(this.ohsidianViewportScaleH - 1) > 0.001) {
         bound.height = Math.round(bound.height * this.ohsidianViewportScaleH);
       }
       const key: string = bound.left + ',' + bound.top + ',' + bound.width + ',' + bound.height;
@@ -2805,6 +2900,25 @@ export class WebAbility extends WebBaseAbility {
     }
   }
 
+  // Audit R-01/R-02/R-03: a form flip, a density flip or a material window
+  // change invalidates the whole calibration group (factors, latched rect,
+  // handled-report signature) and re-arms the loop after a short settle window.
+  // The settle window is mandatory: the renderer report on disk right after the
+  // change still describes the OLD geometry, and deriving a factor from it is
+  // what pushed a 3293px viewport into a 2800px window on the way out of 自由多窗.
+  // The signature and the rects are part of the same state - leaving the
+  // signature set made the SECOND round trip look like "already handled" and
+  // froze the 18% overshoot permanently (audit R-02).
+  private ohsidianResetCalibration(reason: string): void {
+    this.ohsidianViewportScaleW = 1;
+    this.ohsidianViewportScaleH = 1;
+    this.ohsidianCalibratedRectW = 0;
+    this.ohsidianCalibratedRectH = 0;
+    this.ohsidianCalibReportSig = '';
+    this.ohsidianCalibDeferUntil = Date.now() + 400;
+    LogUtil.info(TAG, '[OHSidian] viewport calibration re-armed: ' + reason);
+  }
+
   // Detects a display-density change (自由多窗 enters/leaves) and, once the
   // system value has settled, re-feeds the engine: the device mode push makes
   // it re-latch its window scale, the display-change notification makes it
@@ -2821,31 +2935,32 @@ export class WebAbility extends WebBaseAbility {
       this.ohsidianNormalDensity = density;
       return;
     }
-    if (density > this.ohsidianNormalDensity) {
+    // Audit R-07: keep one remembered value per REGIME instead of a max-ever
+    // latch. The free-window tier is "the minimum tier" (this device 1.9125 for
+    // a 2.25 display), and a DPI the user changed inside 自由多窗 is kept by the
+    // system on exit - so the fixed 90%-of-normal drop test alone can miss the
+    // next entry. An exact tier match is the second signal.
+    const nearFreeTier: boolean = this.ohsidianFreeDensity > 0 &&
+      Math.abs(density - this.ohsidianFreeDensity) < 0.02;
+    const freeByDensity: boolean = this.ohsidianNormalDensity > 0 &&
+      (density < this.ohsidianNormalDensity * 0.9 || nearFreeTier);
+    if (freeByDensity) {
+      this.ohsidianFreeDensity = density;
+    } else {
       this.ohsidianNormalDensity = density;
     }
     // Density fallback for the form: a drop means 自由多窗 opened. A rise means
     // it closed, and that direction is left to the API/event so the two signals
     // cannot fight each other.
-    if (this.ohsidianNormalDensity > 0) {
-      const freeByDensity: boolean = density < this.ohsidianNormalDensity * 0.9;
-      if (freeByDensity && !this.ohsidianFreeWindowModeCache) {
-        this.ohsidianFreeWindowModeCache = true;
-        WindowShapeMachine.setFreeWindowMode(true);
-        LogUtil.info(TAG, '[OHSidian] free window mode (density fallback): true');
-        this.ohsidianFastPollUntil = Date.now() + 2000;
-        this.ohsidianApplyWindowMode(win);
-      }
+    if (freeByDensity && !this.ohsidianFreeWindowModeCache) {
+      this.ohsidianFreeWindowModeCache = true;
+      WindowShapeMachine.setFreeWindowMode(true);
+      LogUtil.info(TAG, '[OHSidian] free window mode (density fallback): true');
+      this.ohsidianFastPollUntil = Date.now() + 2000;
+      this.ohsidianApplyWindowMode(win);
     }
     // A density change invalidates the latched calibration (§5.7).
-    this.ohsidianViewportScaleW = 1;
-    this.ohsidianViewportScaleH = 1;
-    this.ohsidianCalibratedRectW = 0;
-    this.ohsidianCalibratedRectH = 0;
-    // N-01: the signature is part of the same state - leaving it set made the
-    // SECOND round trip look like a signature already handled, freezing the
-    // 18% overshoot permanently.
-    this.ohsidianCalibReportSig = '';
+    this.ohsidianResetCalibration('density ' + density);
     LogUtil.info(TAG, '[OHSidian] display density changed: ' + density +
       ', re-feeding the engine');
     if (this.ohsidianDensityTimer !== -1) {
@@ -2900,11 +3015,10 @@ export class WebAbility extends WebBaseAbility {
       if (!(cw > 0) || !(ch > 0) || !(dpr > 0)) {
         return;
       }
-      // Only learn from a NEW measurement: if the renderer still reports the
-      // size it had before our last push, the engine ignored that push and
-      // adjusting again would compound the error.
-      const reportSig: string = cw + 'x' + ch + 'x' + dpr.toFixed(4);
-      if (reportSig === this.ohsidianCalibReportSig) {
+      // Audit R-03: after a form/density/rect change the report on disk still
+      // describes the previous geometry. Do not learn from it - the push that
+      // followed the change has not been measured yet.
+      if (Date.now() < this.ohsidianCalibDeferUntil) {
         return;
       }
       const renderedW: number = cw * dpr;
@@ -2918,15 +3032,27 @@ export class WebAbility extends WebBaseAbility {
       if (!(bound.width > 0) || !(bound.height > 0)) {
         return;
       }
-      // A material window change invalidates the latched coefficient.
+      // A material window change invalidates the latched coefficient AND the
+      // handled-report signature: the report we just read was measured against
+      // the old rect, so this round only re-arms - the next fresh measurement
+      // does the learning. (Audit R-01: the old order checked the signature
+      // first, so "the window changed, the report did not" - which is exactly
+      // what an ignored compensating push looks like - returned forever.)
       const rectChanged: boolean = Math.abs(bound.width - this.ohsidianCalibratedRectW) > 8 ||
         Math.abs(bound.height - this.ohsidianCalibratedRectH) > 8;
       if (rectChanged) {
+        this.ohsidianResetCalibration('window rect ' + this.ohsidianCalibratedRectW + 'x' +
+          this.ohsidianCalibratedRectH + ' -> ' + bound.width + 'x' + bound.height);
         this.ohsidianCalibratedRectW = bound.width;
         this.ohsidianCalibratedRectH = bound.height;
-        this.ohsidianViewportScaleW = 1;
-        this.ohsidianViewportScaleH = 1;
-        this.ohsidianCalibReportSig = '';   // N-01: new rect, new baseline
+        return;
+      }
+      // Only learn from a NEW measurement: if the renderer still reports the
+      // size it had before our last push, the engine ignored that push and
+      // adjusting again would compound the error.
+      const reportSig: string = cw + 'x' + ch + 'x' + dpr.toFixed(4);
+      if (reportSig === this.ohsidianCalibReportSig) {
+        return;
       }
       // MULTIPLICATIVE update: rendered = pushed * dpr / engineScale, so
       // s_next = s_now * (bound / rendered). Once converged rendered == bound and
@@ -2965,15 +3091,15 @@ export class WebAbility extends WebBaseAbility {
 
   private ohsidianCheckUiPrefs(win: window.Window): void {
     try {
-      const p: string = this.context.getApplicationContext().filesDir + "/ohsidian-ui-prefs.json";
-      if (!fileIo.accessSync(p)) {
+      // Audit R-09: BOM-tolerant read (see ohsidianReadPrefsJson). The mtime
+      // fast-path was blind in two ways - the FIRST call only recorded the
+      // stamp (so a frameStyle the renderer wrote before the first poll never
+      // applied: "打开还有系统边框，全屏再缩小又没了"), and stat.mtime is
+      // second-precision. Compare the values that matter instead.
+      const cfg = this.ohsidianReadPrefsJson();
+      if (cfg === undefined) {
         return;
       }
-      // Audit §3.1: the mtime fast-path was blind in two ways - the FIRST call
-      // only recorded the stamp (so a frameStyle the renderer wrote before the
-      // first poll never applied: "打开还有系统边框，全屏再缩小又没了"), and
-      // stat.mtime is second-precision. Compare the values that matter instead.
-      const cfg = JSON.parse(fileIo.readTextSync(p)) as Record<string, Object>;
       const style: string = cfg['frameStyle'] === undefined ? '' : cfg['frameStyle'] as string;
       const key: string = style + '|' + (cfg['keepSystemTitleButtons'] === true) + '|' +
         (cfg['hideSystemBar'] === true);
@@ -2990,7 +3116,7 @@ export class WebAbility extends WebBaseAbility {
       this.ohsidianApplyWindowMode(win);
       this.ohsidianSchedulePublishMode(win);
     } catch (prefsException) {
-      // statSync on a file that is being renamed: retry on the next tick.
+      // The file is being renamed: retry on the next tick.
     }
   }
 
