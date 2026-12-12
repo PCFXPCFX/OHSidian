@@ -112,3 +112,41 @@ profile 由 AGC 签名，改动一个字节即验签失败。
 插件排查面：清单、加载状态、错误记录三项，见设置页「诊断」。
 
 ## 七、内核 1.15.1 与输入法桥面（2026-11-24）
+
+## 八、鸿蒙 6/7 能力接入状态
+
+依据内部审计（f7e9739 与 SDK 提升专项）逐条处理。API 版本以设备 `sdkApiVersion` 运行时判断。
+
+| 编号 | 能力 | 版本 | 状态 |
+| --- | --- | --- | --- |
+| H6-01 | 窗口缩放跟随显示密度 | — | 未修，属引擎缺陷，见 [ENGINE-NOTES](ENGINE-NOTES.md) 第 2 节 |
+| H6-02 | 子窗跟随父窗（`setRelativePositionToParentWindowEnabled`） | 20 | 已接。`SubWindowAdapter.enableRelativePosition`，创建与复用时调用，失败只记录日志 |
+| H6-03 | 窗口姿态模式（`isInWindowPostureMode`） | 26 | 不采纳。SDK 文档规定 `DESKTOP_MODE` 要求折叠屏半折叠与折痕区域条件；平板电脑模式不满足，继续使用 `window_pcmode_switch_status` |
+| H6-04 | 窗口容器配色（`setWindowContainerColor`） | 20 | 未接。需要焦点与非焦点配色设计，`SET_WINDOW_TRANSPARENT` 权限暂时闲置，不影响功能 |
+| H6-05 | 窗口模式与最小尺寸声明 | — | 已接。`module.json5` 声明 `supportWindowMode`（全屏、分屏、悬浮）与最小尺寸 320×240 vp |
+| H6-06 | targetSdkVersion | — | 已升。target 由 `6.1.1(24)` 改为 `26.0.0`，compatible 保持 `6.0.2(22)`；CI 默认值与 README 同步 |
+| H6-07 | 应用预加载（`appPreloadPhase`） | 20 | 未配置。需实测冷启动收益后再定阶段 |
+| H6-08 | 外观服务（`uiAppearance`） | 20 | 未接。字体缩放与深浅色已有来源，`fontWeightScale` 当前无消费方 |
+| H6-09 | 笔输入报点预测（C API） | 20 | 未接。点预测由渲染层自研，待引擎缩放缺陷修复后评估 |
+| H6-10 | 闪控窗（`floatView`） | 26 | 机会项。需要 `FLOAT_VIEW` 权限，产品立项后再做 |
+| H6-11 | 碰一碰精准分享 | 26 | 机会项。分享入口已就位，与「插入当前笔记光标」联动需产品排期 |
+| H6-12 | 智能排序、知识检索、智能体技能 | 26 | 机会项 |
+| H6-13 | 超级隐私模式状态查询 | 22 | 未接。置顶与防截屏仍需受限权限，隐私模式只解决提示层 |
+| H6-14 | 最大化按钮置灰 | 20 | 未接。与全屏偏好存在语义重叠，优先级低 |
+| H6-15 | 能力判断统一为 `canIUse` | — | 未做。现有 `sdkApiVersion` 数值守卫的语义在目标版本区间内明确，暂不批量替换 |
+
+### 8.1 SDK 版本策略
+
+三字段关系：`compatibleSdkVersion ≤ targetSdkVersion ≤ compileSdkVersion`。
+
+| 字段 | 值 | 说明 |
+| --- | --- | --- |
+| compatibleSdkVersion | `6.0.2(22)` | 安装面下限，保持不变。云测试要求不超过 23 |
+| targetSdkVersion | `26.0.0` | 26 起版本号取消括号后缀 |
+| compileSdkVersion | 由 DevEco 内置 SDK 决定（当前 26.0.0.105） | |
+
+提升 targetSdkVersion 不改变旧设备的安装与运行，只影响新系统上的行为模式。
+新 API 通过运行时判断获取，与 compatibleSdkVersion 无关。
+
+回滚方式：CI 设置 `TARGET_SDK=6.1.1(24)` 重新出包。
+

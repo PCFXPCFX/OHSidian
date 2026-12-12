@@ -31,7 +31,7 @@ OHsidian 是 Obsidian 在 HarmonyOS 上的非官方移植。它不重写 Obsidia
 
 本项目基于 [HanversionOvO/OHSidian][upstream]（作者 MikannQAQ）移除了华为云同步、华为账号登录与 AGC 初始化，并修复了窗口布局、触摸输入、拖拽与分享、删除安全等问题。
 
-HarmonyOS 6.0.2 起（compatible API 22 / target API 24）· 平板 / 2in1
+HarmonyOS 6.0.2 起（compatible API 22 / target API 26）· 平板 / 2in1
 
 ## 主要特性
 
@@ -49,7 +49,7 @@ HarmonyOS 6.0.2 起（compatible API 22 / target API 24）· 平板 / 2in1
 
 ## 构建
 
-需要 DevEco Studio 5.0+、HarmonyOS SDK API 24、Node.js 18+。
+需要 DevEco Studio（HarmonyOS SDK API 26）、Node.js 18+。
 
 ```bash
 git clone https://github.com/PCFXPCFX/OHSidian.git

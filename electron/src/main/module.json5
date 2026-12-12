@@ -48,6 +48,13 @@
         "removeMissionAfterTerminate": true,
         "continuable": true,
         "exported": true,
+        // H6-05 (API 20): declare the window modes and the minimum size so the
+        // system knows what the main window supports before it is created.
+        // Full screen is the touch regime, split/floating are the free-window
+        // modes the window machine already handles.
+        "supportWindowMode": ["fullscreen", "split", "floating"],
+        "minWindowWidth": 320,
+        "minWindowHeight": 240,
         "skills": [
           {
             "entities": [
