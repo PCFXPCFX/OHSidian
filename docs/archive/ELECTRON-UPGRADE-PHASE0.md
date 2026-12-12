@@ -1282,3 +1282,31 @@ ative、无能力探测、晚注册 | 属实 | 主进程 __ohEffectiveFrame 读�
 ### 45.1 状态
 
 构建通过（release HAP）。设备离线，本轮与上一轮的安装验证都未完成——待设备上线后按终稿 §6.1 的矩阵验收。
+
+## 46. 按《68481e0 回归审计》修复与止损回退（Round-15）
+
+审计判定与用户体感一致。本轮处理：
+
+### 46.1 回退（审计 N-03 / N-04）
+
+| 项 | 处理 | 理由 |
+|---|---|---|
+| setRelativePositionToParentWindowEnabled（H6-02） | **回退**，删除调用 | 子窗搬移仍是绝对坐标（moveWindowToAsync）。相对定位若重基坐标系，弹窗/菜单会整体偏移父窗原点。这正是"多个窗口内容错乱"的首要嫌疑，且从未装机验证 |
+| supportWindowMode / 最小尺寸声明（H6-05） | **回退** | 声明分屏能力会改变系统的窗口呈现路径，未验证 |
+| targetSdkVersion 26.0.0（N-04） | **回退到 6.1.1(24)** | 18 条行为变更一条都没回归，其中权限策略、EmbeddedComponent 获焦、Core File Kit 探测都落在本工程使用面上 |
+
+三处均在本轮重新评估，需要真机矩阵通过后再单独提交。
+
+### 46.2 修复
+
+| 项 | 修法 |
+|---|---|
+| **N-01（P0）校准签名闩锁冻结** | 密度变化重置块、矩形变化重置块各补 ohsidianCalibReportSig = ''；收敛早退补记当前签名（收敛也是一次决策）。第二次及以后的自由多窗往返不会再命中"已处理签名"而跳过校准 |
+| **N-02（P1）promote 单向门** | 删掉 maximize(ENTER_IMMERSIVE_...) 提升路径。MAXIMIZE 下隐藏状态栏改为 setWindowLayoutFullScreen(true) + setWindowSystemBarEnable([])，与四步恢复链天然对称，窗口状态不再跃迁，系统标题栏与三键可恢复 |
+| **N-05** FULL_SCREEN 重发无节流 | 在可见重发分支前补 ohsidianBarsReassertAt 检查 |
+| **N-06** 恢复链 catch 跳过重发布 | catch 中补 SchedulePublishMode(300) 与 ScheduleViewportReconcile，单步失败不再让模式文件陈旧 |
+
+### 46.3 真机确认
+
+安装后自由窗口内容恢复正常（视口 860×609@1.9125 = 窗口可绘制区 1644×1164 像素，无空白）。N-01 的三轮往返验收、N-02 的最大化开关来回仍需真机按审计 §5 脚本执行。
+

@@ -147,7 +147,6 @@ export class SubWindowAdapter extends BaseAdapter {
           LogUtil.error(TAG, 'Failed to reset reused SubWindow touchable: ' + JSON.stringify(err));
         });
         reusableWindow.subWindow.setWindowDecorVisible(!param.hide_title_bar);
-        this.enableRelativePosition(reusableWindow.subWindow);
         reusableWindow.localStorage.setOrCreate('windowOpacity', 1);
         let paramsLink: SubscribedAbstractProperty<IParams> =
           reusableWindow.localStorage.link('subWindowParams');
@@ -244,27 +243,6 @@ export class SubWindowAdapter extends BaseAdapter {
       adjustedBounds.top += FEEDBACK_X;
     }
     return adjustedBounds;
-  }
-
-  // H6-02 (API 20): a sub-window follows its parent when the parent moves or
-  // the free-window layout reflows. Without it a popup inside 自由多窗 stays at
-  // the old screen position. Only first-level sub-windows support this; the
-  // call is guarded and failing devices simply keep the old behaviour.
-  private enableRelativePosition(subWindow: window.Window): void {
-    try {
-      if (deviceInfo.sdkApiVersion < 20) {
-        return;
-      }
-      subWindow.setRelativePositionToParentWindowEnabled(true)
-        .then(() => {
-          LogUtil.info(TAG, '[ohoswindow] sub-window follows the parent window');
-        })
-        .catch((relativeError: BusinessError) => {
-          LogUtil.warn(TAG, 'relative position not enabled: ' + JSON.stringify(relativeError));
-        });
-    } catch (relativeException) {
-      LogUtil.warn(TAG, 'relative position call failed: ' + JSON.stringify(relativeException));
-    }
   }
 
   private findSubWindow(id: string): ISubWindowInfo | undefined {
@@ -391,7 +369,6 @@ export class SubWindowAdapter extends BaseAdapter {
     try {
       let windowClass = data;
       windowClass.keepKeyboardOnFocus(true);
-      this.enableRelativePosition(windowClass);
       const windowInfo: ISubWindowInfo = {
         id: id,
         parentId: parentId,

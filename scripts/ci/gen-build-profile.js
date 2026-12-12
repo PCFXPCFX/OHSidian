@@ -5,7 +5,7 @@
  *   unless SIGNING_JSON is set, in which case that JSON is used verbatim as
  *   app.signingConfigs and products[0].signingConfig points at it.
  * - Pins the device-validated SDK combination (compatible 6.0.2(22),
- *   target 26.0.0); override via COMPATIBLE_SDK / TARGET_SDK env if ever
+ *   target 6.1.1(24)); override via COMPATIBLE_SDK / TARGET_SDK env if ever
  *   needed. Keep compatibleSdkVersion <= 23: DevEco cloud testing rejects
  *   anything higher, and API 22 is the last version validated for the native
  *   middle layer.
@@ -31,7 +31,7 @@ if (process.env.SIGNING_JSON) {
 
 cfg.app.products[0].compatibleSdkVersion =
   process.env.COMPATIBLE_SDK || '6.0.2(22)';
-cfg.app.products[0].targetSdkVersion = process.env.TARGET_SDK || '26.0.0';
+cfg.app.products[0].targetSdkVersion = process.env.TARGET_SDK || '6.1.1(24)';
 
 fs.writeFileSync('build-profile.json5', JSON.stringify(cfg, null, 2));
 console.log(

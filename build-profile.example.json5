@@ -27,7 +27,7 @@
         //   API 24 = "6.1.1(24)" / API 26 = "26.0.0"（26.0.0 起取消括号后缀，用语义化版本）
         // targetSdkVersion 只声明行为语义,可高于 compatibleSdkVersion。
         "compatibleSdkVersion": "6.0.2(22)",
-        "targetSdkVersion": "26.0.0",
+        "targetSdkVersion": "6.1.1(24)",
         "runtimeOS": "HarmonyOS",
         "buildOption": {
           "nativeLib": {

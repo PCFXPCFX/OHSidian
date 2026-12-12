@@ -1450,11 +1450,21 @@ export class WebAbility extends WebBaseAbility {
       })
       .catch((recoverError: BusinessError) => {
         LogUtil.warn(TAG, 'restore bars failed: ' + JSON.stringify(recoverError));
+        // N-06: one rejected step must not leave the mode file / viewport
+        // stale - the poll does not watch the layout flag.
+        this.ohsidianSchedulePublishMode(win, 300);
+        this.ohsidianScheduleViewportReconcile(win);
       });
   }
 
   private ohsidianApplySystemBars(win: window.Window): void {
     if (deviceInfo.deviceType !== 'tablet' && deviceInfo.deviceType !== 'phone') {
+      return;
+    }
+    // System bars are app-wide state with a single owner. A popout/sub-window
+    // ability must never drive them: doing so moved the layout flags of windows
+    // that are not full-screen capable and broke their content.
+    if (this.xcomponentId !== ConfigData.DEFAULT_WINDOW_ID) {
       return;
     }
     try {
@@ -1482,6 +1492,9 @@ export class WebAbility extends WebBaseAbility {
           observedVisible = true;
         }
         if (!observedVisible && this.ohsidianBarsHidden) {
+          return;
+        }
+        if (this.ohsidianBarsReassertAt > Date.now()) {
           return;
         }
         this.ohsidianBarsHidden = true;
@@ -1523,22 +1536,32 @@ export class WebAbility extends WebBaseAbility {
       if (this.ohsidianBarsReassertAt > Date.now()) {
         return;
       }
-      // Official constraint: the bar visibility APIs only take effect while the
-      // window is a FULL_SCREEN main window; a MAXIMIZE window keeps its dock,
-      // status bar AND title bar by design. So "在窗口模式里全屏并隐藏状态栏"
-      // requires the window to BE in FULL_SCREEN: promote a maximized window to
-      // immersive fullscreen once (ENTER_IMMERSIVE hides title + dock hover).
+      // N-02: hiding the bars must NOT change the window status. Promoting a
+      // maximized window to immersive FULL_SCREEN was a one-way door: turning
+      // the preference back off restored the bars but never the maximize state,
+      // so the system title bar and the three buttons were gone for good.
+      // The four-step restore chain proves that layout-fullscreen + bar APIs
+      // work in both directions here, so a maximized window hides its bars
+      // through the same pair instead of a status transition.
       if (wantHidden && this.ohsidianWindowStatusType(win) === window.WindowStatusType.MAXIMIZE) {
-        if (this.ohsidianImmersiveRequestAt === 0 || Date.now() - this.ohsidianImmersiveRequestAt > 3000) {
-          this.ohsidianImmersiveRequestAt = Date.now();
-          this.ohsidianPromotedFullscreen = true;
-          LogUtil.info(TAG, '[OHSidian] promoting MAXIMIZE -> immersive FULL_SCREEN for bar hiding');
-          win.maximize(window.MaximizePresentation.ENTER_IMMERSIVE_DISABLE_TITLE_AND_DOCK_HOVER)
-            .catch((immersiveError: BusinessError) => {
-              LogUtil.warn(TAG, 'promote to fullscreen failed: ' + JSON.stringify(immersiveError));
-            });
+        if (this.ohsidianPromotedFullscreen) {
           return;
         }
+        this.ohsidianPromotedFullscreen = true;
+        LogUtil.info(TAG, '[OHSidian] maximize: bars hidden through the layout flag');
+        win.setWindowLayoutFullScreen(true)
+          .then(() => {
+            return win.setWindowSystemBarEnable([]);
+          })
+          .then(() => {
+            this.ohsidianBarsHidden = true;
+            this.ohsidianBarsReassertAt = Date.now() + 2000;
+            this.ohsidianSchedulePublishMode(win, 120);
+          })
+          .catch((maximizeBarError: BusinessError) => {
+            LogUtil.warn(TAG, 'maximize bar hide failed: ' + JSON.stringify(maximizeBarError));
+          });
+        return;
       }
       const names: Array<'status' | 'navigation'> = wantHidden ? [] : ['status', 'navigation'];
       win.setWindowSystemBarEnable(names)
@@ -2819,6 +2842,10 @@ export class WebAbility extends WebBaseAbility {
     this.ohsidianViewportScaleH = 1;
     this.ohsidianCalibratedRectW = 0;
     this.ohsidianCalibratedRectH = 0;
+    // N-01: the signature is part of the same state - leaving it set made the
+    // SECOND round trip look like a signature already handled, freezing the
+    // 18% overshoot permanently.
+    this.ohsidianCalibReportSig = '';
     LogUtil.info(TAG, '[OHSidian] display density changed: ' + density +
       ', re-feeding the engine');
     if (this.ohsidianDensityTimer !== -1) {
@@ -2899,6 +2926,7 @@ export class WebAbility extends WebBaseAbility {
         this.ohsidianCalibratedRectH = bound.height;
         this.ohsidianViewportScaleW = 1;
         this.ohsidianViewportScaleH = 1;
+        this.ohsidianCalibReportSig = '';   // N-01: new rect, new baseline
       }
       // MULTIPLICATIVE update: rendered = pushed * dpr / engineScale, so
       // s_next = s_now * (bound / rendered). Once converged rendered == bound and
@@ -2916,6 +2944,9 @@ export class WebAbility extends WebBaseAbility {
         scaleH = this.ohsidianViewportScaleH;
       }
       if (Math.abs(ratioW - 1) <= 0.01 && Math.abs(ratioH - 1) <= 0.01) {
+        // N-01: convergence is a decision too - record the report it was
+        // based on, or the next round trip falls through as 'unhandled'.
+        this.ohsidianCalibReportSig = reportSig;
         return;
       }
       if (Math.abs(scaleW - this.ohsidianViewportScaleW) > 0.01 ||
