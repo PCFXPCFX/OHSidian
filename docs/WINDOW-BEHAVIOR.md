@@ -120,11 +120,16 @@
 ### 8.1 恢复系统栏
 
 偏好从开改为关时，只调用 setWindowSystemBarEnable(['status','navigation']) 不生效。
-官方语义：该接口只在全屏主窗口可见时才可靠工作。恢复顺序固定为三步：
+官方语义：该接口只在全屏主窗口可见时才可靠工作。恢复顺序固定为四步：
 
-1. setWindowLayoutFullScreen(false)，退出全屏布局；
+1. setWindowLayoutFullScreen(false)，让显示系统栏的调用被接受；
 2. setWindowSystemBarEnable(['status','navigation'])；
-3. 重新发布模式并推送视口，渲染层按新 insets 避让。
+3. setWindowLayoutFullScreen(true)，恢复触摸形态的全屏布局；
+4. 重新发布模式并推送视口，渲染层按新 insets 避让。
+
+第 3 步不能省略。布局全屏关闭时，可绘制区从状态栏下方开始，引擎仍按整个窗口渲染，
+内容整体上移一个状态栏高度（真机表现为标签栏被状态栏压掉一半）。恢复后
+drawableRect 等于 windowRect，与启动时的第 4 步状态一致。
 
 残留的沉浸式状态由 ohsidianLeaveImmersive（WebAbility.ets）处理，按 3 秒节流。
 系统栏恢复后立即停止调用，避免每秒 ecover()。

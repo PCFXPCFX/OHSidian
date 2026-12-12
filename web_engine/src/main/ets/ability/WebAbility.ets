@@ -1425,15 +1425,26 @@ export class WebAbility extends WebBaseAbility {
     this.ohsidianBarsHidden = false;
     this.ohsidianBarsReassertAt = 0;
     LogUtil.info(TAG, '[OHSidian] leaving immersive state, restoring the system bars');
-    // Exit full-screen LAYOUT first: the bar APIs only show/hide reliably on a
-    // full-screen main window, and hiding worked there - the reverse direction
-    // needs the layout flag off before the show call, otherwise it is a no-op.
+    // Order matters. The bar API needs the full-screen LAYOUT off to accept a
+    // "show", but the touch regime must run with the layout ON again afterwards:
+    // with the layout off the drawable rect starts BELOW the status bar while
+    // the engine still renders the whole window, which shifts all content up by
+    // the bar height (device: the tab strip slid under the status bar).
     win.setWindowLayoutFullScreen(false)
       .then(() => {
         return win.setWindowSystemBarEnable(['status', 'navigation']);
       })
       .then(() => {
-        LogUtil.info(TAG, '[OHSidian] layout full screen off, bars shown');
+        return win.setWindowLayoutFullScreen(true);
+      })
+      .then(() => {
+        try {
+          const p = win.getWindowProperties();
+          LogUtil.info(TAG, '[OHSidian] bars restored: window=' + p.windowRect.width + 'x' +
+            p.windowRect.height + ' drawable=' + p.drawableRect.width + 'x' + p.drawableRect.height +
+            '@' + p.drawableRect.left + ',' + p.drawableRect.top);
+        } catch (logException) {
+        }
         this.ohsidianSchedulePublishMode(win, 150);
         this.ohsidianPushWindowSize(win, true);
       })

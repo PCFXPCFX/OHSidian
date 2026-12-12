@@ -949,9 +949,30 @@ function ohsidianPublishViewport(){
       dpr:window.devicePixelRatio||1,
       ts:Date.now()
     };
+    /* Top-chrome geometry for verification: body pad + where the header sits.
+       Without it a device dump cannot tell "safe-area not applied" from
+       "applied twice"; the retired dbgDom probe used to answer that. */
+    try{
+      var cs=window.getComputedStyle(document.body);
+      next.padTop=parseFloat(cs.paddingTop)||0;
+      next.padLeft=parseFloat(cs.paddingLeft)||0;
+      var hd=document.querySelector(".view-header, .workspace-leaf-header, .workspace-tab-header-container");
+      if(hd&&hd.getBoundingClientRect){
+        var hr=hd.getBoundingClientRect();
+        next.hdrY=Math.round(hr.top);next.hdrH=Math.round(hr.height);
+      }
+      var tb=document.querySelector(".titlebar");
+      if(tb&&tb.getBoundingClientRect){
+        var tr=tb.getBoundingClientRect();
+        next.tbY=Math.round(tr.top);next.tbH=Math.round(tr.height);
+      }
+      next.mobile=!!(document.body&&document.body.classList&&document.body.classList.contains("is-mobile"));
+      next.insetTop=parseFloat(cs.getPropertyValue("--safe-area-inset-top"))||0;
+    }catch(eProbe){}
     var prev=null;
     try{prev=JSON.parse(fs.readFileSync(p,"utf8"))}catch(e0){}
-    if(prev&&prev.w===next.w&&prev.h===next.h&&Math.abs((prev.dpr||0)-next.dpr)<0.001)return;
+    if(prev&&prev.w===next.w&&prev.h===next.h&&Math.abs((prev.dpr||0)-next.dpr)<0.001&&
+      prev.padTop===next.padTop&&prev.hdrY===next.hdrY&&prev.mobile===next.mobile)return;
     fs.writeFileSync(p,JSON.stringify(next));
   }catch(e){}
 }
@@ -6334,7 +6355,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="240";
+var OHSIDIAN_PATCH_REV="241";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the
