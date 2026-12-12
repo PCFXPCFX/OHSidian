@@ -121,10 +121,12 @@ export class WebAbility extends WebBaseAbility {
   // keep being laid out for the old density (window fills the display but the
   // content is ~18% too large). Track the density and re-feed the engine.
   private ohsidianLastDensity: number = 0;
-  // Density observed when the engine created its window: the free-window form
-  // lowers it and closing restores it, which is the fallback signal when
-  // isInFreeWindowMode() is unavailable (audit §2.3).
-  private ohsidianBootDensity: number = 0;
+  // Highest density ever observed: the free-window form lowers the density and
+  // closing restores it, so a drop below 90% of this value means "entered free
+  // window". Used only as a one-way fallback when isInFreeWindowMode() is
+  // unavailable (audit §2.3) - it must never force the state back to false, or
+  // an app that booted inside 自由多窗 would flap every tick.
+  private ohsidianNormalDensity: number = 0;
   private ohsidianDensityTimer: number = -1;
   // Round-8: ui-prefs mtime, so a renderer switch (隐藏系统状态栏 / 边框样式 / 系统
   // 窗口按钮) is picked up within one poll tick instead of on the next launch.
@@ -155,6 +157,10 @@ export class WebAbility extends WebBaseAbility {
   // Next moment the bar state may be re-asserted (the WMS re-enables its
   // bars on its own; main uses a 1s watcher for the same reason).
   private ohsidianBarsReassertAt: number = 0;
+  private ohsidianLeaveImmersiveAt: number = 0;
+  // True when THIS ability promoted a maximized window to immersive full screen
+  // only to hide the bars; turning the preference off must undo it.
+  private ohsidianPromotedFullscreen: boolean = false;
   private ohsidianSystemBarColorApplied: string = '';
   // Closed-loop viewport calibration. The engine keeps the density it latched
   // at window creation; after 自由多窗 lowers the system density the web viewport
@@ -169,6 +175,12 @@ export class WebAbility extends WebBaseAbility {
   // Clearing it whenever the renderer already matched produced a 1s oscillation
   // (1465 -> 1244 -> 1465, audit §5.2).
   private ohsidianCalibratedRectW: number = 0;
+  // Signature (w x h x dpr) of the renderer report our last calibration push was
+  // based on. The engine can IGNORE a compensated push (free-window geometry is
+  // owned by the WMS), in which case the report never changes; multiplying again
+  // from the same stale reading diverged the factor to the clamp and pushed a
+  // 3288px viewport into a 1644px window (device log 21:15:18-20).
+  private ohsidianCalibReportSig: string = '';
   // Last recorded "can the system caption be shown" answer (see the main-process
   // frame IPC downgrade).
   private ohsidianCaptionCapability: boolean | undefined = undefined;
@@ -945,7 +957,10 @@ export class WebAbility extends WebBaseAbility {
       if (!fileIo.accessSync(p)) {
         return prefs;
       }
-      const cfg = JSON.parse(fileIo.readTextSync(p)) as Record<string, Object>;
+      // Some editors/tools write a UTF-8 BOM; JSON.parse rejects it and the
+      // caller would fall back to defaults (silently losing the user's setting).
+      const rawPrefs: string = fileIo.readTextSync(p).replace(/^\uFEFF/, '');
+      const cfg = JSON.parse(rawPrefs) as Record<string, Object>;
       const style: string = cfg["frameStyle"] as string;
       prefs.drawsFrame = style === 'hidden' || style === 'custom';
       prefs.keepButtons = cfg["keepSystemTitleButtons"] === true;
@@ -1024,8 +1039,8 @@ export class WebAbility extends WebBaseAbility {
             // one API failure blinded the poll permanently. Fall back to the
             // density signal instead of freezing.
             const densityNow: number = this.ohsidianDensityPixels();
-            const freeByDensity: boolean = this.ohsidianBootDensity > 0 &&
-              densityNow > 0 && densityNow < this.ohsidianBootDensity * 0.9;
+            const freeByDensity: boolean = this.ohsidianNormalDensity > 0 &&
+              densityNow > 0 && densityNow < this.ohsidianNormalDensity * 0.9;
             const freeNow: boolean = freeLive === undefined ? freeByDensity : freeLive;
             if (freeNow !== this.ohsidianFreeWindowModeCache) {
               this.ohsidianFreeWindowModeCache = freeNow;
@@ -1387,6 +1402,46 @@ export class WebAbility extends WebBaseAbility {
     }
   }
 
+  // Leaves the immersive presentation created for bar hiding and brings the
+  // system bars back. recover() is the documented way out of
+  // maximize(ENTER_IMMERSIVE_...); throttled because the poll calls this path
+  // once per second.
+  private ohsidianLeaveImmersive(win: window.Window): void {
+    // Already restored: the poll must not call recover() every throttle period.
+    try {
+      if (win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM).topRect.height > 0) {
+        this.ohsidianLeaveImmersiveAt = 0;
+        this.ohsidianBarsHidden = false;
+        return;
+      }
+    } catch (visibleException) {
+    }
+    if (this.ohsidianLeaveImmersiveAt !== 0 &&
+      Date.now() - this.ohsidianLeaveImmersiveAt < 3000) {
+      return;
+    }
+    this.ohsidianLeaveImmersiveAt = Date.now();
+    this.ohsidianPromotedFullscreen = false;
+    this.ohsidianBarsHidden = false;
+    this.ohsidianBarsReassertAt = 0;
+    LogUtil.info(TAG, '[OHSidian] leaving immersive state, restoring the system bars');
+    // Exit full-screen LAYOUT first: the bar APIs only show/hide reliably on a
+    // full-screen main window, and hiding worked there - the reverse direction
+    // needs the layout flag off before the show call, otherwise it is a no-op.
+    win.setWindowLayoutFullScreen(false)
+      .then(() => {
+        return win.setWindowSystemBarEnable(['status', 'navigation']);
+      })
+      .then(() => {
+        LogUtil.info(TAG, '[OHSidian] layout full screen off, bars shown');
+        this.ohsidianSchedulePublishMode(win, 150);
+        this.ohsidianPushWindowSize(win, true);
+      })
+      .catch((recoverError: BusinessError) => {
+        LogUtil.warn(TAG, 'restore bars failed: ' + JSON.stringify(recoverError));
+      });
+  }
+
   private ohsidianApplySystemBars(win: window.Window): void {
     if (deviceInfo.deviceType !== 'tablet' && deviceInfo.deviceType !== 'phone') {
       return;
@@ -1399,26 +1454,49 @@ export class WebAbility extends WebBaseAbility {
       // there would bring the system bar back over immersive content. MAXIMIZE
       // keeps its bars by design, so a "show" call in that state is a no-op IPC.
       if (statusNow === window.WindowStatusType.FULL_SCREEN) {
-        // FULL_SCREEN is barless by definition: actually hide them instead of
-        // only claiming it, otherwise the latch makes publishSystemMode skip the
-        // status-bar inset while the bar is still covering the content.
-        if (!this.ohsidianBarsHidden) {
-          win.setWindowSystemBarEnable([])
-            .then(() => {
-              this.ohsidianBarsHidden = true;
-              this.ohsidianBarsReassertAt = Date.now() + 2000;
-              this.ohsidianSchedulePublishMode(win, 120);
-            })
-            .catch((fullscreenBarError: BusinessError) => {
-              LogUtil.warn(TAG, 'fullscreen bar hide rejected: ' +
-                JSON.stringify(fullscreenBarError));
-            });
+        // The user asked for the bars back: a full-screen state we created just
+        // for hiding must be undone, otherwise the "隐藏系统状态栏" switch can
+        // never restore them (the show call is a no-op outside full screen).
+        if (!hidePref) {
+          this.ohsidianLeaveImmersive(win);
+          return;
         }
+        // Pref is ON: re-assert instead of trusting the latch. The WMS re-shows
+        // its bars on its own transitions, and a latched "already hidden" answer
+        // meant we never hid them again.
+        let observedVisible: boolean = false;
+        try {
+          observedVisible = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM).topRect.height > 0;
+        } catch (observeException) {
+          observedVisible = true;
+        }
+        if (!observedVisible && this.ohsidianBarsHidden) {
+          return;
+        }
+        this.ohsidianBarsHidden = true;
+        this.ohsidianBarsReassertAt = Date.now() + 2000;
+        win.setWindowSystemBarEnable([])
+          .then(() => {
+            this.ohsidianSchedulePublishMode(win, 120);
+          })
+          .catch((fullscreenBarError: BusinessError) => {
+            LogUtil.warn(TAG, 'fullscreen bar hide rejected: ' +
+              JSON.stringify(fullscreenBarError));
+          });
         return;
       }
       // A maximize window keeps its bars by design; "showing" them there is a
       // no-op IPC on this platform (audit §3.1.3).
       if (statusNow === window.WindowStatusType.MAXIMIZE && !hidePref) {
+        let observedMax: boolean = true;
+        try {
+          observedMax = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM).topRect.height > 0;
+        } catch (observeMaxException) {
+          observedMax = true;
+        }
+        if (!observedMax) {
+          this.ohsidianLeaveImmersive(win);
+        }
         return;
       }
       const wantHidden: boolean = hidePref && fullscreenLike;
@@ -1442,6 +1520,7 @@ export class WebAbility extends WebBaseAbility {
       if (wantHidden && this.ohsidianWindowStatusType(win) === window.WindowStatusType.MAXIMIZE) {
         if (this.ohsidianImmersiveRequestAt === 0 || Date.now() - this.ohsidianImmersiveRequestAt > 3000) {
           this.ohsidianImmersiveRequestAt = Date.now();
+          this.ohsidianPromotedFullscreen = true;
           LogUtil.info(TAG, '[OHSidian] promoting MAXIMIZE -> immersive FULL_SCREEN for bar hiding');
           win.maximize(window.MaximizePresentation.ENTER_IMMERSIVE_DISABLE_TITLE_AND_DOCK_HOVER)
             .catch((immersiveError: BusinessError) => {
@@ -2705,18 +2784,21 @@ export class WebAbility extends WebBaseAbility {
     const first: boolean = this.ohsidianLastDensity === 0;
     this.ohsidianLastDensity = density;
     if (first) {
-      this.ohsidianBootDensity = density;
+      this.ohsidianNormalDensity = density;
       return;
     }
-    // Density fallback for the form: only a real drop counts as 自由多窗.
-    if (this.ohsidianBootDensity > 0) {
-      // R3: a RATIO, not an absolute delta: display-density tweaks on other
-      // devices can be smaller than 0.05 while still meaning "free window".
-      const freeByDensity: boolean = density < this.ohsidianBootDensity * 0.9;
-      if (freeByDensity !== this.ohsidianFreeWindowModeCache) {
-        this.ohsidianFreeWindowModeCache = freeByDensity;
-        WindowShapeMachine.setFreeWindowMode(freeByDensity);
-        LogUtil.info(TAG, '[OHSidian] free window mode (density fallback): ' + freeByDensity);
+    if (density > this.ohsidianNormalDensity) {
+      this.ohsidianNormalDensity = density;
+    }
+    // Density fallback for the form: a drop means 自由多窗 opened. A rise means
+    // it closed, and that direction is left to the API/event so the two signals
+    // cannot fight each other.
+    if (this.ohsidianNormalDensity > 0) {
+      const freeByDensity: boolean = density < this.ohsidianNormalDensity * 0.9;
+      if (freeByDensity && !this.ohsidianFreeWindowModeCache) {
+        this.ohsidianFreeWindowModeCache = true;
+        WindowShapeMachine.setFreeWindowMode(true);
+        LogUtil.info(TAG, '[OHSidian] free window mode (density fallback): true');
         this.ohsidianFastPollUntil = Date.now() + 2000;
         this.ohsidianApplyWindowMode(win);
       }
@@ -2780,6 +2862,13 @@ export class WebAbility extends WebBaseAbility {
       if (!(cw > 0) || !(ch > 0) || !(dpr > 0)) {
         return;
       }
+      // Only learn from a NEW measurement: if the renderer still reports the
+      // size it had before our last push, the engine ignored that push and
+      // adjusting again would compound the error.
+      const reportSig: string = cw + 'x' + ch + 'x' + dpr.toFixed(4);
+      if (reportSig === this.ohsidianCalibReportSig) {
+        return;
+      }
       const renderedW: number = cw * dpr;
       const renderedH: number = ch * dpr;
       if (renderedW < 1 || renderedH < 1) {
@@ -2805,8 +2894,8 @@ export class WebAbility extends WebBaseAbility {
       // the factor stops moving - no clearing, no oscillation (audit §5.2). A
       // "ratio ~ 1 means we can drop the factor" rule was exactly the bug: after
       // a compensating push the renderer's viewport IS 1:1 with the window.
-      const ratioW: number = bound.width / renderedW;
-      const ratioH: number = bound.height / renderedH;
+      const ratioW: number = Math.max(0.7, Math.min(1.4, bound.width / renderedW));
+      const ratioH: number = Math.max(0.7, Math.min(1.4, bound.height / renderedH));
       let scaleW: number = Math.max(0.5, Math.min(2, this.ohsidianViewportScaleW * ratioW));
       let scaleH: number = Math.max(0.5, Math.min(2, this.ohsidianViewportScaleH * ratioH));
       if (Math.abs(ratioW - 1) <= 0.01) {
@@ -2822,6 +2911,7 @@ export class WebAbility extends WebBaseAbility {
         Math.abs(scaleH - this.ohsidianViewportScaleH) > 0.01) {
         this.ohsidianViewportScaleW = scaleW;
         this.ohsidianViewportScaleH = scaleH;
+        this.ohsidianCalibReportSig = reportSig;
         LogUtil.info(TAG, '[OHSidian] viewport calibration: bound=' + bound.width + 'x' +
           bound.height + ' rendered=' + Math.round(renderedW) + 'x' + Math.round(renderedH) +
           ' -> ' + scaleW.toFixed(3) + '/' + scaleH.toFixed(3));

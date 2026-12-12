@@ -117,6 +117,18 @@
 图标颜色由 `ohsidianApplySystemBarProperties`（`WebAbility.ets:1372`）设置。
 系统不会自动反色。深浅色切换时重新下发。
 
+### 8.1 恢复系统栏
+
+偏好从开改为关时，只调用 setWindowSystemBarEnable(['status','navigation']) 不生效。
+官方语义：该接口只在全屏主窗口可见时才可靠工作。恢复顺序固定为三步：
+
+1. setWindowLayoutFullScreen(false)，退出全屏布局；
+2. setWindowSystemBarEnable(['status','navigation'])；
+3. 重新发布模式并推送视口，渲染层按新 insets 避让。
+
+残留的沉浸式状态由 ohsidianLeaveImmersive（WebAbility.ets）处理，按 3 秒节流。
+系统栏恢复后立即停止调用，避免每秒 ecover()。
+
 ## 9. 已知限制
 
 1. 引擎窗口缩放因子不跟随显示密度。自由多窗内窗口为 1644 像素，网页视口为 732 像素，

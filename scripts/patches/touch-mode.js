@@ -4801,7 +4801,10 @@ function ohsidianReadUiPrefs(){
   try{
     var p=ohsidianUiPrefsPath(),fs2=require("fs");
     if(!p||!fs2.existsSync(p))return {};
-    var j=JSON.parse(fs2.readFileSync(p,"utf8"));
+    var text=fs2.readFileSync(p,"utf8");
+    /* A UTF-8 BOM makes JSON.parse throw, and the caller then rewrites the file
+       from an empty object - wiping every other preference. Strip it. */
+    j=JSON.parse(String(text).replace(/^\uFEFF/,""));
     return (j&&typeof j==="object")?j:{};
   }catch(e){return {}}
 }
@@ -6331,7 +6334,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="239";
+var OHSIDIAN_PATCH_REV="240";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the
