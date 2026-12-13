@@ -222,6 +222,20 @@ try {
     'D-6 calibration requires the report to have seen the latest push':
       abilitySrc.includes('ohsidianPushSignalPath') &&
       abilitySrc.includes('reportSeq !== this.ohsidianPushSeq'),
+    // New-commit audit rev244 (B series). Static assertions only.
+    'B-01 non-primary publish re-reads the shared fields before writing':
+      abilitySrc.includes('const freshCfg: Record<string, Object> | undefined = this.ohsidianReadJsonFile(filePath)') &&
+      abilitySrc.includes("const sharedKeys: Array<string> = ['systemMode', 'fontScale', 'colorScheme',") &&
+      (abilitySrc.match(/if \(!isPrimaryWindow\) \{/g) || []).length >= 1,
+    'B-02 push signal carries the window id and calibration checks it':
+      abilitySrc.includes("'id': this.xcomponentId") &&
+      abilitySrc.includes('reportId !== this.xcomponentId'),
+    'B-05 one BOM-tolerant JSON reader used by the read-modify-write paths':
+      abilitySrc.includes('private ohsidianReadJsonFile(filePath: string)') &&
+      (abilitySrc.match(/this\.ohsidianReadJsonFile\(filePath\)/g) || []).length >= 3,
+    'B-06 push-signal files are removed and swept':
+      abilitySrc.includes('ohsidianSweepStalePushSignals') &&
+      abilitySrc.includes(' stale push-signal file(s)'),
   };
   const auditFail = Object.entries(auditChecks).filter(([, v]) => !v).map(([k]) => k);
   if (auditFail.length) {

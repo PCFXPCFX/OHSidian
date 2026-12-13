@@ -79,6 +79,10 @@ check('D-5 just below ceiling with unstable geometry -> still waiting',
   flip(1999, 0, 1999, STABLE, CEILING) === false);
 check('D-5 geometry re-stabilised after a movement -> apply',
   flip(500, 0, 200, STABLE, CEILING) === true);
+/* Audit B-04: a flip BACK to the previously rendered value uses a longer settle
+   window (500ms) so A->B->A oscillations are absorbed more often. */
+check('B-04 return flip needs the longer settle window (500ms)',
+  flip(400, 0, 0, 500, CEILING) === false && flip(550, 0, 0, 500, CEILING) === true);
 
 /* ---- M1: user intent vs system mode ---- */
 check('M1 auto + touch system -> touch layout', want('auto', 'touch') === true);
@@ -97,6 +101,16 @@ check('renderer uses the tested intent table',
   src.indexOf('ohsidianWantFrom(cfg.override||"auto"') >= 0);
 check('renderer still resolves the per-window system mode',
   src.indexOf('function resolveSystemMode(') >= 0);
+/* Audit B-02: identity guards must be IN the shipped renderer, not only tested. */
+check('renderer guards same-size identity for layout resolution',
+  src.indexOf('ohsidianSameSizeWindowCount(cfg)>1&&!documentHasFocusSafe()') >= 0);
+check('renderer refuses to echo an identity when the size match is ambiguous',
+  src.indexOf('if(ohsidianSameSizeWindowCount(cfg)>1&&!documentHasFocusSafe())return "";') >= 0);
+check('renderer echoes the push id with the seq',
+  src.indexOf('next.pushId=ps.id') >= 0);
+check('renderer applies the B-04 return-flip settle window',
+  src.indexOf('ohsidianFlipReturnStableMs') >= 0 &&
+    src.indexOf('var stableMs=returnFlip?ohsidianFlipReturnStableMs:ohsidianFlipStableMs;') >= 0);
 
 console.log('WINDOW-MACHINE VERIFY: pure decisions from OH-WINDOW (spec v2.0 M1/D-5)');
 for (const line of results) console.log(line);

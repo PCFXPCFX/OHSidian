@@ -100,7 +100,18 @@ try {
     'app settings engine diagnostics':
       app.includes('Obsidian 内核') && app.includes('Chromium 内核') &&
       app.includes('Electron 版本') && app.includes('Node 版本'),
-    'app touch patch rev 244': app.includes('var OHSIDIAN_PATCH_REV="244";'),
+    'app touch patch rev 245': app.includes('var OHSIDIAN_PATCH_REV="245";'),
+    // rev245 (new-commit audit rev244 B-02/B-04): same-size identity guards for
+    // the per-window layout/calibration resolution, push-id echo, and the longer
+    // settle window for a flip back to the previously rendered value.
+    'app same-size identity guards (audit B-02)':
+      app.includes('function ohsidianSameSizeWindowCount(') &&
+      app.includes('function documentHasFocusSafe(') &&
+      app.includes('ohsidianSameSizeWindowCount(cfg)>1&&!documentHasFocusSafe()') &&
+      app.includes('next.pushId=ps.id'),
+    'app return-flip settle window (audit B-04)':
+      app.includes('var ohsidianFlipReturnStableMs=500;') &&
+      app.includes('var stableMs=returnFlip?ohsidianFlipReturnStableMs:ohsidianFlipStableMs;'),
     // rev244 (window state-machine spec v2.0): D-5 stability-triggered layout
     // flip, D-6 push-seq echo, D-8 1s frame-style republish. Presence only.
     'app flip merge is geometry-stable (spec D-5)':

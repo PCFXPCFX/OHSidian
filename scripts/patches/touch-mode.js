@@ -536,9 +536,37 @@ function resolveWant(cfg){
 function resolveSystemMode(cfg){
   try{
     var g=resolveGeometry(cfg);
-    if(g&&(g.systemMode==="touch"||g.systemMode==="desktop"))return g.systemMode;
+    if(g&&(g.systemMode==="touch"||g.systemMode==="desktop")){
+      /* Audit B-02: when several windows share this renderer's size,
+         resolveGeometry decides by cfg.focusedWindow - a BACKGROUND renderer
+         must not adopt the focused window's mode (that would flip it).
+         Fall back to the shared top-level mode instead. */
+      if(ohsidianSameSizeWindowCount(cfg)>1&&!documentHasFocusSafe())return cfg?cfg.systemMode:undefined;
+      return g.systemMode;
+    }
   }catch(eSM){}
   return cfg?cfg.systemMode:undefined;
+}
+function documentHasFocusSafe(){
+  try{return !!document.hasFocus()}catch(e){return true}
+}
+/* Audit B-02: how many windows entries have the same outer size as this
+   renderer (+-2px, the same tolerance resolveGeometry uses). >1 means the size
+   match cannot identify this window by itself. */
+function ohsidianSameSizeWindowCount(cfg){
+  try{
+    var wins=cfg&&cfg.windows;
+    if(!wins||typeof wins!=="object")return 0;
+    var ow=window.outerWidth||0,oh=window.outerHeight||0;
+    if(!(ow>0&&oh>0))return 0;
+    var keys=Object.keys(wins),n=0;
+    for(var i=0;i<keys.length;i++){
+      var e=wins[keys[i]];
+      if(e&&typeof e==="object"&&e.w>0&&e.h>0&&
+        Math.abs(e.w-ow)<=2&&Math.abs(e.h-oh)<=2)n++;
+    }
+    return n;
+  }catch(e){return 0}
 }
 /* The window runs layout fullscreen (official immersive pattern): the app
    background extends under the visible status bar / navigation indicator and
@@ -988,6 +1016,7 @@ function ohsidianPublishViewport(){
       if(ps&&typeof ps.seq==="number"){
         next.pushSeq=ps.seq;
         if(typeof ps.key==="string")next.pushKey=ps.key;
+        if(typeof ps.id==="string"&&ps.id)next.pushId=ps.id;
       }
     }catch(ePushSig){}
     var prev=null;
@@ -1013,8 +1042,14 @@ function readPushSignal(id){
 }
 function ohsidianOwnWindowId(){
   try{
-    var g=resolveGeometry(readMode());
-    if(g&&typeof g.xcomponentId==="string"&&g.xcomponentId)return g.xcomponentId;
+    var cfg=readMode();
+    var g=resolveGeometry(cfg);
+    if(!g||typeof g.xcomponentId!=="string"||!g.xcomponentId)return "";
+    /* Audit B-02: same-size siblings make the focus tiebreak pick the FOCUSED
+       window; a background renderer must then not echo an identity/seq at all
+       (ArkTS calibration falls back to its timestamp gate). */
+    if(ohsidianSameSizeWindowCount(cfg)>1&&!documentHasFocusSafe())return "";
+    return g.xcomponentId;
   }catch(e){
   }
   return "";
@@ -3180,6 +3215,11 @@ function applyMobile(on,reason){
    `lastWant` is the last value actually RENDERED - it is only advanced when
    applyMobile() reports a real flip, never on a tick that merely read a value. */
 var ohsidianFlipStableMs=300;      /* pending target + geometry stable this long */
+/* Audit B-04: A->B->A oscillation - B may itself be a WMS intermediate state
+   that outlives the 200ms form hysteresis. A flip BACK to the value rendered
+   before the last applied flip gets a longer settle window, which absorbs most
+   of those double reloads without slowing the normal single flip. */
+var ohsidianFlipReturnStableMs=500;
 var ohsidianFlipCeilingMs=2000;    /* hard ceiling (the old fixed merge window) */
 var ohsidianFlipPollMs=100;
 var ohsidianFlipSettleTimer=null;
@@ -3187,6 +3227,8 @@ var ohsidianFlipPendingWant=null;
 var ohsidianFlipPendingSince=0;
 var ohsidianFlipGeom="";
 var ohsidianFlipGeomStableSince=0;
+var ohsidianFlipPrevRendered=null;  /* lastWant before the last APPLIED flip */
+var ohsidianFlipAppliedAt=0;
 function ohsidianFlipGeomNow(){
   return (window.innerWidth||0)+"x"+(window.innerHeight||0)+"@"+
     (Math.round(window.screenX||0))+","+(Math.round(window.screenY||0));
@@ -3207,7 +3249,12 @@ function ohsidianFlipSettleRun(){
   ohsidianFlipPendingWant=null;
   /* merged back to the rendered value: no reload, no Notice */
   if(target===null||target===lastWant)return;
-  if(applyMobile(target,"跟随系统"))lastWant=target;
+  var previous=lastWant;
+  if(applyMobile(target,"跟随系统")){
+    lastWant=target;
+    ohsidianFlipPrevRendered=previous;
+    ohsidianFlipAppliedAt=Date.now();
+  }
 }
 /* OH-WINDOW-BEGIN: pure window-decision helpers (no DOM, no timers, no I/O).
    scripts/verify-window-machine.cjs slices THIS block out and runs it in Node,
@@ -3237,8 +3284,10 @@ function ohsidianFlipTick(){
     ohsidianFlipGeomStableSince=now;
   }
   if(!ohsidianFlipGeomStableSince)ohsidianFlipGeomStableSince=now;
+  var returnFlip=(target===ohsidianFlipPrevRendered&&now-ohsidianFlipAppliedAt<3000);
+  var stableMs=returnFlip?ohsidianFlipReturnStableMs:ohsidianFlipStableMs;
   if(ohsidianFlipShouldApply(now,ohsidianFlipPendingSince,ohsidianFlipGeomStableSince,
-    ohsidianFlipStableMs,ohsidianFlipCeilingMs)){
+    stableMs,ohsidianFlipCeilingMs)){
     ohsidianFlipSettleRun();
     return;
   }
@@ -6749,7 +6798,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="244";
+var OHSIDIAN_PATCH_REV="245";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

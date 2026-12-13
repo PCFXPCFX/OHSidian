@@ -110,12 +110,23 @@
 | `ohsidian-mode.json` | ArkTS 单写；**共享字段仅主窗口写**（`browser1`），每个窗口只写自己的 `windows[id]` 条目 | 共享：`systemMode`、`insets`、`colorScheme`、`fontScale`、`windowDecor`；逐窗口：`l/t/w/h`、`insetsTop/Bottom`、`decor`、`keyboard`、`systemMode`、`xcomponentId` |
 | `ohsidian-viewport.json` | 渲染层单写 | `w`、`h`、`dpr`、`ts` |
 | `ohsidian-ui-prefs.json` | 渲染层写偏好，ArkTS 补写 `systemCaptionAvailable` | 边框样式、按钮偏好、隐藏状态栏 |
-| `ohsidian-push-<id>.json` | ArkTS 单写（每窗口一个文件） | 最近一次视口推送的 `seq`/`key`/`ts`，渲染层回显 `seq` 用于校准因果门（规格 v2.0 D-6） |
+| `ohsidian-push-<id>.json` | ArkTS 单写（每窗口一个文件） | 最近一次视口推送的 `id`/`seq`/`key`/`ts`，渲染层回显 `pushId`/`seq` 用于校准因果门（规格 v2.0 D-6）；窗口销毁时删除，主窗启动时清扫残留（B-06） |
+
+**已知竞态（B-01，文档已披露、部分缓解）**：`ohsidian-mode.json` 是整文件读-改-写，
+`tmp+rename` 只保证单次写不撕裂，不保证 lost-update。非主窗口发布时会在写入前**重新读一次**
+并只沿用其中的共享字段（B-01 修复），把竞态窗口从「一整轮 apply」压到「读→rename 的毫秒级」；
+残留风险仍存在但已不可感知（不会长时间回滚正确值）。彻底单一化（popout 改写 sidecar、
+主窗轮询合并）列为中期方案，见 `docs/WINDOW-STATE-MACHINE-v2.md` 相关条目。
+
+**身份歧义（B-02）**：两个窗口外接矩形相同/±2px 时，尺寸匹配无法区分；渲染层此时只在
+**本窗有焦点**时采用焦点决胜，否则退回共享 `systemMode`，并且不向视口上报回显
+`pushId`/`seq`（ArkTS 校准回退时间戳门）。校准侧另有 `pushId === xcomponentId` 硬校验，
+异窗写入的报告不会被本窗学习。
 
 `systemMode` 由实时形态决定：窗口形态发布 `desktop`，触摸形态发布 `touch`。
 渲染层先按 `windows[id]` 条目（尺寸 + `focusedWindow` 匹配）取自己的 `systemMode`，
 取不到才退回顶层共享值——因此弹 out 窗口发布 `desktop` 不会再把触摸全屏主窗口翻成桌面布局
-（2026-12-13 新增提交审计 A-01）。
+（A-01）。
 
 同一「单所有者」原则适用于系统栏与状态栏配色：`ohsidianApplySystemBars` 与
 `ohsidianApplySystemBarProperties` 均只允许主窗口调用（A-10）。
@@ -192,10 +203,11 @@ drawableRect 等于 windowRect，与启动时的第 4 步状态一致。
 | 阶段 | 行为 |
 |---|---|
 | 合并条件 | 待应用的目标值连续稳定 300 毫秒，且窗口几何（innerW×innerH@screenX,screenY）也稳定 300 毫秒 |
+| 回归目标（B-04） | 目标等于**上一次已应用翻转之前**渲染的值（A→B→A 的 A）且距上次应用 <3 秒时，稳定窗放宽到 500 毫秒，吸收 WMS 中间态 |
 | 硬上限 | 2000 毫秒（旧固定窗，防卡住的过渡永远不落） |
 | 合并语义 | 窗口内的新翻转重置计时并只保留最新目标；回到已渲染值则零动作 |
 | 手动路径 | 命令面板 override 立即应用并取消 pending 合并窗 |
-| 重载次数 | 一次窗口操作最多一次 `location.reload()` |
+| 重载次数 | 一次窗口操作最多一次 `location.reload()`；快速 A→B→A 震荡仍可能两次（B-04 已知权衡，真机矩阵第 1 行观察） |
 
 边框样式（Obsidian `外观→窗口边框样式`）的生效链：渲染层每 **1 秒**把 `frame` 值
 重发布进 `ohsidian-ui-prefs.json`，ArkTS 1 秒轮询做值比对后重应用；最长约 2 秒生效

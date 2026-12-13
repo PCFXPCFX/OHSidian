@@ -568,6 +568,9 @@ export class WebAbility extends WebBaseAbility {
         this.ohsidianShape.setPcMode(this.ohsidianPcMode());
         if (this.xcomponentId === ConfigData.DEFAULT_WINDOW_ID) {
           WindowShapeMachine.bind(this.ohsidianShape);
+          // Audit B-06: a previous run may have crashed before destroying a
+          // popout window; the primary window sweeps its stale push-signal files.
+          this.ohsidianSweepStalePushSignals();
         }
         LogUtil.info(TAG, '[OHSidian] window shape machine (pre-load): ' + this.ohsidianShape.snapshot());
         this.ohsidianPublishSystemMode(data);
@@ -866,6 +869,15 @@ export class WebAbility extends WebBaseAbility {
     // Spec v2.0 D-6: a rebuilt stage starts a fresh push sequence. The stale
     // signal file is harmless (the renderer re-echoes the next seq).
     this.ohsidianPushSeq = 0;
+    // Audit B-06: remove this window's push-signal file so destroyed popouts do
+    // not accumulate stale sidecars (crash leftovers are swept by the primary).
+    try {
+      const signalPath: string = this.ohsidianPushSignalPath();
+      if (fileIo.accessSync(signalPath)) {
+        fileIo.unlinkSync(signalPath);
+      }
+    } catch (signalRemoveException) {
+    }
     if (CheckEmptyUtils.isEmpty(this.xcomponentId)) {
       LogUtil.warn(TAG, 'onWindowStageDestroy component is not instantiated');
       return;
@@ -1015,6 +1027,22 @@ export class WebAbility extends WebBaseAbility {
     }
   }
 
+  // Audit B-05 (new-commit audit rev244): ONE BOM-tolerant JSON read for every
+  // file this class parses (mode/protocol/keyboard/fonts/...). Several callers
+  // used to fall back to {} on a parse throw and then REWRITE the whole file,
+  // dropping the fields they did not own; a single BOM was enough to trigger it.
+  private ohsidianReadJsonFile(filePath: string): Record<string, Object> | undefined {
+    try {
+      if (!fileIo.accessSync(filePath)) {
+        return undefined;
+      }
+      const cfg = JSON.parse(fileIo.readTextSync(filePath).replace(/^\uFEFF/, '')) as Record<string, Object>;
+      return cfg === null || cfg === undefined ? undefined : cfg;
+    } catch (readException) {
+      return undefined;
+    }
+  }
+
   // One JSON read per publish/apply instead of one per consumer: the frame
   // style + button preference live in the same small prefs file.
   private ohsidianReadUiPrefs(): OhsidianUiPrefs {
@@ -1041,6 +1069,42 @@ export class WebAbility extends WebBaseAbility {
   // the others (calibration would stop learning).
   private ohsidianPushSignalPath(): string {
     return this.context.getApplicationContext().filesDir + "/ohsidian-push-" + this.xcomponentId + ".json";
+  }
+
+  // Audit B-06: destroyed windows unlink their own push-signal file; a run that
+  // crashed before onWindowStageDestroy leaves one behind, so the PRIMARY window
+  // sweeps leftovers at boot. Only files shaped like our signal (prefix+suffix)
+  // are touched; unknown files in filesDir are left alone.
+  private ohsidianSweepStalePushSignals(): void {
+    try {
+      if (this.xcomponentId !== ConfigData.DEFAULT_WINDOW_ID) {
+        return;
+      }
+      const filesDir: string = this.context.getApplicationContext().filesDir;
+      const own: string = this.ohsidianPushSignalPath();
+      const names: Array<string> = fileIo.listFileSync(filesDir);
+      let removed: number = 0;
+      for (let i = 0; i < names.length; i++) {
+        const name: string = names[i];
+        if (!name.startsWith('ohsidian-push-') || !name.endsWith('.json')) {
+          continue;
+        }
+        const full: string = filesDir + '/' + name;
+        if (full === own) {
+          continue;
+        }
+        try {
+          fileIo.unlinkSync(full);
+          removed++;
+        } catch (unlinkException) {
+        }
+      }
+      if (removed > 0) {
+        LogUtil.info(TAG, '[OHSidian] removed ' + removed + ' stale push-signal file(s)');
+      }
+    } catch (sweepException) {
+      LogUtil.warn(TAG, 'push-signal sweep failed: ' + JSON.stringify(sweepException));
+    }
   }
 
   // Font payload lives in its own file: the mode file is rewritten on every
@@ -1870,8 +1934,9 @@ export class WebAbility extends WebBaseAbility {
       const fingerprint: string = this.ohsidianFontFingerprint(families);
       const filePath: string = this.ohsidianFontsPath();
       try {
-        if (fileIo.accessSync(filePath)) {
-          const prev = JSON.parse(fileIo.readTextSync(filePath)) as Record<string, Object>;
+        const prevRead = this.ohsidianReadJsonFile(filePath);
+        if (prevRead !== undefined) {
+          const prev = prevRead;
           const prevList = prev['systemFonts'] as string | undefined;
           const prevMap = prev['fontFiles'] as string | undefined;
           if (prev['systemFontsFingerprint'] === fingerprint &&
@@ -2290,17 +2355,8 @@ export class WebAbility extends WebBaseAbility {
     try {
       const filesDir: string = this.context.getApplicationContext().filesDir;
       const filePath: string = filesDir + '/ohsidian-protocol.json';
-      let cfg: Record<string, Object> = {};
-      try {
-        if (fileIo.accessSync(filePath)) {
-          cfg = JSON.parse(fileIo.readTextSync(filePath)) as Record<string, Object>;
-          if (!cfg) {
-            cfg = {};
-          }
-        }
-      } catch (readException) {
-        cfg = {};
-      }
+      const readCfg: Record<string, Object> | undefined = this.ohsidianReadJsonFile(filePath);
+      let cfg: Record<string, Object> = readCfg === undefined ? {} : readCfg;
       let items: Array<Record<string, Object>> = [];
       const rawItems = cfg['items'];
       if (rawItems !== undefined && rawItems !== null) {
@@ -2379,17 +2435,8 @@ export class WebAbility extends WebBaseAbility {
             }
           }
           const fontsPath: string = this.ohsidianFontsPath();
-          let fonts: Record<string, Object> = {};
-          try {
-            if (fileIo.accessSync(fontsPath)) {
-              fonts = JSON.parse(fileIo.readTextSync(fontsPath)) as Record<string, Object>;
-              if (!fonts) {
-                fonts = {};
-              }
-            }
-          } catch (fontsReadException) {
-            fonts = {};
-          }
+          const fontsRead = this.ohsidianReadJsonFile(fontsPath);
+          let fonts: Record<string, Object> = fontsRead === undefined ? {} : fontsRead;
           fonts['styleFonts'] = JSON.stringify(entries);
           this.ohsidianWriteModeFile(fontsPath, fonts);
           this.ohsidianRemoveModeFields(['styleFonts']);
@@ -2493,7 +2540,7 @@ export class WebAbility extends WebBaseAbility {
       if (!fileIo.accessSync(manifestPath)) {
         return '';
       }
-      const manifest = JSON.parse(fileIo.readTextSync(manifestPath)) as Record<string, Object>;
+      const manifest = JSON.parse(fileIo.readTextSync(manifestPath).replace(/^\uFEFF/, '')) as Record<string, Object>;
       const entries: Array<string> = [];
       const mainSrc = manifest['ttfFileSrc'];
       if (typeof mainSrc === 'string' && (mainSrc as string).length > 0) {
@@ -2709,6 +2756,9 @@ export class WebAbility extends WebBaseAbility {
       // rewritten per push (it carries renderer-owned override fields).
       this.ohsidianPushSeq = this.ohsidianPushSeq + 1;
       const pushSignal: Record<string, Object> = {
+        // Audit B-02: the id travels with seq so calibration can reject a report
+        // written by another window (shared viewport file + ambiguous size match).
+        'id': this.xcomponentId,
         'seq': this.ohsidianPushSeq, 'key': key, 'ts': now
       };
       this.ohsidianWriteModeFile(this.ohsidianPushSignalPath(), pushSignal);
@@ -3069,8 +3119,16 @@ export class WebAbility extends WebBaseAbility {
       // Spec v2.0 D-6: causal signal first. The renderer echoes the push seq it
       // has seen; a report that has not seen the LATEST push still describes the
       // previous geometry (slow reload / stale renderer), so it is not learnable.
-      // Reports without the seq come from a renderer that predates rev244: fall
-      // back to the timestamp gate below (A-06 behaviour, kept as a safety net).
+      // Audit B-02: the report is a SHARED file; when it carries a window id, it
+      // must be THIS window's - otherwise a same-size sibling wrote it (size
+      // matching cannot tell two equal rectangles apart) and learning would mix
+      // two windows' geometry.
+      const reportId: string = vp['pushId'] as string;
+      if (reportId !== undefined && reportId !== null && reportId !== '') {
+        if (reportId !== this.xcomponentId) {
+          return;
+        }
+      }
       const reportSeq: number = vp['pushSeq'] as number;
       if (reportSeq > 0 && this.ohsidianPushSeq > 0) {
         if (reportSeq !== this.ohsidianPushSeq) {
@@ -3213,7 +3271,7 @@ export class WebAbility extends WebBaseAbility {
       if (!fileIo.accessSync(regPath)) {
         return;
       }
-      const reg = JSON.parse(fileIo.readTextSync(regPath)) as Record<string, Object>;
+      const reg = JSON.parse(fileIo.readTextSync(regPath).replace(/^\uFEFF/, '')) as Record<string, Object>;
       const vaults = reg['vaults'] as Record<string, OhsidianVaultRecord> | undefined;
       if (vaults === undefined || vaults === null) {
         return;
@@ -3234,7 +3292,7 @@ export class WebAbility extends WebBaseAbility {
       if (!fileIo.accessSync(statePath)) {
         return;
       }
-      const state = JSON.parse(fileIo.readTextSync(statePath)) as OhsidianWindowStateRecord;
+      const state = JSON.parse(fileIo.readTextSync(statePath).replace(/^\uFEFF/, '')) as OhsidianWindowStateRecord;
       const disp = display.getDefaultDisplaySync();
       // Engine bounds are CSS/DIP; writing physical px made the renderer lay
       // out a 2800 CSS-px page on a 2.25x tablet (whole UI doubled + clipped).
@@ -3429,7 +3487,7 @@ export class WebAbility extends WebBaseAbility {
       try {
         if (fileIo.accessSync(filePath)) {
           raw = fileIo.readTextSync(filePath);
-          cfg = JSON.parse(raw) as Record<string, Object>;
+          cfg = JSON.parse(raw.replace(/^\uFEFF/, '')) as Record<string, Object>;
           if (!cfg) {
             cfg = {};
             raw = '';
@@ -3582,6 +3640,31 @@ export class WebAbility extends WebBaseAbility {
           cfg['focusedWindow'] = this.xcomponentId;
         }
       }
+      // Audit B-01 (new-commit audit rev244): a NON-primary window read the file
+      // at the START of this pass, while the primary window may have written its
+      // shared fields in between. Re-read immediately before the write and take
+      // the shared fields from THAT read, so a popout's read-modify-write cannot
+      // roll the primary window's systemMode/insets/decor/theme back to a stale
+      // snapshot. The residual race shrinks from "one whole apply pass" to the
+      // microseconds between this read and the rename below.
+      if (!isPrimaryWindow) {
+        const freshCfg: Record<string, Object> | undefined = this.ohsidianReadJsonFile(filePath);
+        if (freshCfg !== undefined) {
+          const sharedKeys: Array<string> = ['systemMode', 'fontScale', 'colorScheme',
+            'windowDecor', 'insets', 'sandbox', 'sandboxDeclared', 'sandboxApi'];
+          for (let i = 0; i < sharedKeys.length; i++) {
+            const k: string = sharedKeys[i];
+            if (freshCfg[k] !== undefined) {
+              cfg[k] = freshCfg[k];
+            }
+          }
+          // focusedWindow is a process-wide handoff written by whichever window
+          // is focused; the fresh value wins unless THIS pass set it.
+          if (!this.ohsidianFocused && freshCfg['focusedWindow'] !== undefined) {
+            cfg['focusedWindow'] = freshCfg['focusedWindow'];
+          }
+        }
+      }
       const nextJson: string = JSON.stringify(cfg);
       if (nextJson === raw) {
         return;
@@ -3624,17 +3707,8 @@ export class WebAbility extends WebBaseAbility {
     try {
       const filesDir: string = this.context.getApplicationContext().filesDir;
       const filePath: string = filesDir + "/ohsidian-mode.json";
-      let cfg: Record<string, Object> = {};
-      try {
-        if (fileIo.accessSync(filePath)) {
-          cfg = JSON.parse(fileIo.readTextSync(filePath)) as Record<string, Object>;
-          if (!cfg) {
-            cfg = {};
-          }
-        }
-      } catch (readException) {
-        cfg = {};
-      }
+      const readCfg: Record<string, Object> | undefined = this.ohsidianReadJsonFile(filePath);
+      let cfg: Record<string, Object> = readCfg === undefined ? {} : readCfg;
       cfg['keyboard'] = cssHeight;
       const winsRaw = cfg['windows'];
       if (winsRaw !== undefined && winsRaw !== null) {
@@ -3659,9 +3733,8 @@ export class WebAbility extends WebBaseAbility {
       if (!fileIo.accessSync(filePath)) {
         return;
       }
-      const raw: string = fileIo.readTextSync(filePath);
-      const cfg = JSON.parse(raw) as Record<string, Object>;
-      if (!cfg) {
+      const cfg = this.ohsidianReadJsonFile(filePath);
+      if (cfg === undefined) {
         return;
       }
       let found: boolean = false;
@@ -3693,17 +3766,8 @@ export class WebAbility extends WebBaseAbility {
     try {
       const filesDir: string = this.context.getApplicationContext().filesDir;
       const filePath: string = filesDir + "/ohsidian-mode.json";
-      let cfg: Record<string, Object> = {};
-      try {
-        if (fileIo.accessSync(filePath)) {
-          cfg = JSON.parse(fileIo.readTextSync(filePath)) as Record<string, Object>;
-          if (!cfg) {
-            cfg = {};
-          }
-        }
-      } catch (readException) {
-        cfg = {};
-      }
+      const readCfg: Record<string, Object> | undefined = this.ohsidianReadJsonFile(filePath);
+      let cfg: Record<string, Object> = readCfg === undefined ? {} : readCfg;
       const keys: string[] = Object.keys(patch);
       for (let i = 0; i < keys.length; i++) {
         cfg[keys[i]] = patch[keys[i]];

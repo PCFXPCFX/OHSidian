@@ -1523,7 +1523,7 @@ BOM+日志 / 栏属性守卫），ArkTS 修复不再只有"提交说明"作为�
 | `verify-release` | 新增 D-2（适配器无 decor 写 + 主入口处理请求）、D-6（推送信号 + 校准比较）ArkTS 静态断言 | OK（+2 条既有声明 WARN） |
 | CI / RELEASE / AGENT 文档 | 新增门禁接入 `npm ci` 后的步骤与发布清单 | 已接线（CI 未实际运行） |
 
-其余门禁保持：`SAFETY VERIFY: OK (35 checks)`、`VERSION-DRIFT: OK (39 checks)`、
+其余门禁保持：`SAFETY VERIFY: OK (35 checks)`、`VERSION-DRIFT: OK (40 checks)`、
 `NATIVE-LIBS VERIFY: OK (3 libraries)`、`docs links: 108 checked, 0 broken`。
 
 ### 50.3 证据状态
@@ -1547,3 +1547,54 @@ BOM+日志 / 栏属性守卫），ArkTS 修复不再只有"提交说明"作为�
   配置（Obsidian 现有 `frame` 是全局值）。
 - 真机验收不在本轮：规格 §10 的 18 行矩阵仍需设备执行，含本轮新参数（300ms 稳定窗、
   1s 重发布、pushSeq）的观感确认。
+
+## 51. 按《新增提交审计（0bc6e11 · rev 244）》修复 B 系列（Round-20）
+
+审计确认 `138eaaa → 0bc6e11` 四症状修复与规格 v2.0 落地如实兑现、无 P0/P1，新发现 6 项
+P3/P4（B-01~B-06）。本轮逐条修完，**未连接设备**：证据到 `BUILD_VERIFIED`，真机复核项
+见 §51.3。基线 rev 245（244→245）。
+
+### 51.1 逐条处理
+
+| # | 级别 | 验证 | 修法 |
+|---|---|---|---|
+| **B-01** 模式文件共享字段 lost-update | P3 | 属实：每个窗口整文件读-改-写，popout 用旧快照回写可短暂回滚主窗共享字段 | 非主窗口在**写入前重新读一次**文件，只沿用其中的共享字段（systemMode/fontScale/colorScheme/windowDecor/insets/sandbox*）与 `focusedWindow`（本窗非焦点时），把竞态窗口从「一整轮 apply」压到「读→rename 毫秒级」；`WINDOW-BEHAVIOR §7` 增「已知竞态」披露与中期 sidecar 方案 |
+| **B-02** 尺寸碰撞时身份误解析 | P3 | 属实：`resolveSystemMode` / `ohsidianOwnWindowId` 共用 `resolveGeometry` 的焦点决胜，背景渲染层可解析到焦点窗条目 | 渲染层新增 `ohsidianSameSizeWindowCount()` 与 `documentHasFocusSafe()`：同尺寸候选 >1 且本窗无焦点时，布局解析退回共享 `systemMode`、身份解析返回空（不回显 `pushId`/`seq`，校准走时间戳兜底）；推送信号新增 `id`，ArkTS 校准新增 `reportId === xcomponentId` 硬校验 |
+| **B-03** 规格正文与落地记录矛盾 | P3 | 属实：§9.1 仍把 `decorWriteEpoch` 列为保留、§11.3 仍写 2000ms 合并窗、§4.1 F10 仍写「过渡期」 | 三处按 rev244 事实改写；顺带更新 §8.4 参数表（300ms 稳定/2000ms 上限）与术语表「纪元」；归档 §50.2 的 `VERSION-DRIFT` 计数 39→40 |
+| **B-04** 300ms 稳定窗对中间态吸收力下降 | P3 | 属设计权衡（A→B→A 可能双 reload） | 新增 `ohsidianFlipReturnStableMs=500`：目标等于**上次已应用翻转之前**渲染的值且距上次应用 <3s 时用 500ms 稳定窗；普通单次翻转仍 300ms。权衡写入 `WINDOW-BEHAVIOR §11`，真机矩阵第 1 行观察 reload 次数 |
+| **B-05** 键盘发布等读取未做 BOM 容忍 | P4 | 属实：`ohsidianPublishKeyboard` 等读改写路径直接 `JSON.parse` | 新增 `ohsidianReadJsonFile()` 统一 BOM 容忍入口，替换键盘发布、协议队列、模式 patch、字体指纹/风格字体、removeModeFields 等读改写路径；只读路径（字体 manifest、仓库注册、窗口状态）统一加 `.replace(/^\uFEFF/, '')` |
+| **B-06** `ohsidian-push-<id>.json` 无回收 | P4 | 属实 | 窗口 `onWindowStageDestroy` 删除自己的信号文件；主窗口启动时 `ohsidianSweepStalePushSignals()` 清扫崩溃残留（只动 `ohsidian-push-*.json`） |
+
+### 51.2 门禁与测试
+
+| 门禁 | 结果 |
+|---|---|
+| `verify-window-machine.cjs` | **OK (21 checks)**——新增 B-04 回归稳定窗 500ms 边界 1 项、B-02 身份守卫/推送 id/B-04 调用点断言 4 项 |
+| `verify-asar.cjs` | rev245 + B-02/B-04 注入断言（含调用点）；repatch 后 `SYNTAX OK | all markers present` |
+| `verify-release.cjs` | 新增 B-01/B-02/B-05/B-06 四条 ArkTS 静态断言 |
+| `verify-safety.cjs` | OK (35 checks)（不变） |
+| `check-version-drift.cjs` | OK (40 checks：2.3.0 / rev 245 / 3 native libs) |
+| `check-docs.cjs` | 108 checked, 0 broken |
+| `verify-native-libs.cjs` | OK (3 libraries) |
+| hvigor | BUILD SUCCESSFUL |
+
+### 51.3 证据状态与真机项
+
+- `STATIC_CONFIRMED`：B-01~B-06 全部在 0bc6e11 树上复核；声称与代码逐条对照。
+- `UNIT_TESTED`：`verify-window-machine` 21 项（含 B-04 放宽窗边界、B-02 调用点）。
+- `BUILD_VERIFIED`：asar repatch（rev 245）→ verify-asar 全标记 → hvigor `BUILD SUCCESSFUL`。
+- `DEVICE_VERIFIED` / `USER_ACCEPTED`：**未做**（不连接设备）。待真机：
+  ① 矩阵第 12/13 行（popout 在场）同时观察 B-01 是否可感知为 insets 闪动；
+  ② 矩阵第 1/2 行观察每次形态往返的 reload 次数（期望 1；B-04 的 A→B→A 快速震荡场景若
+  出现双 reload，再评估是否把回归稳定窗继续放宽或引入局部重排）；
+  ③ 可选 B-02 场景：把 popout 拖到与主窗外接矩形 ±2px，观察主窗布局是否翻转（期望不翻）。
+
+### 51.4 边界与未做
+
+- **B-01 残留竞态**：本轮只把 lost-update 窗口压缩到毫秒级；彻底单一化（popout 写
+  sidecar、主窗轮询合并）未实现，已作为中期方案写入文档。
+- **B-02 残留**：同尺寸 + 背景窗 + 无 `pushId` 的旧渲染层三者同时成立时，仍回退时间戳门
+  （rev243 之前的行为）；新渲染层在歧义时不上报身份，实际已关闭该路径。
+- **B-04**：不是消除双 reload，而是降低概率；reload 本身（1~3s）仍未动，规格中的
+  「局部重排免 reload」仍属未来工程。
+- **B-06** 清扫只在主窗口启动时执行；若主窗口崩溃而 popout 残留，下次启动会被清扫。

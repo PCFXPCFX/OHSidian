@@ -205,7 +205,7 @@ WINDOW    → desktop     touch*       desktop*
 | # | 事件 | 动作 |
 |---|---|---|
 | F9 | frameStyle 变更（渲染层 5s 重发布 ui-prefs） | 仅重算 F4/F5/F7 分支与发布值；**不改形状、不改发布、不动状态栏机**； prefs 值比对触发（不用 mtime） |
-| F10 | 外部写入者（引擎 `AppWindow.SetUseNativeFrame`）到达 | **只作为请求**：走本表重算，实际写入仍由单一入口执行；过渡期以 decorWriteEpoch 握手清闩锁（R-05 已落地，目标态可退役） |
+| F10 | 外部写入者（引擎 `AppWindow.SetUseNativeFrame`）到达 | **只作为请求**：走本表重算，实际写入仍由单一入口执行；**rev244 已退役装饰纪元**（D-2：本桥只调用 `WindowShapeMachine.requestUseNativeFrame`，不再写 WMS） |
 
 ### 4.2 状态栏决策表 M3（形状 × 形态 × hidePref）
 
@@ -468,7 +468,7 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
 | 参数 | 值 | 用途 |
 |---|---|---|
 | 离开窗口形态迟滞 | 200ms | form settle |
-| 渲染层翻转合并窗 | 2000ms | auto 路径 reload 合并 |
+| 渲染层翻转合并窗 | 300ms 稳定 / 2000ms 上限（rev244 D-5；旧的固定 2000ms 已废） | auto 路径 reload 合并 |
 | 校准禁学窗 | 400ms | 复位后不学旧上报 |
 | 密度再喂延迟 | 250ms | refreshEngineDeviceMode |
 | 视口 reconcile | 300ms | WMS 动画落定后重推 |
@@ -508,7 +508,7 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
 | 四步恢复链 | `ohsidianLeaveImmersive` |
 | I2-13/14 闩锁钥匙 + 校准整组复位 | rev 240~242（N-01/R-01/R-02 系列） |
 | E9 守卫表（5 条） | `allowMaximize` 等五守卫 |
-| 纪元握手（过渡协议） | `decorWriteEpoch`（R-05） |
+| 装饰写入单一执行（D-2，rev244） | `AppWindowAdapter.setUseNativeFrame` 只提交请求；`ohsidianApplyCaption` 是唯一装饰写入者 |
 
 ### 9.2 差距清单（按优先级）
 
@@ -583,7 +583,7 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
 | 形状（Shape） | WMS 窗口状态机八态（TOUCH_FULL/FREE_FLOAT/SPLIT/MAXIMIZED/FULLSCREEN/MINIMIZED…） |
 | decor | 系统窗口装饰（标题栏+三键）——`setWindowDecorVisible` 的对象 |
 | 发布（Publish） | 写 mode.json 供渲染层消费的动作；发布值 systemMode/systemDecor |
-| 纪元（Epoch） | 进程级计数器，外部装饰写入后递增，主入口据此清闩锁（过渡协议） |
+| 纪元（Epoch） | 进程级计数器；rev244 起装饰纪元已退役，只剩「原生边框请求纪元」（桥只记请求，主入口据此重跑） |
 | 校准组 | 视口乘性校准的状态组（系数+矩形+签名），形态/密度/矩形变化整组复位 |
 | 四步链 | 恢复系统栏的官方序列（关布局全屏→开栏→回布局全屏→重发布+推视口） |
 | 801 | 非自由窗口状态下装饰 API 的错误码——禁区的直接判据 |
@@ -609,7 +609,7 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
         │ mode.json(单写者) / viewport 推送           │             │
         ▼                                            ▼             │
   [渲染层] 轮询 200ms → 值 diff 分发：                                 │
-     systemMode 翻转 → 2000ms 合并窗 → applyMobile → reload(≤1)      │
+     systemMode 翻转 → 300ms 稳定触发（2000ms 上限）→ applyMobile → reload(≤1)      │
      windowDecor → applyWindowDecor（藏自绘栏+清 30px/126px 预留）     │
      insets → applySafeArea（body inline 重断言）                      │
 ```
