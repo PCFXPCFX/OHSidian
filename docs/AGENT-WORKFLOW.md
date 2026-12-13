@@ -57,7 +57,8 @@
 - 文档中描述"当前行为"的句子，必须在提交前与代码逐条对照；改行为要同提交改文档。
 - 提交通前检查：
   1. `node --check` 覆盖改动的 `.js/.cjs/.mjs`；
-  2. `node scripts/verify-safety.cjs`（文件安全）/ 对应行为测试；
+  2. `node scripts/verify-safety.cjs`（文件安全）/ `node scripts/verify-window-machine.cjs`
+     （窗口决策，规格 v2.0 M1/D-5）/ 对应行为测试；
   3. `node scripts/check-docs.cjs`；
   4. `node scripts/check-version-drift.cjs`；
   5. `node scripts/verify-native-libs.cjs`（动了引擎/构建时）；

@@ -1488,3 +1488,62 @@ BOM+日志 / 栏属性守卫），ArkTS 修复不再只有"提交说明"作为�
 - **症状③（2~4 秒不敏感）**：本轮仍未触碰渲染层 2000ms 合并窗与整页 reload，与审计判定一致；
   需要单独一轮设计（几何稳定即触发 / 局部重排）。
 - 回收站目标目录 symlink 守卫无 Node 侧行为测试，依赖 `verify-release` 静态断言与真机矩阵。
+
+## 50. 落地《窗口总状态机规格 v2.0》（Round-19）
+
+设计规格《OHSidian 窗口总状态机规格 v2.0——布局模式 × 边框样式 × 系统状态栏统一设计》
+作为设计基线入库为 `docs/WINDOW-STATE-MACHINE-v2.md`（含决策表、转换剧本、18 行回归矩阵、
+落地记录）。§9.2 的 10 项差距在 rev 243（`d10b93b`）已落地 6 项，本轮补齐结构性 4 项并
+收尾文档。**未连接设备**：证据到 `BUILD_VERIFIED`，真机按规格 §10 矩阵。基线 rev 244。
+
+### 50.1 差距清单落地状态
+
+| # | 差距 | 本轮处理 |
+|---|---|---|
+| D-1 | mode.json 多写者（A-01） | 已在 rev 243 落地（共享字段仅主窗口 + `windows[id]` 分键 + 渲染层按自身条目解析）。本轮复核通过，未改 |
+| **D-2** | 引擎桥直写 WMS（F10） | **本轮落地**：`AppWindowAdapter.setUseNativeFrame` 改为只调 `WindowShapeMachine.requestUseNativeFrame()`，不执行任何 WMS 写入，并删除适配器里重复的边框谓词/预读（`readUiPrefs`/`userDrawsFrame`/`keepSystemTitleButtonsPref` 及 `fileIo` 依赖）；主入口轮询发现请求纪元变化即清标题栏闩锁并按 M2 表重断言。R-04/R-05 的「双谓词镜像 + 装饰纪元」过渡协议**退役** |
+| D-3 | R-11 空操作 | 已在 rev 243 落地（注释/WINDOW-BEHAVIOR 改为「当前恒为 true」） |
+| D-4 | FormSettleTimer 销毁不清理 | 已在 rev 243 落地 |
+| **D-5** | 布局切换 2~4 秒（I2-9） | **本轮落地**：渲染层合并窗由固定 2000ms 改为「待应用目标与窗口几何各稳定 300ms 即应用」，2000ms 仅作硬上限；轮询 100ms；手动 override 路径仍立即并取消 pending。决策逻辑抽为 `OH-WINDOW` 纯函数块，`scripts/verify-window-machine.cjs` 切出同一份字节做 16 项边界测试 |
+| **D-6** | 400ms 禁学是时间启发式 | **本轮落地**：ArkTS 每次视口推送写 `ohsidian-push-<xcomponentId>.json`（seq/key/ts，单写者、独立文件避免 mode 文件抖动）；渲染层在 `ohsidian-viewport.json` 回显它已看到的 `pushSeq`/`pushKey`；校准只学习 `pushSeq === 最新推送序号` 的上报；旧渲染层无该字段时回退 ts 比较（A-06 兜底保留） |
+| D-7 | 视口文件 BOM | 已在 rev 243 落地 |
+| **D-8** | frameStyle 生效 6s | **本轮落地**：渲染层重发布 5s→1s；链路变为「1s 重发布 + 200ms 轮询 + 1s 值比对」，最长约 2s |
+| D-9 | popout forceCaption | **评估后不采纳**：Obsidian `frame` 是全局配置，popout 与主窗同一档边框样式；自由窗族强制系统标题栏是规格 F2 规则，按设计保留。谓词已仅在主入口一处（D-2 后） |
+| D-10 | 文档一致性 | 已在 rev 242~243 落地 |
+
+附带（规格 §4.2 B3/E-3）：设置「隐藏系统状态栏」说明改为「全屏与最大化时隐藏；自由窗口
+不占用系统栏，此开关不适用」。
+
+### 50.2 新增门禁
+
+| 门禁 | 内容 | 结果 |
+|---|---|---|
+| `scripts/verify-window-machine.cjs` | 从 `touch-mode.js` 的 `OH-WINDOW` 块切出**同一份字节**，验证 M1 用户意图表（auto/touch/desktop、未知 override）与 D-5 翻转决策（稳定窗前/后、几何移动中、2000ms 上限、重新稳定），并断言渲染层真的调用这些 helper（防"测试死代码"） | `WINDOW-MACHINE VERIFY: OK (16 checks)` |
+| `verify-asar` | rev 244 标记 + D-5/D-6/OH-WINDOW 注入断言（含调用点） | `SYNTAX OK | all markers present` |
+| `verify-release` | 新增 D-2（适配器无 decor 写 + 主入口处理请求）、D-6（推送信号 + 校准比较）ArkTS 静态断言 | OK（+2 条既有声明 WARN） |
+| CI / RELEASE / AGENT 文档 | 新增门禁接入 `npm ci` 后的步骤与发布清单 | 已接线（CI 未实际运行） |
+
+其余门禁保持：`SAFETY VERIFY: OK (35 checks)`、`VERSION-DRIFT: OK (39 checks)`、
+`NATIVE-LIBS VERIFY: OK (3 libraries)`、`docs links: 108 checked, 0 broken`。
+
+### 50.3 证据状态
+
+- `STATIC_CONFIRMED`：规格 §9.2 十项逐条对照代码；D-2/D-5/D-6/D-8 为本轮新实现。
+- `UNIT_TESTED`：`verify-window-machine` 16 项（M1/D-5 决策表）；`verify-safety` 35 项不变。
+- `BUILD_VERIFIED`：asar repatch（rev 244）→ `verify-asar` 全标记 → hvigor `BUILD SUCCESSFUL`。
+- `DEVICE_VERIFIED` / `USER_ACCEPTED`：**未做**（不连接设备）。rev 244 触及规格 §10 矩阵
+  第 1/2/6/12/13/18 行：自由窗往返 ±3s 收敛、退出无 18% 超界、边框三档 ≤2s 生效、
+  触摸全屏开 popout 主窗不翻布局/不被关、popout 下拖主窗不重载、`BrowserWindow({frame:false})`
+  走守卫表。
+
+### 50.4 边界与未做
+
+- **D-5 只缩短合并窗，未改局部重排**：规格 §9.2 给出的替代方案（形态切换免 reload、局部
+  重排）属大工程，本轮按「几何稳定即触发」落地，期望从 2~4s 降到约 0.5~1s（合并窗
+  300ms + 渲染层 200ms 轮询 + reload 1~3s 仍是主要成本，reload 本身未动）。
+- **D-6 的 pushKey 仅在渲染层回显、ArkTS 只比对 seq**：key 也写入并回显，便于将来做
+  更精细的「与当前矩形匹配」判断；当前 seq 已满足因果门语义。
+- **D-9 不采纳**已在规格落地记录写明理由；若未来要支持按窗口边框样式，需先引入逐窗口
+  配置（Obsidian 现有 `frame` 是全局值）。
+- 真机验收不在本轮：规格 §10 的 18 行矩阵仍需设备执行，含本轮新参数（300ms 稳定窗、
+  1s 重发布、pushSeq）的观感确认。

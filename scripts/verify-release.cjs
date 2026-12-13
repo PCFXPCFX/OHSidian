@@ -210,6 +210,18 @@ try {
       abilitySrc.includes('viewport calibration skipped (viewport report unreadable)'),
     'A-10 bar properties written by the primary window only':
       (abilitySrc.match(/this\.xcomponentId !== ConfigData\.DEFAULT_WINDOW_ID/g) || []).length >= 2,
+    // Window state-machine spec v2.0 (D-2/D-6). Static assertions only: the
+    // behaviour needs the device matrix in the spec (§10).
+    'D-2 engine bridge records a request, adapter performs no decor write':
+      readSrc('web_engine/src/main/ets/adapter/AppWindowAdapter.ets')
+        .includes('requestUseNativeFrame') &&
+      readSrc('web_engine/src/main/ets/adapter/AppWindowAdapter.ets')
+        .indexOf('setWindowDecorVisible') < 0 &&
+      abilitySrc.includes('getFrameRequestEpoch()') &&
+      abilitySrc.includes('describeFrameRequest'),
+    'D-6 calibration requires the report to have seen the latest push':
+      abilitySrc.includes('ohsidianPushSignalPath') &&
+      abilitySrc.includes('reportSeq !== this.ohsidianPushSeq'),
   };
   const auditFail = Object.entries(auditChecks).filter(([, v]) => !v).map(([k]) => k);
   if (auditFail.length) {

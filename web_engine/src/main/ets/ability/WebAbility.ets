@@ -115,11 +115,11 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianCaptionApplied: boolean = false;
   private ohsidianDecorVisibleLast: boolean | undefined = undefined;
   private ohsidianDecorPublished: string = 'none';
-  // Audit R-04/R-05: AppWindowAdapter.setUseNativeFrame is an external decor
-  // writer launched by the engine. Its write bumps the shape machine's epoch;
-  // when this value moves, the caption latches above are invalid and the next
-  // apply must re-assert the caption instead of trusting them.
-  private ohsidianDecorWriteEpochSeen: number = 0;
+  // Spec v2.0 F10 / D-2: AppWindowAdapter.setUseNativeFrame no longer writes WMS
+  // decor - it records a REQUEST in the shape machine and bumps its epoch. When
+  // this value moves, the caption latches above are invalid and the next apply
+  // must re-run the caption policy (single executor).
+  private ohsidianFrameRequestEpochSeen: number = 0;
   // Round-7: the system changes the DISPLAY density when 自由多窗 opens/closes
   // (2.25 <-> 1.9125). Chromium latched the window scale from the display info
   // it had at that moment and does not follow the restore, so the web contents
@@ -222,6 +222,12 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianKeyboardCss: number = 0;
   private ohsidianLastPushedKey: string = '';
   private ohsidianLastPushedAt: number = 0;
+  // Spec v2.0 D-6 / I2-14: causal calibration signal. Every viewport push writes
+  // {seq,key} to its OWN small file (single ArkTS writer, no mode-file churn);
+  // the renderer echoes the seq it has seen in ohsidian-viewport.json, and the
+  // calibration only learns from a report that has seen the LATEST push. The
+  // 400ms and ts gates remain fallbacks for an older renderer.
+  private ohsidianPushSeq: number = 0;
   // Focus starts FALSE: a STARTUP_HIDE (background) window must not claim the
   // keyboard/geometry slot before the WMS reports it active.
   private ohsidianFocused: boolean = false;
@@ -857,6 +863,9 @@ export class WebAbility extends WebBaseAbility {
     this.ohsidianLastFormWindow = undefined;
     this.ohsidianLastPushedKey = '';
     this.ohsidianLastPushedAt = 0;
+    // Spec v2.0 D-6: a rebuilt stage starts a fresh push sequence. The stale
+    // signal file is harmless (the renderer re-echoes the next seq).
+    this.ohsidianPushSeq = 0;
     if (CheckEmptyUtils.isEmpty(this.xcomponentId)) {
       LogUtil.warn(TAG, 'onWindowStageDestroy component is not instantiated');
       return;
@@ -1025,6 +1034,15 @@ export class WebAbility extends WebBaseAbility {
     return this.context.getApplicationContext().filesDir + "/ohsidian-mode.json";
   }
 
+  // Spec v2.0 D-6: the last viewport push (seq/key/ts) for THIS window. Written
+  // by ArkTS only and read by the renderer, so its viewport report can carry the
+  // push seq it has actually seen. Per-window file: several abilities push their
+  // own viewport, and a shared file would make one window's seq look stale to
+  // the others (calibration would stop learning).
+  private ohsidianPushSignalPath(): string {
+    return this.context.getApplicationContext().filesDir + "/ohsidian-push-" + this.xcomponentId + ".json";
+  }
+
   // Font payload lives in its own file: the mode file is rewritten on every
   // geometry change, and carrying ~30KB of font data there meant a full
   // read/parse/serialize/write per frame while a window is dragged.
@@ -1071,14 +1089,14 @@ export class WebAbility extends WebBaseAbility {
         // it gets its own check outside the change detection below.
         this.ohsidianCheckDensity(frameWindow);
         this.ohsidianCheckUiPrefs(frameWindow);
-        // Audit R-04/R-05: setUseNativeFrame (the engine-triggered decor writer)
-        // just touched the decor. Its write bypasses every latch here, so drop
-        // them and re-assert the caption policy now instead of waiting for the
-        // next shape/size event - a hidden caption in a free window has no drag
-        // surface and no maximize button.
-        if (this.ohsidianDecorWriteEpochSeen !== WindowShapeMachine.getDecorWriteEpoch()) {
-          this.ohsidianDecorWriteEpochSeen = WindowShapeMachine.getDecorWriteEpoch();
-          LogUtil.info(TAG, '[OHSidian] external decor write detected, re-asserting the caption');
+        // Spec v2.0 F10 / D-2: the engine bridge only submits a native-frame
+        // REQUEST. Re-run the single executor so the caption policy is decided
+        // (and written) in exactly one place, instead of the adapter writing
+        // decor itself and this poll repairing it afterwards.
+        if (this.ohsidianFrameRequestEpochSeen !== WindowShapeMachine.getFrameRequestEpoch()) {
+          this.ohsidianFrameRequestEpochSeen = WindowShapeMachine.getFrameRequestEpoch();
+          LogUtil.info(TAG, '[OHSidian] native-frame request handled by the single executor (' +
+            WindowShapeMachine.describeFrameRequest() + ')');
           this.ohsidianCaptionApplied = false;
           this.ohsidianDecorVisibleLast = undefined;
           this.ohsidianDecorApplied = undefined;
@@ -1261,17 +1279,9 @@ export class WebAbility extends WebBaseAbility {
     layoutFullscreen: boolean): void {
     let decor: string = 'none';
     try {
-      // Audit R-04/R-05: an external decor write (AppWindowAdapter
-      // .setUseNativeFrame, engine-triggered) makes the caption latches below
-      // wrong. Treat the epoch move as "nothing is applied" so this pass
-      // re-asserts the policy.
-      const decorEpoch: number = WindowShapeMachine.getDecorWriteEpoch();
-      if (decorEpoch !== this.ohsidianDecorWriteEpochSeen) {
-        this.ohsidianDecorWriteEpochSeen = decorEpoch;
-        this.ohsidianCaptionApplied = false;
-        this.ohsidianDecorVisibleLast = undefined;
-        this.ohsidianDecorApplied = undefined;
-      }
+      // Spec v2.0 F10 / D-2: this function is the ONLY writer of the system
+      // decor (the engine bridge records a request; the poll re-runs this pass).
+      // The former cross-writer epoch handshake is retired here.
       const prefs: OhsidianUiPrefs = this.ohsidianReadUiPrefs();
       // Audit F2/B-08 (main BUG-003): a tablet free window needs the SYSTEM
       // caption as its drag + maximize surface, even when the user picked an
@@ -2693,7 +2703,17 @@ export class WebAbility extends WebBaseAbility {
       this.nativeContext.OnWindowSizeChange(this.xcomponentId, bound);
       this.ohsidianLastPushedKey = key;
       this.ohsidianLastPushedAt = now;
-      LogUtil.info(TAG, '[OHSidian] viewport pushed: ' + JSON.stringify(bound));
+      // Spec v2.0 D-6: publish the causal push signal. The renderer echoes this
+      // seq in its viewport report; calibration refuses to learn from a report
+      // that predates the latest push. Separate file: the mode file must not be
+      // rewritten per push (it carries renderer-owned override fields).
+      this.ohsidianPushSeq = this.ohsidianPushSeq + 1;
+      const pushSignal: Record<string, Object> = {
+        'seq': this.ohsidianPushSeq, 'key': key, 'ts': now
+      };
+      this.ohsidianWriteModeFile(this.ohsidianPushSignalPath(), pushSignal);
+      LogUtil.info(TAG, '[OHSidian] viewport pushed: ' + JSON.stringify(bound) +
+        ' seq=' + this.ohsidianPushSeq);
     } catch (pushSizeException) {
       LogUtil.warn(TAG, 'push viewport failed: ' + JSON.stringify(pushSizeException));
     }
@@ -3046,14 +3066,22 @@ export class WebAbility extends WebBaseAbility {
       if (Date.now() < this.ohsidianCalibDeferUntil) {
         return;
       }
-      // Audit A-06: the 400ms timer is only a heuristic; a renderer that is
-      // still reloading can write an OLD viewport later than that. The report
-      // carries its own timestamp (rev241 probe): learn only from a report
-      // written AFTER our last push, which is the causal condition.
-      const reportAt: number = vp['ts'] as number;
-      if (reportAt > 0 && this.ohsidianLastPushedAt > 0 &&
-        reportAt <= this.ohsidianLastPushedAt) {
-        return;
+      // Spec v2.0 D-6: causal signal first. The renderer echoes the push seq it
+      // has seen; a report that has not seen the LATEST push still describes the
+      // previous geometry (slow reload / stale renderer), so it is not learnable.
+      // Reports without the seq come from a renderer that predates rev244: fall
+      // back to the timestamp gate below (A-06 behaviour, kept as a safety net).
+      const reportSeq: number = vp['pushSeq'] as number;
+      if (reportSeq > 0 && this.ohsidianPushSeq > 0) {
+        if (reportSeq !== this.ohsidianPushSeq) {
+          return;
+        }
+      } else {
+        const reportAt: number = vp['ts'] as number;
+        if (reportAt > 0 && this.ohsidianLastPushedAt > 0 &&
+          reportAt <= this.ohsidianLastPushedAt) {
+          return;
+        }
       }
       const renderedW: number = cw * dpr;
       const renderedH: number = ch * dpr;

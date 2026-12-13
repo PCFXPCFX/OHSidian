@@ -2,6 +2,7 @@
 
 > 本文只描述当前代码的行为。文档与代码冲突时，以代码为准。
 > 修改窗口逻辑前先改本表，再改代码。引用使用函数名，不绑定行号（行号随提交漂移）。
+> 设计规格与决策表见 [WINDOW-STATE-MACHINE-v2](WINDOW-STATE-MACHINE-v2.md)（规格 v2.0）。
 
 ## 1. 输入信号
 
@@ -70,12 +71,12 @@
 
 | 写入者 | 行为 |
 |---|---|
-| `AppWindowAdapter.setUseNativeFrame` | 按边框样式写入；自由窗内强制系统标题栏（拖动面 + 最大化按钮），与主入口同口径；MAXIMIZE 下直接返回。每次实际写装饰都递增装饰纪元 |
+| `AppWindowAdapter.setUseNativeFrame` | **只提交请求**（`WindowShapeMachine.requestUseNativeFrame`），不写任何 WMS 装饰；单一入口在下一轮询按 M2 决策表执行（规格 v2.0 F10/D-2，装饰纪元握手已退役） |
 | `WebAbility.updateAvoidAreaStatus` | 只设置布局全屏，随后调用统一的状态栏逻辑 |
 
-装饰纪元（`WindowShapeMachine.getDecorWriteEpoch`）是外部写入与主入口之间的唯一握手：
-外部写完后主入口在下一个轮询周期清空标题栏闩锁并重新断言策略，不再依赖
-「闩锁为真即已应用」的假设。
+引擎桥不再是写入者（规格 v2.0 F10）：`setUseNativeFrame` 只递增 `requestUseNativeFrame` 的
+请求纪元，主入口在下一个轮询周期清空标题栏闩锁并按 M2 决策表重新断言。旧 R-04/R-05 的
+「双谓词镜像 + 装饰纪元」过渡协议已退役，装饰写入只剩主入口一处。
 
 ## 5. 矩形纠正
 
@@ -109,6 +110,7 @@
 | `ohsidian-mode.json` | ArkTS 单写；**共享字段仅主窗口写**（`browser1`），每个窗口只写自己的 `windows[id]` 条目 | 共享：`systemMode`、`insets`、`colorScheme`、`fontScale`、`windowDecor`；逐窗口：`l/t/w/h`、`insetsTop/Bottom`、`decor`、`keyboard`、`systemMode`、`xcomponentId` |
 | `ohsidian-viewport.json` | 渲染层单写 | `w`、`h`、`dpr`、`ts` |
 | `ohsidian-ui-prefs.json` | 渲染层写偏好，ArkTS 补写 `systemCaptionAvailable` | 边框样式、按钮偏好、隐藏状态栏 |
+| `ohsidian-push-<id>.json` | ArkTS 单写（每窗口一个文件） | 最近一次视口推送的 `seq`/`key`/`ts`，渲染层回显 `seq` 用于校准因果门（规格 v2.0 D-6） |
 
 `systemMode` 由实时形态决定：窗口形态发布 `desktop`，触摸形态发布 `touch`。
 渲染层先按 `windows[id]` 条目（尺寸 + `focusedWindow` 匹配）取自己的 `systemMode`，
@@ -176,8 +178,25 @@ drawableRect 等于 windowRect，与启动时的第 4 步状态一致。
 | 显示密度变化 | 整组复位 |
 | 窗口矩形变化超过 8 像素 | 整组复位，本轮不学习（等新读数） |
 | 复位后 400 毫秒内 | 不读渲染层上报（磁盘上的上报仍描述旧几何） |
-| 上报时间戳早于本窗口最后一次推送 | 不学习（A-06：用上报自带的 `ts` 做因果判断，慢重载时不会用旧几何学习） |
+| 上报的 `pushSeq` 与最近一次推送不一致 | 不学习（规格 v2.0 D-6 因果门；渲染层回显它已看到的推送序号） |
+| 上报没有 `pushSeq`（旧渲染层）且 `ts` 早于最后推送 | 不学习（A-06 时间戳兜底） |
 | 上报签名与上次相同且矩形未变 | 不重复乘算（引擎忽略补偿推送时的止损） |
 
 收敛后签名照常记录；只要矩形或密度再变，签名随之作废，因此每次形态切换都
 重新获得一次补偿机会。
+
+## 11. 布局翻转与生效延迟（规格 v2.0 D-5/D-8）
+
+渲染层 `syncFromSystem` 发现发布的 `systemMode` 变化后，不再等固定 2000 毫秒：
+
+| 阶段 | 行为 |
+|---|---|
+| 合并条件 | 待应用的目标值连续稳定 300 毫秒，且窗口几何（innerW×innerH@screenX,screenY）也稳定 300 毫秒 |
+| 硬上限 | 2000 毫秒（旧固定窗，防卡住的过渡永远不落） |
+| 合并语义 | 窗口内的新翻转重置计时并只保留最新目标；回到已渲染值则零动作 |
+| 手动路径 | 命令面板 override 立即应用并取消 pending 合并窗 |
+| 重载次数 | 一次窗口操作最多一次 `location.reload()` |
+
+边框样式（Obsidian `外观→窗口边框样式`）的生效链：渲染层每 **1 秒**把 `frame` 值
+重发布进 `ohsidian-ui-prefs.json`，ArkTS 1 秒轮询做值比对后重应用；最长约 2 秒生效
+（旧值：5 秒重发布 ⇒ 最长约 6 秒）。

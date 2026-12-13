@@ -136,6 +136,12 @@ jobs:
       - name: Verify file-safety behaviour (audit OHS-001/002/004/005)
         run: node scripts/verify-safety.cjs
 
+      # Behavioural gate for the pure window decisions (spec v2.0 M1/D-5):
+      # user-intent table and the stability-triggered layout flip, sliced out of
+      # the real renderer patch exactly like verify-safety does.
+      - name: Verify window state-machine decisions
+        run: node scripts/verify-window-machine.cjs
+
       # Native engine libraries are git-LFS objects. A checkout that skipped
       # `git lfs pull` leaves 132-byte pointer files behind and hvigor packs them
       # as the engine -> the app crashes on launch, and no asar gate can see it.

@@ -100,14 +100,35 @@ try {
     'app settings engine diagnostics':
       app.includes('Obsidian 内核') && app.includes('Chromium 内核') &&
       app.includes('Electron 版本') && app.includes('Node 版本'),
-    'app touch patch rev 243': app.includes('var OHSIDIAN_PATCH_REV="243";'),
+    'app touch patch rev 244': app.includes('var OHSIDIAN_PATCH_REV="244";'),
+    // rev244 (window state-machine spec v2.0): D-5 stability-triggered layout
+    // flip, D-6 push-seq echo, D-8 1s frame-style republish. Presence only.
+    'app flip merge is geometry-stable (spec D-5)':
+      app.includes('var ohsidianFlipStableMs=') &&
+      app.includes('var ohsidianFlipCeilingMs=') &&
+      app.includes('function ohsidianFlipGeomNow(') &&
+      app.includes('function ohsidianFlipTick('),
+    'app viewport echoes the push seq (spec D-6)':
+      app.includes('function readPushSignal(') &&
+      app.includes('ohsidianOwnWindowId(') &&
+      app.includes('next.pushSeq=ps.seq'),
+    // Spec v2.0 M1/D-5: the pure decision helpers AND their call sites must be
+    // in the shipped renderer; verify-window-machine.cjs runs the same block.
+    'app window decision helpers injected (spec M1/D-5)':
+      app.includes('/* OH-WINDOW-BEGIN') &&
+      app.includes('function ohsidianFlipShouldApply(') &&
+      app.includes('function ohsidianWantFrom(') &&
+      app.includes('ohsidianFlipShouldApply(now,') &&
+      app.includes('ohsidianWantFrom(cfg.override||"auto"'),
+    'app frame style republished every 1s (spec D-8)':
+      app.includes('ohsidianPublishFrameStyle()}catch(eFp){}},1000)'),
     // rev243 (2026-12-13 new-commit audit): per-window layout mode resolution
     // (A-01 - a popout must not flip the main window's layout) and the migration
     // save-timeout escape hatch (A-07). Presence only; the file-safety block is
     // exercised by verify-safety.cjs.
     'app per-window layout mode resolver (A-01)':
       app.includes('function resolveSystemMode(') &&
-      app.includes('resolveSystemMode(cfg)==="touch"'),
+      app.includes('ohsidianWantFrom(cfg.override||"auto",resolveSystemMode(cfg))'),
     'app migration timeout escape hatch (A-07)':
       app.includes('仍然迁移') && app.includes('编辑器保存超时。'),
     // rev242 (source audit 2026-12-13): the file-safety helpers must be in the
@@ -271,7 +292,11 @@ try {
     // ② the 跟随系统 layout flip is merged over a 2000ms window so ONE window
     //   action causes at most ONE reload (state machine §九 / invariant I9).
     'app diag reports copyable': app.includes('ohsidianCopyText') && app.includes('ohsidianShowReportModal'),
-    'app layout flip debounce': app.includes('ohsidianFlipSettleMs=2000') &&
+    // Spec v2.0 D-5: the flip merge window is now stability-triggered with a
+    // 2000ms hard ceiling (the old fixed delay is gone but the ceiling and the
+    // single-shot run remain).
+    'app layout flip debounce': app.includes('ohsidianFlipStableMs=') &&
+      app.includes('ohsidianFlipCeilingMs=2000') &&
       app.includes('ohsidianFlipSettleRun'),
     // BUG-005: the mobile toolbar must not be a window drag region - this
     // engine implements -webkit-app-region and turned every tap into a move.

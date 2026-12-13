@@ -10,9 +10,10 @@
 2. [AGENT-WORKFLOW](AGENT-WORKFLOW.md)：强制工作规范、证据状态机、审计回应协议（根目录 `AGENTS.md` 为入口）
 3. [ARCHITECTURE](ARCHITECTURE.md)：分层与目录
 4. [WINDOW-BEHAVIOR](WINDOW-BEHAVIOR.md)：窗口行为表
-5. [ENGINE-NOTES](ENGINE-NOTES.md)：引擎事实与已知问题
-6. [SECURITY](SECURITY.md)：安全属性与已知债务（明文密钥、文件操作保证）
-7. 升级期追加：[GUIDE](ELECTRON-UPGRADE-GUIDE.md)、[PLAYBOOK](ELECTRON-UPGRADE-PLAYBOOK.md)
+5. [WINDOW-STATE-MACHINE-v2](WINDOW-STATE-MACHINE-v2.md)：窗口总状态机设计规格（改窗口前先对照决策表）
+6. [ENGINE-NOTES](ENGINE-NOTES.md)：引擎事实与已知问题
+7. [SECURITY](SECURITY.md)：安全属性与已知债务（明文密钥、文件操作保证）
+8. 升级期追加：[GUIDE](ELECTRON-UPGRADE-GUIDE.md)、[PLAYBOOK](ELECTRON-UPGRADE-PLAYBOOK.md)
 
 其他文档按需阅读，不要整仓喂入。
 
@@ -42,6 +43,7 @@
 | [AGENT-WORKFLOW](AGENT-WORKFLOW.md) | AI / 人工协作规范、证据状态、审计回应、单一写入者 |
 | [SECURITY](SECURITY.md) | 安全属性：明文密钥债务、回收站/迁移文件安全保证 |
 | [WINDOW-BEHAVIOR](WINDOW-BEHAVIOR.md) | 窗口形态、标题栏归属、状态栏、视口口径 |
+| [WINDOW-STATE-MACHINE-v2](WINDOW-STATE-MACHINE-v2.md) | 窗口总状态机设计规格 v2.0（布局模式×边框样式×状态栏、决策表、回归矩阵） |
 | [ENGINE-NOTES](ENGINE-NOTES.md) | 引擎基座事实、已知缺陷、与 main 的机制对照 |
 | [PLATFORM-ADAPTATION](PLATFORM-ADAPTATION.md) | 平台能力差异与弱沙箱、插件加载结论 |
 | [DRAG-DROP-INBOUND](DRAG-DROP-INBOUND.md) | 拖入、分享、碰一碰的入站管线 |

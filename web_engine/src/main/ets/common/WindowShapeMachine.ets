@@ -135,16 +135,16 @@ export class WindowShapeMachine {
   // so the pure class still performs no WMS calls - WebAbility maintains it.
   private static freeWindowModeFlag: boolean = false;
 
-  // Audit R-04/R-05 (decoration single owner): AppWindowAdapter.setUseNativeFrame
-  // is an external decor writer triggered by the ENGINE, and it used to write
-  // decor=hidden inside a free window - the window then had neither the system
-  // caption nor the app-drawn titlebar (no drag surface, no maximize button).
-  // The adapter now mirrors WebAbility's predicate, but WebAbility's caption
-  // latches also need to know that someone else touched the decor: every
-  // external write bumps this process-wide counter, WebAbility compares it and
-  // re-asserts its own decision instead of trusting a stale latch. Pure counter -
-  // no WMS calls in this class.
-  private static decorWriteEpoch: number = 0;
+  // Spec v2.0 F10 / D-2 (bridge = request, single executor): the engine's
+  // `AppWindow.SetUseNativeFrame` is a REQUEST source only. AppWindowAdapter
+  // records the request here and performs NO WMS write; the single executor
+  // (WebAbility.applyWindowMode -> applyCaption) owns every decor write. This
+  // replaces the R-04/R-05 "two predicate mirrors + decor epoch handshake"
+  // transitional protocol (the epoch is retired: with one writer there is no
+  // external write to detect). Pure counters, no WMS calls in this class.
+  private static frameRequestEpoch: number = 0;
+  private static frameRequestWindow: string = '';
+  private static frameRequestNative: boolean = false;
 
   static setFreeWindowMode(on: boolean): void {
     WindowShapeMachine.freeWindowModeFlag = on;
@@ -154,12 +154,20 @@ export class WindowShapeMachine {
     return WindowShapeMachine.freeWindowModeFlag;
   }
 
-  static bumpDecorWriteEpoch(): void {
-    WindowShapeMachine.decorWriteEpoch++;
+  static requestUseNativeFrame(windowId: string, useNativeFrame: boolean): void {
+    WindowShapeMachine.frameRequestWindow = windowId;
+    WindowShapeMachine.frameRequestNative = useNativeFrame;
+    WindowShapeMachine.frameRequestEpoch++;
   }
 
-  static getDecorWriteEpoch(): number {
-    return WindowShapeMachine.decorWriteEpoch;
+  static getFrameRequestEpoch(): number {
+    return WindowShapeMachine.frameRequestEpoch;
+  }
+
+  static describeFrameRequest(): string {
+    return 'window=' + WindowShapeMachine.frameRequestWindow +
+      ' useNativeFrame=' + WindowShapeMachine.frameRequestNative +
+      ' epoch=' + WindowShapeMachine.frameRequestEpoch;
   }
 
   getProfile(): LayoutProfile {

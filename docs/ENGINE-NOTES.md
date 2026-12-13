@@ -15,7 +15,7 @@
 | `libadapter.so` | 7,807,136 B，sha256 `d6ab5617…d687` | 同上 |
 | `libffmpeg.so` | 2,206,464 B，sha256 `9e1d6a49…b1b8` | 同上 |
 | Obsidian | 1.15.1，asar sha256 `42bf7f34…bb2eb` | `scripts/obsidian-artifacts.json` |
-| 渲染补丁 | rev 243 | `scripts/patches/touch-mode.js` |
+| 渲染补丁 | rev 244 | `scripts/patches/touch-mode.js` |
 
 原生库的唯一事实来源是 `scripts/native-libs-manifest.json`：`verify-native-libs.cjs`
 按它校验 ELF 魔数 / 尺寸 / sha256，`check-version-drift.cjs` 再把它与本表、
@@ -68,7 +68,7 @@ s ← s × (推送值 / 渲染值)，钳位 [0.5, 2]
 收敛后比值≈1，保持系数，不再清零
 形态翻转 / 密度变化 / 窗口尺寸变化超过 8 像素 → 整组复位（系数+矩形+签名）
 复位后 400 毫秒内不学习（磁盘上的上报仍描述旧几何）
-上报 ts 早于本窗口最后一次推送 → 不学习（因果门，替代纯时间启发式）
+上报 pushSeq 与最近一次推送不一致 → 不学习（D-6 因果门；旧渲染层回退到 ts 比较）
 读取失败（含 BOM）→ 每 10 秒一条 warn，不再静默失效
 ```
 

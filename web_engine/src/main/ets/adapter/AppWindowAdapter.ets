@@ -5,7 +5,6 @@
 import bundleManager from '@ohos.bundle.bundleManager';
 import { inject, injectable } from 'inversify';
 import { BusinessError } from '@ohos.base';
-import fileIo from '@ohos.file.fs';
 import common from '@ohos.app.ability.common';
 import { display, NodeContent, window } from '@kit.ArkUI';
 import { deviceInfo, settings } from '@kit.BasicServicesKit';
@@ -658,107 +657,31 @@ export class AppWindowAdapter extends BaseAdapter {
 
   @LogMethod
   setUseNativeFrame(id: number, useNativeFrame: boolean) {
-    const windowClass = this.getWindow(id);
-    // The engine reports "I want a native frame" (window:useNativeFrame). That
-    // request is SUBORDINATE to the user's 窗口边框样式: this used to call
-    // setWindowDecorVisible(false) unconditionally, which erased the system
-    // caption even when the user picked 原生(系统) - the "原生边框会消失" report.
-    // Decor stays single-owned: the decision here mirrors
-    // WebAbility.ohsidianApplyCaption() exactly (same prefs, same predicates),
-    // so the two writers can never fight over it.
+    // Spec v2.0 F10 / D-2: the engine reports "I want a native frame"
+    // (window:useNativeFrame) - that is a REQUEST, not a write. This bridge used
+    // to duplicate the whole caption policy (frameStyle + free-window
+    // forceCaption + MAXIMIZE guard) and write WMS decor itself; R-04 fixed one
+    // predicate drift, but a second writer always CAN drift again. Now the
+    // single executor (WebAbility.ohsidianApplyWindowMode) owns every decor
+    // write, and this bridge only records the request so the executor re-runs
+    // within one poll tick.
     try {
-      const appDrawsFrame: boolean = this.userDrawsFrame();
-      const inWindowForm: boolean = this.inWindowForm(windowClass);
-      let liveStatus: number = -1;
+      let windowName: string = '';
       try {
-        liveStatus = windowClass?.getWindowStatus() as number;
-      } catch (statusException) {
-        liveStatus = -1;
+        const w = this.getWindow(id);
+        windowName = w === undefined ? '' : ('' + w.getWindowProperties().name);
+      } catch (nameException) {
+        windowName = '';
       }
-      const fullscreen: boolean = liveStatus === window.WindowStatusType.FULL_SCREEN;
-      // Audit R-04: 自由多窗 NEEDS the system caption as its drag surface and
-      // maximize button even when the user picked an app-drawn frame style -
-      // exactly the forceCaption predicate WebAbility.ohsidianApplyCaption()
-      // uses. Without it this branch hid the caption in a free window, and the
-      // renderer (publishing decor='system') hid Obsidian's own titlebar too:
-      // the window ended up with NO bar at all.
-      const freeWindowNow: boolean =
-        WindowShapeMachine.isFreeWindowMode() ||
-          liveStatus === window.WindowStatusType.FLOATING ||
-          liveStatus === window.WindowStatusType.SPLIT_SCREEN;
-      const forceCaption: boolean = freeWindowNow && !this.isTabletPcMode() &&
-        liveStatus !== window.WindowStatusType.FULL_SCREEN;
-      // Audit §3.2.4: MAXIMIZE is NOT a free-window state - the decor/button
-      // APIs answer 801 there and the WMS owns the caption and the restore
-      // button. Writing decor here is what made a maximized window lose its
-      // titlebar and become impossible to shrink back.
-      if (liveStatus === window.WindowStatusType.MAXIMIZE) {
-        LogUtil.info(TAG, '[OHSidian] setUseNativeFrame=' + useNativeFrame +
-          ' -> MAXIMIZE: WMS owns the caption, no decor write');
-        return;
-      }
-      if (forceCaption) {
-        windowClass?.setWindowDecorVisible(true);
-        windowClass?.setWindowTitleButtonVisible(true, true, true);
-        windowClass?.setWindowTitleMoveEnabled(true);
-        WindowShapeMachine.bumpDecorWriteEpoch();
-        LogUtil.info(TAG, '[OHSidian] setUseNativeFrame=' + useNativeFrame +
-          ' free window -> forced decor=system (drag surface)');
-      } else if (!appDrawsFrame && inWindowForm) {
-        // 系统边框样式 + 窗口形态：系统标题栏是合法的（拖动/最大化都靠它）。
-        // 文档：setWindowDecorVisible 只在自由窗口状态生效，全屏下系统自行隐藏。
-        windowClass?.setWindowDecorVisible(!fullscreen);
-        const showButtons: boolean = !fullscreen;
-        windowClass?.setWindowTitleButtonVisible(showButtons, showButtons, showButtons);
-        windowClass?.setWindowTitleMoveEnabled(true);
-        WindowShapeMachine.bumpDecorWriteEpoch();
-        LogUtil.info(TAG, '[OHSidian] setUseNativeFrame=' + useNativeFrame +
-          ' frameStyle=system -> decor=' + (!fullscreen) + ', buttons=' + showButtons);
-      } else {
-        const keep: boolean = fullscreen && this.keepSystemTitleButtonsPref();
-        windowClass?.setWindowDecorVisible(false);
-        windowClass?.setWindowTitleButtonVisible(keep, keep, keep);
-        windowClass?.setWindowTitleMoveEnabled(true);
-        WindowShapeMachine.bumpDecorWriteEpoch();
-        LogUtil.info(TAG, '[OHSidian] setUseNativeFrame=' + useNativeFrame +
-          ' frameStyle=' + (appDrawsFrame ? 'hidden/custom' : 'system(fullscreen)') +
-          ' -> decor hidden, buttons=' + keep);
-      }
+      WindowShapeMachine.requestUseNativeFrame(windowName, useNativeFrame);
+      LogUtil.info(TAG, '[OHSidian] SetUseNativeFrame request recorded (no write):' +
+        ' useNativeFrame=' + useNativeFrame + ' window=' + windowName +
+        ' -> ' + WindowShapeMachine.describeFrameRequest());
     } catch (exception) {
-      LogUtil.error(TAG, `Failed to update the window frame. Cause code: ${exception.code}, message: ${exception.message}`);
+      LogUtil.error(TAG, `Failed to record the native-frame request. Cause code: ${exception.code}, message: ${exception.message}`);
     }
   }
 
-
-  private readUiPrefs(): Record<string, Object> {
-    try {
-      const ctx = this.ctxAdapter.getActiveContext() || this.ctxAdapter.getContext();
-      if (!ctx) {
-        return {};
-      }
-      const p: string = ctx.filesDir + '/ohsidian-ui-prefs.json';
-      if (!fileIo.accessSync(p)) {
-        return {};
-      }
-      // Audit R-09: the renderer writes this file and some tooling adds a UTF-8
-      // BOM. Parsing it raw made this adapter read "system frame" while
-      // WebAbility read "hidden" - the exact two-writer disagreement the R-04
-      // fix is about. One BOM-tolerant parse.
-      const cfg = JSON.parse(fileIo.readTextSync(p).replace(/^\uFEFF/, '')) as Record<string, Object>;
-      return cfg !== null && cfg !== undefined ? cfg : {};
-    } catch (e) {
-      return {};
-    }
-  }
-
-  private userDrawsFrame(): boolean {
-    const st: string = this.readUiPrefs()['frameStyle'] as string;
-    return st === 'hidden' || st === 'custom';
-  }
-
-  private keepSystemTitleButtonsPref(): boolean {
-    return this.readUiPrefs()['keepSystemTitleButtons'] === true;
-  }
 
   @LogMethod
   setBackgroundColor(id: number, argbColor: number) {

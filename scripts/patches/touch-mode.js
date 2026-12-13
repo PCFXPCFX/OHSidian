@@ -523,11 +523,7 @@ function resolveKeyboardEntry(cfg){
 }
 function resolveWant(cfg){
   if(!cfg)return null;
-  var o=cfg.override||"auto";
-  if(o==="touch")return true;
-  if(o==="desktop")return false;
-  if(o==="auto")return resolveSystemMode(cfg)==="touch";
-  return null;
+  return ohsidianWantFrom(cfg.override||"auto",resolveSystemMode(cfg));
 }
 /* Audit A-01 (2026-12-13 new-commit audit): the layout mode is a PER-WINDOW
    fact, but ohsidian-mode.json is one shared file. ArkTS now publishes
@@ -984,14 +980,45 @@ function ohsidianPublishViewport(){
       next.mobile=!!(document.body&&document.body.classList&&document.body.classList.contains("is-mobile"));
       next.insetTop=parseFloat(cs.getPropertyValue("--safe-area-inset-top"))||0;
     }catch(eProbe){}
+    /* Spec v2.0 D-6: echo the push seq this renderer has seen. readPushSignal
+       is per-window; when the window cannot be resolved yet the field is absent
+       and ArkTS falls back to its timestamp gate. */
+    try{
+      var ps=readPushSignal(ohsidianOwnWindowId());
+      if(ps&&typeof ps.seq==="number"){
+        next.pushSeq=ps.seq;
+        if(typeof ps.key==="string")next.pushKey=ps.key;
+      }
+    }catch(ePushSig){}
     var prev=null;
     try{prev=JSON.parse(fs.readFileSync(p,"utf8"))}catch(e0){}
     if(prev&&prev.w===next.w&&prev.h===next.h&&Math.abs((prev.dpr||0)-next.dpr)<0.001&&
-      prev.padTop===next.padTop&&prev.hdrY===next.hdrY&&prev.mobile===next.mobile)return;
+      prev.padTop===next.padTop&&prev.hdrY===next.hdrY&&prev.mobile===next.mobile&&
+      prev.pushSeq===next.pushSeq)return;
     fs.writeFileSync(p,JSON.stringify(next));
   }catch(e){}
 }
 
+/* Spec v2.0 D-6: the push signal ArkTS writes for THIS window
+   (ohsidian-push-<xcomponentId>.json: seq/key/ts). The viewport report echoes
+   `pushSeq` so ArkTS calibration only learns from a report that has actually
+   seen the latest push (causal gate, replaces the time heuristic). */
+function readPushSignal(id){
+  try{
+    if(!id)return null;
+    var dir=dataDir();if(!dir)return null;
+    var txt=require("fs").readFileSync(dir+"/ohsidian-push-"+id+".json","utf8");
+    return JSON.parse(txt.replace(/^\uFEFF/,""));
+  }catch(e){return null}
+}
+function ohsidianOwnWindowId(){
+  try{
+    var g=resolveGeometry(readMode());
+    if(g&&typeof g.xcomponentId==="string"&&g.xcomponentId)return g.xcomponentId;
+  }catch(e){
+  }
+  return "";
+}
 function pollTick(){
   try{
     /* Round 100: a hidden window used to SKIP the read entirely and wait for
@@ -3143,15 +3170,36 @@ function applyMobile(on,reason){
    RENDERED - it is only advanced when applyMobile() reports a real flip,
    never on the tick that merely read a new value, otherwise the merge could
    never converge. */
-var ohsidianFlipSettleMs=2000;
+/* Layout-flip merge (spec v2.0 D-5 / I2-9). One window action can make ArkTS
+   publish systemMode several times in a row, and every applyMobile() ends in
+   location.reload(). The old FIXED 2000ms window merged those publishes but
+   made the perceived layout switch 2~4s; now the window closes as soon as the
+   pending target has been stable for a short beat AND the geometry stopped
+   moving, with the old 2000ms kept as a hard ceiling for a wedged transition.
+   The manual command path stays immediate and cancels any pending window.
+   `lastWant` is the last value actually RENDERED - it is only advanced when
+   applyMobile() reports a real flip, never on a tick that merely read a value. */
+var ohsidianFlipStableMs=300;      /* pending target + geometry stable this long */
+var ohsidianFlipCeilingMs=2000;    /* hard ceiling (the old fixed merge window) */
+var ohsidianFlipPollMs=100;
 var ohsidianFlipSettleTimer=null;
 var ohsidianFlipPendingWant=null;
+var ohsidianFlipPendingSince=0;
+var ohsidianFlipGeom="";
+var ohsidianFlipGeomStableSince=0;
+function ohsidianFlipGeomNow(){
+  return (window.innerWidth||0)+"x"+(window.innerHeight||0)+"@"+
+    (Math.round(window.screenX||0))+","+(Math.round(window.screenY||0));
+}
 function ohsidianFlipSettleCancel(){
   if(ohsidianFlipSettleTimer){
     try{clearTimeout(ohsidianFlipSettleTimer)}catch(e){}
     ohsidianFlipSettleTimer=null;
   }
   ohsidianFlipPendingWant=null;
+  ohsidianFlipPendingSince=0;
+  ohsidianFlipGeom="";
+  ohsidianFlipGeomStableSince=0;
 }
 function ohsidianFlipSettleRun(){
   ohsidianFlipSettleTimer=null;
@@ -3161,11 +3209,53 @@ function ohsidianFlipSettleRun(){
   if(target===null||target===lastWant)return;
   if(applyMobile(target,"跟随系统"))lastWant=target;
 }
-function ohsidianFlipSettleArm(want){
-  ohsidianFlipPendingWant=want;
-  if(ohsidianFlipSettleTimer){try{clearTimeout(ohsidianFlipSettleTimer)}catch(e){}}
-  ohsidianFlipSettleTimer=setTimeout(ohsidianFlipSettleRun,ohsidianFlipSettleMs);
+/* OH-WINDOW-BEGIN: pure window-decision helpers (no DOM, no timers, no I/O).
+   scripts/verify-window-machine.cjs slices THIS block out and runs it in Node,
+   so the decision table tested and the decision table shipped are one copy
+   (same pattern as the OH-SAFETY block). Keep it dependency-free. */
+function ohsidianFlipShouldApply(now,pendingSince,geomStableSince,stableMs,ceilingMs){
+  var stableFor=now-pendingSince;
+  var geomStableFor=now-geomStableSince;
+  if(stableFor>=ceilingMs)return true;
+  return stableFor>=stableMs&&geomStableFor>=stableMs;
 }
+function ohsidianWantFrom(override,ownMode){
+  if(override==="touch")return true;
+  if(override==="desktop")return false;
+  if(override==="auto")return ownMode==="touch";
+  return null;
+}
+/* OH-WINDOW-END */
+function ohsidianFlipTick(){
+  ohsidianFlipSettleTimer=null;
+  var target=ohsidianFlipPendingWant;
+  if(target===null||target===lastWant){ohsidianFlipSettleCancel();return}
+  var now=Date.now();
+  var geom=ohsidianFlipGeomNow();
+  if(geom!==ohsidianFlipGeom){
+    ohsidianFlipGeom=geom;
+    ohsidianFlipGeomStableSince=now;
+  }
+  if(!ohsidianFlipGeomStableSince)ohsidianFlipGeomStableSince=now;
+  if(ohsidianFlipShouldApply(now,ohsidianFlipPendingSince,ohsidianFlipGeomStableSince,
+    ohsidianFlipStableMs,ohsidianFlipCeilingMs)){
+    ohsidianFlipSettleRun();
+    return;
+  }
+  ohsidianFlipSettleTimer=setTimeout(ohsidianFlipTick,ohsidianFlipPollMs);
+}
+function ohsidianFlipSettleArm(want){
+  var same=(ohsidianFlipPendingWant===want);
+  ohsidianFlipPendingWant=want;
+  if(!same){
+    ohsidianFlipPendingSince=Date.now();
+    ohsidianFlipGeom="";
+    ohsidianFlipGeomStableSince=0;
+  }
+  if(ohsidianFlipSettleTimer){try{clearTimeout(ohsidianFlipSettleTimer)}catch(e){}}
+  ohsidianFlipSettleTimer=setTimeout(ohsidianFlipTick,ohsidianFlipPollMs);
+}
+
 function syncFromSystem(curWant){
   var cfg=readMode();
   var want=resolveWant(cfg);
@@ -3320,7 +3410,7 @@ pollTick();
    immediately (frameDom created/removed), but ArkTS only knows what we publish.
    A 5 s re-publish gives the native side the new value without a restart, and
    the writer only touches the file when the value actually changed. */
-try{setInterval(function(){try{ohsidianPublishFrameStyle()}catch(eFp){}},5000)}catch(eFp0){}
+try{setInterval(function(){try{ohsidianPublishFrameStyle()}catch(eFp){}},1000)}catch(eFp0){}
 /* The touch-mode drawer exposes the vault switcher as a <select> whose
    options are rendered through an engine-native popup. That popup's render
    is filtered by the engine (a blank one-row strip, size 536x61) and its
@@ -5300,8 +5390,12 @@ function ohsidianSettingsRows(root){
        touch fullscreen (the layout stays edge-to-edge and the renderer pads by
        the published safe-area inset, so nothing hides under the bar). Turning it
        ON hides the bar in touch fullscreen and in window-mode fullscreen. */
+    /* Spec v2.0 B3/E-3: only fullscreen-like states have a system bar strip to
+       hide; a free window does not cover the display bars, so the switch does
+       not apply there - say so in the description instead of letting users
+       expect it to work in a floating window. */
     toggleEl(itemEl(basic,"隐藏系统状态栏",
-      "全屏时隐藏鸿蒙状态栏。",true),
+      "全屏与最大化时隐藏鸿蒙状态栏；自由窗口不占用系统栏，此开关不适用。",true),
       ohsidianReadUiPrefs().hideSystemBar===true,
       function(on){
         var prefsBar=ohsidianReadUiPrefs();
@@ -6655,7 +6749,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="243";
+var OHSIDIAN_PATCH_REV="244";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the
