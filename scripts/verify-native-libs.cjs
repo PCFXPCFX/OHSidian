@@ -130,14 +130,16 @@ for (const name of expectedNames) {
   const pointer = parseLfsPointer(buf);
   if (pointer) {
     /* Not pulled. Still compare the recorded oid/size: a *wrong revision* of
-       the pointer is a different failure than "LFS never ran". */
-    fail(name + ' is not an LFS pointer', 'checked out without `git lfs pull`');
+       the pointer is a different failure than "LFS never ran". The labels
+       describe the OBSERVED failure, not the wanted state (audit A-05: the
+       first label used to read "is not an LFS pointer" on a file that IS one). */
+    fail(name + ' is an LFS pointer (not pulled)', 'run `git lfs pull`');
     if (want.sha256 && pointer.oid && pointer.oid !== want.sha256) {
-      fail(name + ' LFS pointer oid matches the manifest', 'pointer=' + pointer.oid +
+      fail(name + ' LFS pointer oid equals the manifest oid', 'pointer=' + pointer.oid +
         ' manifest=' + want.sha256 + ' (WRONG engine revision, not just unpulled)');
     }
     if (typeof want.size === 'number' && typeof pointer.size === 'number' && pointer.size !== want.size) {
-      fail(name + ' LFS pointer size matches the manifest', 'pointer=' + pointer.size +
+      fail(name + ' LFS pointer size equals the manifest size', 'pointer=' + pointer.size +
         ' manifest=' + want.size);
     }
     continue;

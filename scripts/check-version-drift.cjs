@@ -173,6 +173,17 @@ if (fs.existsSync(scopePath)) {
     check('branch-scope entry "' + entry.gate + '" anchor exists in its doc',
       !!entry.docAnchor && docText.indexOf(entry.docAnchor) >= 0,
       'anchor "' + entry.docAnchor + '" not found');
+    // Audit A-02: a declared unported gate must not be advertised as shipped.
+    for (const claimText of (entry.mustNotClaim || [])) {
+      check('CHANGELOG does not claim unported gate "' + entry.gate + '"',
+        changelog.indexOf(claimText) < 0,
+        'CHANGELOG still contains "' + claimText + '"');
+    }
+    for (const stateText of (entry.mustState || [])) {
+      check('CHANGELOG states the gap for unported gate "' + entry.gate + '"',
+        changelog.indexOf(stateText) >= 0,
+        'CHANGELOG is missing "' + stateText + '"');
+    }
   }
 } else {
   check('scripts/branch-scope.json present', false, 'missing declaration file');

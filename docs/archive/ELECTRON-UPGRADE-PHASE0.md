@@ -1427,3 +1427,64 @@ ativeTheme.themeSource\ 生效）。若 Obsidian 仍显示浅色，则该应用�
 
 （本轮为本地取证与构建验证；真机回归取得证据后应把第 48.3 节对应行改为
 `DEVICE_VERIFIED` 并补设备/系统版本与日志路径。）
+
+## 49. 按《新增提交审计（138eaaa · rev 242）》修复（Round-18）
+
+2026-12-13 对 `68481e0..138eaaa` 三个提交的复审：A-01~A-10 共 10 项新发现（2 项 P2）。
+本轮逐条验证后修复，**未连接设备**：证据到 `BUILD_VERIFIED`。基线：补丁 rev 243（242→243）、
+引擎 v40.0.1、内核 1.15.1。
+
+### 49.1 逐条处理
+
+| 审计项 | 级别 | 验证 | 修法 |
+|---|---|---|---|
+| **A-01** `ohsidian-mode.json` 多写入者，弹 out 可翻转主窗口布局 | P2 | 属实：`ohsidianPublishSystemMode` 顶部字段不区分窗口，弹 out（`BrowserAbility`，id browser2+）以 FLOATING 发布 `desktop` | 共享字段（`systemMode`/`fontScale`/`colorScheme`/`windowDecor`/`insets`/sandbox）仅 `DEFAULT_WINDOW_ID` 写；每个窗口的 `windows[id]` 条目新增 `systemMode`；渲染层新增 `resolveSystemMode()`（复用 `resolveGeometry` 的尺寸/焦点匹配），`resolveWant`、`reapSiblingVaultWindows`、触屏模式命令均改用它，取不到才退回顶层值 |
+| **A-02** CHANGELOG 声称 S-04 已实现，本分支未移植 | P2 | 属实（文档与 `branch-scope.json`/`ARCHITECTURE` 自相矛盾） | CHANGELOG 改为「**本分支未移植 S-04**」并指向 branch-scope；`branch-scope.json` 新增 `mustNotClaim`/`mustState`；`verify-release` 与 `check-version-drift` 均断言"未移植门禁不得被声称已实现、且必须写明缺口" |
+| A-03 R-11 是空操作 | P3 | 属实：`leaveImmersive` 只在 FULL_SCREEN/MAXIMIZE 被调用，`restoreLayout` 恒 true | 保留按形态取值（防未来调用面扩展），注释与 `WINDOW-BEHAVIOR` §8.1 改为「当前恒为 true、与旧硬编码等价」，不再声称行为变化 |
+| A-04 `ohsidianFormSettleTimer` 销毁未清理 | P3 | 属实 | `onWindowStageDestroy` 补清理（与其余六个计时器一致） |
+| A-05 `verify-native-libs` LFS 指针失败文案反转 | P3 | 属实 | 失败 label 改为描述观测事实（`is an LFS pointer (not pulled)`、`oid/size equals the manifest`） |
+| A-06 400ms 等待门不是因果信号 | P3 | 属实 | 增加因果门：视口上报自带 `ts`，只学习 `ts` 晚于本窗口最后推送（`ohsidianLastPushedAt`）的上报；400ms 门保留为最短稳定期。未实现审计建议的 pushKey 回显（需要渲染层与推送侧协议变更，留作后续） |
+| A-07 保存屏障无逃生口 | P3 | 属实 | 仅对 **save 超时** 提供显式对话框「取消迁移 / 仍然迁移（只复制已保存到磁盘的内容）」；显式 save 失败仍硬中止。`verify-safety` 覆盖超时判定 |
+| A-08 视口文件读取未容 BOM 且静默失败 | P4 | 属实 | 读取改为 BOM 容忍；`catch` 改为每 10 秒一条 warn（不再静默禁用校准） |
+| A-09 文档行号漂移 | P4 | 属实（WINDOW-BEHAVIOR 9 处、ENGINE-NOTES 1 处） | 全部改为函数名引用；文档头注明"引用函数名不绑行号" |
+| A-10 系统栏颜色属性未加单所有者守卫 | P4 | 属实 | `ohsidianApplySystemBarProperties` 增加与系统栏相同的 `DEFAULT_WINDOW_ID` 守卫 |
+
+补充：审计 §6.2 指出的测试缺口补了一半——`verify-safety` 增加「merge 模式发布阶段部分失败」
+用例（已移入目标目录的子项必须回滚、既有空目录保持为空），35 项通过；回收站**目标目录**
+符号链接守卫在 ArkTS 内，Node 侧不可执行，只能由 `verify-release` 静态断言 + 真机覆盖。
+
+### 49.2 门禁结果（本工作树实跑）
+
+```
+SAFETY VERIFY: OK (35 checks)
+VERSION-DRIFT: OK (39 checks: version 2.3.0 / patch rev 243 / 3 native libraries)
+NATIVE-LIBS VERIFY: OK (3 libraries, ELF + size + sha256)
+docs links: 103 checked, 0 broken
+RELEASE VERIFY: OK（+2 条已声明 WARN：IME 记账 / S-04）
+verify-asar: SYNTAX OK | all markers present（rev 243 已 repatch 安装）
+hvigor: BUILD SUCCESSFUL
+```
+
+`verify-release` 新增 5 条 A 系列 ArkTS 静态断言（单所有者发布 / 计时器清理 / ts 因果门 /
+BOM+日志 / 栏属性守卫），ArkTS 修复不再只有"提交说明"作为证据。
+
+### 49.3 证据状态
+
+- `STATIC_CONFIRMED`：A-01~A-10 全部在 138eaaa 树上逐条复核（A-01/A-02 为代码+文档实锤）。
+- `UNIT_TESTED`：`verify-safety` 35 项（新增 merge 发布失败回滚）。
+- `BUILD_VERIFIED`：repatch → `verify-asar` 全标记通过 → hvigor `BUILD SUCCESSFUL`。
+- `DEVICE_VERIFIED` / `USER_ACCEPTED`：**未做**（本轮不连接设备）。待真机按审计 §7.2：
+  ① 触摸全屏下开 popout（detached note）→ 主窗口不翻桌面布局、不重载；
+  ② popout 内布局仍为窗口/桌面样式、几何与键盘不串；
+  ③ 触摸全屏下开 popout 后拖主窗口 → 不闪桌面布局；
+  ④ 迁移时让插件 save 永不 resolve → 出现「仍然迁移」确认，选取消时零复制、选迁移时新仓库完整；
+  ⑤ 其余窗口/边框/状态栏回归项同前轮矩阵。
+
+### 49.4 未采纳 / 边界
+
+- **A-06 的 pushKey 回显**：需要渲染层上报"我最近收到哪个 push"，属协议级改动；本轮先用
+  `ts` 因果门，效果等价于"只学习推送之后的读数"，但无法区分"推送之后渲染层只是重写了同一
+  旧尺寸"——该情形由签名门（同签名不重学）兜住。
+- **症状③（2~4 秒不敏感）**：本轮仍未触碰渲染层 2000ms 合并窗与整页 reload，与审计判定一致；
+  需要单独一轮设计（几何稳定即触发 / 局部重排）。
+- 回收站目标目录 symlink 守卫无 Node 侧行为测试，依赖 `verify-release` 静态断言与真机矩阵。

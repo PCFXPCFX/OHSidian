@@ -100,7 +100,16 @@ try {
     'app settings engine diagnostics':
       app.includes('Obsidian 内核') && app.includes('Chromium 内核') &&
       app.includes('Electron 版本') && app.includes('Node 版本'),
-    'app touch patch rev 242': app.includes('var OHSIDIAN_PATCH_REV="242";'),
+    'app touch patch rev 243': app.includes('var OHSIDIAN_PATCH_REV="243";'),
+    // rev243 (2026-12-13 new-commit audit): per-window layout mode resolution
+    // (A-01 - a popout must not flip the main window's layout) and the migration
+    // save-timeout escape hatch (A-07). Presence only; the file-safety block is
+    // exercised by verify-safety.cjs.
+    'app per-window layout mode resolver (A-01)':
+      app.includes('function resolveSystemMode(') &&
+      app.includes('resolveSystemMode(cfg)==="touch"'),
+    'app migration timeout escape hatch (A-07)':
+      app.includes('仍然迁移') && app.includes('编辑器保存超时。'),
     // rev242 (source audit 2026-12-13): the file-safety helpers must be in the
     // SHIPPED renderer. This only proves presence - the behaviour is exercised
     // by scripts/verify-safety.cjs, which runs the same bytes (OH-SAFETY block)
@@ -496,7 +505,7 @@ try {
     // the barrier and the cancel branch.
     'app migration waits for editor saves': app.includes('var flushThen=function(cb)') &&
       app.includes('__ohsidianSaveBarrier(p,3000)') &&
-      app.includes('迁移已取消 —— 编辑器保存未完成'),
+      app.includes('迁移已取消 —— 编辑器保存失败'),
     // rev242 (source audit OHS-002/004/005): staged, verified, fail-closed file
     // operations. Presence only - behaviour is covered by verify-safety.cjs.
     'app migration staging + copy verification (rev242)':

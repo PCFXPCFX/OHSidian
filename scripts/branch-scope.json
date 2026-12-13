@@ -28,7 +28,13 @@
       "doc": "docs/ARCHITECTURE.md",
       "docAnchor": "rebase 分支未移植 S-04",
       "reason": "v40 壳没有 utils/SurfaceReady.ets：启动就绪由 WebWindowNode.onSurfaceChanged 上报、引擎自管首帧，main 的「两帧同尺寸 / 一帧一读」事件化门未实现",
-      "portRequires": "真机测 v40 首帧时序（SurfaceReady 缺失是否导致首帧空白/闪烁）后再决定是否移植该门"
+      "portRequires": "真机测 v40 首帧时序（SurfaceReady 缺失是否导致首帧空白/闪烁）后再决定是否移植该门",
+      "mustNotClaim": [
+        "S-04：SurfaceReady 事件化"
+      ],
+      "mustState": [
+        "本分支未移植 S-04"
+      ]
     }
   ]
 }

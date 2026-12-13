@@ -344,6 +344,33 @@ async function testMigrateTree(lib) {
       !fs.existsSync(target), fs.existsSync(target) ? listTree(target).join(',') : 'absent');
     fs.rmSync(root, { recursive: true, force: true });
   }
+
+  /* 5. Merge-mode publish failure: one child is published, the next rename
+     fails. Cleanup must remove the already-moved child and keep the user's
+     (previously empty) target empty - audit §6.2 noted this path was untested. */
+  {
+    const root = tmpRoot('migrate-merge-fail');
+    const src = path.join(root, 'vault');
+    const target = path.join(root, 'user-picked-empty');
+    write(path.join(src, 'aaa.md'), 'a');
+    write(path.join(src, 'zzz.md'), 'z');
+    fs.mkdirSync(target, { recursive: true });
+    const badFs = Object.create(fs);
+    badFs.renameSync = function (s) {
+      if (String(s).indexOf('zzz.md') >= 0) throw new Error('injected rename failure');
+      return fs.renameSync.apply(fs, arguments);
+    };
+    const err = await lib.__ohsidianMigrateTree(src, target, badFs, pathMod)
+      .then(() => null, (e) => e);
+    check('OHS-005 merge publish failure rejects',
+      err instanceof Error && err.message.indexOf('injected') >= 0, String(err));
+    check('OHS-005 merge publish failure leaves target EMPTY',
+      fs.readdirSync(target).length === 0, fs.readdirSync(target).join(','));
+    check('OHS-005 merge publish failure removes staging',
+      fs.readdirSync(root).filter((n) => n.indexOf('.ohsidian-migration-') === 0).length === 0,
+      fs.readdirSync(root).join(','));
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 }
 
 (async () => {

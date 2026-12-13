@@ -208,6 +208,10 @@ export class WebAbility extends WebBaseAbility {
   // true). The edge re-arms the calibration group; undefined until the first
   // apply so the boot pass only records it.
   private ohsidianLastFormWindow: boolean | undefined = undefined;
+  // Audit A-08: the calibration poll runs at 250ms; a read/parse failure must be
+  // logged (it used to be a silent catch that disabled calibration), but not
+  // flood the log. One warning per 10s.
+  private ohsidianCalibErrorAt: number = 0;
   // Last recorded "can the system caption be shown" answer (see the main-process
   // frame IPC downgrade).
   private ohsidianCaptionCapability: boolean | undefined = undefined;
@@ -823,6 +827,14 @@ export class WebAbility extends WebBaseAbility {
     if (this.ohsidianDensityTimer !== -1) {
       clearTimeout(this.ohsidianDensityTimer);
       this.ohsidianDensityTimer = -1;
+    }
+    // Audit A-04: the 200ms window-form settle timer was the one timer NOT
+    // cleared here. If the stage is destroyed inside that window, the callback
+    // fires later against a rebuilt stage's window with the OLD settled-form
+    // state (a spurious apply right after re-creation).
+    if (this.ohsidianFormSettleTimer !== -1) {
+      clearTimeout(this.ohsidianFormSettleTimer);
+      this.ohsidianFormSettleTimer = -1;
     }
     this.ohsidianLayoutFullscreenApplied = undefined;
     this.ohsidianDecorApplied = undefined;
@@ -1464,6 +1476,12 @@ export class WebAbility extends WebBaseAbility {
   // themselves (the WMS resets bar properties on its own transitions).
   private ohsidianApplySystemBarProperties(win: window.Window): void {
     try {
+      // Audit A-10 (same class as A-01): the status-bar properties are
+      // APP-WIDE state, so only the primary window may write them. A popout
+      // applying its own theme would otherwise re-colour the main window's bar.
+      if (this.xcomponentId !== ConfigData.DEFAULT_WINDOW_ID) {
+        return;
+      }
       const contentColor: string = this.ohsidianStatusBarContentColor();
       const key: string = 'barColor:' + contentColor;
       if (this.ohsidianSystemBarColorApplied === key) {
@@ -1507,9 +1525,13 @@ export class WebAbility extends WebBaseAbility {
     // off the drawable rect starts BELOW the status bar while the engine still
     // renders the whole window, which shifts all content up by the bar height
     // (device: the tab strip slid under the status bar).
-    // Audit R-11: the third step used to hard-code `true` (the touch value).
-    // Reaching this path for a MAXIMIZE window INSIDE 自由多窗 gave a window-form
-    // window the touch layout; use the value the current form asks for.
+    // Audit R-11 (corrected by audit A-03): the third step used to hard-code
+    // `true`. It now takes the value the current form asks for. With today's
+    // call sites (FULL_SCREEN and MAXIMIZE only) ohsidianWantedLayoutFullscreen
+    // is ALWAYS true, so this is behaviourally equivalent to the old constant -
+    // keeping the variable means a future non-fullscreen caller cannot silently
+    // get the touch layout. Do NOT claim a behaviour change for this in release
+    // notes (see docs/WINDOW-BEHAVIOR.md §8.1).
     const restoreLayout: boolean = this.ohsidianWantedLayoutFullscreen;
     win.setWindowLayoutFullScreen(false)
       .then(() => {
@@ -3005,7 +3027,10 @@ export class WebAbility extends WebBaseAbility {
       if (!fileIo.accessSync(p)) {
         return;
       }
-      const vp = JSON.parse(fileIo.readTextSync(p)) as Record<string, Object>;
+      // Audit A-08: BOM-tolerant like the prefs reader. A BOM used to make
+      // JSON.parse throw into the silent catch below, disabling calibration
+      // with NO log at all.
+      const vp = JSON.parse(fileIo.readTextSync(p).replace(/^\uFEFF/, '')) as Record<string, Object>;
       if (vp === undefined || vp === null) {
         return;
       }
@@ -3019,6 +3044,15 @@ export class WebAbility extends WebBaseAbility {
       // describes the previous geometry. Do not learn from it - the push that
       // followed the change has not been measured yet.
       if (Date.now() < this.ohsidianCalibDeferUntil) {
+        return;
+      }
+      // Audit A-06: the 400ms timer is only a heuristic; a renderer that is
+      // still reloading can write an OLD viewport later than that. The report
+      // carries its own timestamp (rev241 probe): learn only from a report
+      // written AFTER our last push, which is the causal condition.
+      const reportAt: number = vp['ts'] as number;
+      if (reportAt > 0 && this.ohsidianLastPushedAt > 0 &&
+        reportAt <= this.ohsidianLastPushedAt) {
         return;
       }
       const renderedW: number = cw * dpr;
@@ -3086,6 +3120,14 @@ export class WebAbility extends WebBaseAbility {
         this.ohsidianPushWindowSize(win, true);
       }
     } catch (calibrateException) {
+      // Audit A-08: never silent - a read/parse failure here disables the
+      // calibration loop entirely. Throttled to one line per 10s.
+      const errNow: number = Date.now();
+      if (errNow - this.ohsidianCalibErrorAt > 10000) {
+        this.ohsidianCalibErrorAt = errNow;
+        LogUtil.warn(TAG, 'viewport calibration skipped (viewport report unreadable): ' +
+          JSON.stringify(calibrateException));
+      }
     }
   }
 
@@ -3388,35 +3430,46 @@ export class WebAbility extends WebBaseAbility {
         (!this.ohsidianInWindowForm(status) ||
           this.ohsidianWindowFullscreenShape(status >= 0 ? status
             : this.ohsidianWindowStatusType(this.ohsidianWindow)));
-      cfg['systemMode'] = touchLayout ? 'touch' : 'desktop';
-      // System font-size scale: the renderer applies it with webFrame zoom.
-      try {
-        const scaleRaw: number | undefined = this.context.config.fontSizeScale;
-        const fontScale: number = (scaleRaw !== undefined && scaleRaw > 0) ? scaleRaw : 1;
-        cfg['fontScale'] = fontScale;
-      } catch (fontScaleException) {
-        cfg['fontScale'] = 1;
+      // Audit A-01 (new-commit audit): the mode file is PROCESS-wide, but only
+      // the PRIMARY window may write its SHARED fields. A popout window
+      // (BrowserAbility, xcomponentId browser2+) used to publish its own
+      // FLOATING form here as systemMode='desktop'; every renderer reads the
+      // same file, so a touch-fullscreen main window reloaded into the desktop
+      // layout ~2s later. Each window still publishes its own windows[id]
+      // entry below (now including systemMode), and the renderer resolves its
+      // OWN entry first, falling back to the shared field only when missing.
+      const isPrimaryWindow: boolean = this.xcomponentId === ConfigData.DEFAULT_WINDOW_ID;
+      const windowSystemMode: string = touchLayout ? 'touch' : 'desktop';
+      if (isPrimaryWindow) {
+        cfg['systemMode'] = windowSystemMode;
+        // System font-size scale: the renderer applies it with webFrame zoom.
+        try {
+          const scaleRaw: number | undefined = this.context.config.fontSizeScale;
+          const fontScale: number = (scaleRaw !== undefined && scaleRaw > 0) ? scaleRaw : 1;
+          cfg['fontScale'] = fontScale;
+        } catch (fontScaleException) {
+          cfg['fontScale'] = 1;
+        }
+        // System colour scheme: the MAIN process feeds it to Electron's own
+        // nativeTheme (themeSource), which is what drives Chromium's
+        // prefers-color-scheme - the signal Obsidian's 外观=跟随系统 reads.
+        try {
+          const colorMode: ConfigurationConstant.ColorMode | undefined =
+            this.context.config.colorMode;
+          cfg['colorScheme'] =
+            colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'dark' :
+              (colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT ? 'light' : 'system');
+        } catch (colorSchemeException) {
+          cfg['colorScheme'] = 'system';
+        }
+        // decor: what the caption policy actually applied (main Round 154:
+        // 'system' tells the renderer to hide its own .titlebar).
+        cfg['windowDecor'] = this.ohsidianDecorPublished;
+        // Diagnostics: this build has no CUSTOM_SANDBOX ACL, so js runtime is strong.
+        cfg['sandbox'] = 'strong';
+        cfg['sandboxDeclared'] = 'false';
+        cfg['sandboxApi'] = '' + deviceInfo.sdkApiVersion;
       }
-      // System colour scheme: the MAIN process feeds it to Electron's own
-      // nativeTheme (themeSource), which is what drives Chromium's
-      // prefers-color-scheme - the signal Obsidian's 外观=跟随系统 reads.
-      try {
-        const colorMode: ConfigurationConstant.ColorMode | undefined =
-          this.context.config.colorMode;
-        cfg['colorScheme'] =
-          colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'dark' :
-            (colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT ? 'light' : 'system');
-      } catch (colorSchemeException) {
-        cfg['colorScheme'] = 'system';
-      }
-      // decor: what the caption policy actually applied (main Round 154:
-      // 'system' tells the renderer to hide its own .titlebar).
-      const decor: string = this.ohsidianDecorPublished;
-      cfg['windowDecor'] = decor;
-      // Diagnostics: this build has no CUSTOM_SANDBOX ACL, so js runtime is strong.
-      cfg['sandbox'] = 'strong';
-      cfg['sandboxDeclared'] = 'false';
-      cfg['sandboxApi'] = '' + deviceInfo.sdkApiVersion;
       let topInset: number = 0;
       let bottomInset: number = 0;
       let winW: number = 0;
@@ -3462,12 +3515,20 @@ export class WebAbility extends WebBaseAbility {
           bottomInset = 0;
         }
       }
-      const insets: Record<string, number> = { 'top': topInset, 'bottom': bottomInset };
-      cfg['insets'] = insets;
+      // Per-window insets live in the entry below; the TOP-LEVEL insets belong
+      // to the primary window (they are the renderer fallback only - audit A-01).
+      if (isPrimaryWindow) {
+        const primaryInsets: Record<string, number> = { 'top': topInset, 'bottom': bottomInset };
+        cfg['insets'] = primaryInsets;
+      }
       const winEntry: Record<string, Object> = {
         'l': winL, 't': winT, 'w': winW, 'h': winH,
         'insetsTop': topInset, 'insetsBottom': bottomInset,
-        'decor': decor,
+        'decor': this.ohsidianDecorPublished,
+        // Audit A-01: the renderer resolves THIS entry (by size/focus) and uses
+        // its systemMode for its own layout, so a popout's 'desktop' can never
+        // flip the touch-fullscreen main window again.
+        'systemMode': windowSystemMode,
         'keyboard': this.ohsidianKeyboardCss, 'xcomponentId': this.xcomponentId
       };
       // Read-modify-write: multi-window (free/PC mode) keeps the OTHER windows'
@@ -3498,8 +3559,9 @@ export class WebAbility extends WebBaseAbility {
         return;
       }
       this.ohsidianWriteModeFile(filePath, cfg);
-      LogUtil.info(TAG, '[OHSidian] mode published: systemMode=' + cfg['systemMode'] +
-        ' windowDecor=' + cfg['windowDecor']);
+      LogUtil.info(TAG, '[OHSidian] mode published: window=' + this.xcomponentId +
+        ' systemMode=' + windowSystemMode + ' windowDecor=' + this.ohsidianDecorPublished +
+        (isPrimaryWindow ? ' (shared fields updated)' : ' (per-window entry only)'));
     } catch (publishException) {
       LogUtil.warn(TAG, 'publish ohsidian-mode failed: ' + JSON.stringify(publishException));
     }

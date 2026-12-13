@@ -6,9 +6,22 @@
 
 ## 2.3.0（弹窗接管 + 窗口/边框/状态栏修复）
 
-`versionCode 2030055` · Obsidian 1.15.1 · 渲染补丁 `rev 242` · 内核 `ink rev 63` · pandoc rev 213
+`versionCode 2030055` · Obsidian 1.15.1 · 渲染补丁 `rev 243` · 内核 `ink rev 63` · pandoc rev 213
 
 ---
+
+### 新增提交审计修复（2026-12-13 · A 系列）
+
+- 多窗口模式文件改为**单所有者**：只有主窗口写共享的布局模式/主题/insets，弹 out 窗口只写
+  自己的窗口条目；渲染层按自己的窗口条目决定布局。修复"触摸全屏下打开 popout 约 2 秒后
+  主窗口被翻成桌面布局"，同类的系统栏颜色写入也加了守卫。
+- 仓库迁移保存超时时提供**显式逃生口**：对话框询问"仍然迁移（只复制已保存到磁盘的内容）"
+  或取消；显式保存失败仍硬中止，不复制。
+- 视口校准只学习**本窗口推送之后**产生的渲染层上报（按上报自带时间戳），慢重载时不再用旧
+  几何学习；视口上报文件读取容忍 BOM，读取失败不再静默（每 10 秒一条 warn）。
+- 窗口形态迟滞计时器在舞台销毁时清理，避免重建后的新窗口被旧回调多 apply 一次。
+- 门禁：`verify-release` 新增"分支范围条目不得被 CHANGELOG 声称已实现"断言，
+  `verify-native-libs` 的 LFS 指针失败文案修正。
 
 ### 源码审计修复（2026-12-13）
 
@@ -40,8 +53,9 @@
 
 ### 启动与窗口
 
-- S-04：SurfaceReady 事件化（onSurfaceChanged 同尺寸事件×2 或事件+单次读取确认即启动），省掉 ≥150ms 固定下限；
-  轮询兜底与 5s 逃生保留，取消时释放监听（审计 F-2）。
+- **本分支未移植 S-04**（main 分支的 SurfaceReady 表面就绪事件门）：v40 壳的启动就绪由
+  `WebWindowNode.onSurfaceChanged` 上报、引擎自管首帧。状态见 `scripts/branch-scope.json`
+  与 [ARCHITECTURE](ARCHITECTURE.md)「分支差异」，发布说明不得声称已实现。
 - S-01：documentsDir/pandocDir/字体/沙箱发布移到 loadContent 后首个宏任务，离开首帧关键路径。
 - W-01：窗口监听注销补齐 `windowTitleButtonRectChange`（审计 F-1）；S-03 字体指纹跳过；S-05 last-active 缓存；W-02 合并写。
 - F-9：`FLOATING` 从 TOUCH_FULL 保持 TOUCH_FULL（与规格一致，触摸态失守自愈恢复可达）。

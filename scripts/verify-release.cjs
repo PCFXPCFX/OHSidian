@@ -63,6 +63,27 @@ try {
     }
     return entry;
   };
+  /* Audit A-02: a branch-scope gap must never be advertised as implemented.
+     Entries can carry mustNotClaim (release notes used to claim the feature)
+     and mustState (the changelog must point at the documented gap). */
+  const changelogSrc = readSrc('docs/CHANGELOG.md');
+  for (const entry of ((branchScope && branchScope.knownUnported) || [])) {
+    for (const claimText of (entry.mustNotClaim || [])) {
+      if (changelogSrc.indexOf(claimText) >= 0) {
+        console.error('RELEASE VERIFY: FAIL - CHANGELOG claims "' + claimText +
+          '" but scripts/branch-scope.json declares gate "' + entry.gate +
+          '" unported (' + entry.doc + '). Fix the changelog or port the code.');
+        process.exit(1);
+      }
+    }
+    for (const stateText of (entry.mustState || [])) {
+      if (changelogSrc.indexOf(stateText) < 0) {
+        console.error('RELEASE VERIFY: FAIL - CHANGELOG must state "' + stateText +
+          '" for the declared unported gate "' + entry.gate + '" (' + entry.doc + ').');
+        process.exit(1);
+      }
+    }
+  }
 
   /* Issue #2 (handwriting IME duplication) mitigation guard: the ArkTS
      candidate-segment accounting is compiled into the HAP's ets/modules.abc,
@@ -174,6 +195,21 @@ try {
       abilitySrc.includes('private ohsidianDeferredStartupPublishes(') &&
       abilitySrc.includes('deferred documents publish failed') &&
       abilitySrc.includes('this.ohsidianDeferredStartupPublishes();'),
+    // 2026-12-13 new-commit audit (A-series). ArkTS-only fixes: the asar gates
+    // cannot see them, so assert the shipped source here (static only - the
+    // behaviour is covered by the device matrix in the audit report).
+    'A-01 only the primary window writes shared mode fields':
+      abilitySrc.includes('const isPrimaryWindow: boolean = this.xcomponentId === ConfigData.DEFAULT_WINDOW_ID') &&
+      abilitySrc.includes("'systemMode': windowSystemMode") &&
+      abilitySrc.includes('(per-window entry only)'),
+    'A-04 window-form settle timer cleared on destroy':
+      abilitySrc.includes('clearTimeout(this.ohsidianFormSettleTimer);'),
+    'A-06 calibration learns only from reports newer than the last push':
+      abilitySrc.includes('reportAt <= this.ohsidianLastPushedAt'),
+    'A-08 viewport report read is BOM-tolerant and logs failures':
+      abilitySrc.includes('viewport calibration skipped (viewport report unreadable)'),
+    'A-10 bar properties written by the primary window only':
+      (abilitySrc.match(/this\.xcomponentId !== ConfigData\.DEFAULT_WINDOW_ID/g) || []).length >= 2,
   };
   const auditFail = Object.entries(auditChecks).filter(([, v]) => !v).map(([k]) => k);
   if (auditFail.length) {

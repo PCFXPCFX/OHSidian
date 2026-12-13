@@ -1,7 +1,7 @@
 # 窗口行为表
 
 > 本文只描述当前代码的行为。文档与代码冲突时，以代码为准。
-> 修改窗口逻辑前先改本表，再改代码。行号基于 `9e00f14`。
+> 修改窗口逻辑前先改本表，再改代码。引用使用函数名，不绑定行号（行号随提交漂移）。
 
 ## 1. 输入信号
 
@@ -9,10 +9,10 @@
 
 | 信号 | 来源 | 代码位置 |
 |---|---|---|
-| `windowStatusChange` | 系统窗口状态（FULL_SCREEN/MAXIMIZE/FLOATING/SPLIT/MINIMIZE） | `WebAbility.ets:1097` |
+| `windowStatusChange` | 系统窗口状态（FULL_SCREEN/MAXIMIZE/FLOATING/SPLIT/MINIMIZE） | `ohsidianApplyWindowMode` |
 | `freeWindowModeChange` | 自由多窗进入/离开事件，API 22 起 | 事件回调登记于 `WebAbility.ets` 窗口创建段 |
-| `isInFreeWindowMode()` | 自由多窗当前状态；窗口最大化时仍为 true | `WebAbility.ets:2660` |
-| `densityPixels` | 显示密度；自由多窗内降档，离开后恢复 | `WebAbility.ets:2700` |
+| `isInFreeWindowMode()` | 自由多窗当前状态；窗口最大化时仍为 true | `ohsidianQueryFreeWindowMode` |
+| `densityPixels` | 显示密度；自由多窗内降档，离开后恢复 | `ohsidianDensityPixels` |
 
 事件可能缺失，因此三种来源互相兜底：
 
@@ -22,7 +22,7 @@
 
 ## 2. 形态判定
 
-`ohsidianSettleWindowForm`（`WebAbility.ets:2612`）维护已稳定形态。
+`ohsidianSettleWindowForm` 维护已稳定形态。
 
 | 场景 | 判定 | 生效时机 |
 |---|---|---|
@@ -55,13 +55,13 @@
 
 ## 4. 单一入口
 
-`ohsidianApplyWindowMode`（`WebAbility.ets:1097`）是唯一执行入口。它按顺序完成：
+`ohsidianApplyWindowMode` 是唯一执行入口。它按顺序完成：
 
 1. 采样密度与可用区。
 2. 稳定形态。
 3. 布局全屏（`setWindowLayoutFullScreen`）。
-4. 标题栏策略（`ohsidianApplyCaption`，`WebAbility.ets:1168`）。
-5. 状态栏配色与显隐（`WebAbility.ets:1372`、`1390`）。
+4. 标题栏策略（`ohsidianApplyCaption`）。
+5. 状态栏配色与显隐（`ohsidianApplySystemBarProperties`、`ohsidianApplySystemBars`）。
 6. 矩形纠正：窗口形态钳制，触摸形态强制整屏。
 7. 发布模式文件。
 8. 推送视口。
@@ -70,8 +70,8 @@
 
 | 写入者 | 行为 |
 |---|---|
-| `AppWindowAdapter.setUseNativeFrame`（`AppWindowAdapter.ets:660`） | 按边框样式写入；自由窗内强制系统标题栏（拖动面 + 最大化按钮），与主入口同口径；MAXIMIZE 下直接返回。每次实际写装饰都递增装饰纪元 |
-| `WebAbility.updateAvoidAreaStatus`（`WebAbility.ets:200`） | 只设置布局全屏，随后调用统一的状态栏逻辑 |
+| `AppWindowAdapter.setUseNativeFrame` | 按边框样式写入；自由窗内强制系统标题栏（拖动面 + 最大化按钮），与主入口同口径；MAXIMIZE 下直接返回。每次实际写装饰都递增装饰纪元 |
+| `WebAbility.updateAvoidAreaStatus` | 只设置布局全屏，随后调用统一的状态栏逻辑 |
 
 装饰纪元（`WindowShapeMachine.getDecorWriteEpoch`）是外部写入与主入口之间的唯一握手：
 外部写完后主入口在下一个轮询周期清空标题栏闩锁并重新断言策略，不再依赖
@@ -81,21 +81,21 @@
 
 | 形态 | 函数 | 行为 |
 |---|---|---|
-| 窗口形态 | `ohsidianClampWindowToWorkArea`（`WebAbility.ets:2944`） | 只处理 FLOATING/SPLIT，主显示器，越界时缩放并居中 |
-| 触摸形态 | `ohsidianForceFullscreenWindow`（`WebAbility.ets:2991`） | 矩形与显示区近似相等且位于原点时跳过；否则缩放为显示区并移到原点 |
+| 窗口形态 | `ohsidianClampWindowToWorkArea` | 只处理 FLOATING/SPLIT，主显示器，越界时缩放并居中 |
+| 触摸形态 | `ohsidianForceFullscreenWindow` | 矩形与显示区近似相等且位于原点时跳过；否则缩放为显示区并移到原点 |
 
 失败重试上限一次。错误码 1300002 表示系统仍在过渡，此时等待 350 毫秒再试一次。
 
 ## 6. 视口口径
 
-`ohsidianComputeViewportBound`（`WebAbility.ets:2476`）。
+`ohsidianComputeViewportBound`。
 
 | 形态 | 基准 |
 |---|---|
 | 触摸形态 | 整个窗口矩形 |
 | 窗口形态 | 可绘制区（`drawableRect`），含标题栏偏移 |
 
-推送走 `ohsidianPushWindowSize`（`WebAbility.ets:2444`）。150 毫秒内相同值合并，
+推送走 `ohsidianPushWindowSize`。150 毫秒内相同值合并，
 强制推送时跳过合并。
 
 校准系数只属于它学到的那个矩形：窗口矩形变化超过 8 像素，或离开窗口形态的
@@ -106,15 +106,21 @@
 
 | 文件 | 写入方 | 字段 |
 |---|---|---|
-| `ohsidian-mode.json` | ArkTS 单写 | `systemMode`、`insets`、`colorScheme`、`windows`、`keyboard`、`windowDecor` |
+| `ohsidian-mode.json` | ArkTS 单写；**共享字段仅主窗口写**（`browser1`），每个窗口只写自己的 `windows[id]` 条目 | 共享：`systemMode`、`insets`、`colorScheme`、`fontScale`、`windowDecor`；逐窗口：`l/t/w/h`、`insetsTop/Bottom`、`decor`、`keyboard`、`systemMode`、`xcomponentId` |
 | `ohsidian-viewport.json` | 渲染层单写 | `w`、`h`、`dpr`、`ts` |
 | `ohsidian-ui-prefs.json` | 渲染层写偏好，ArkTS 补写 `systemCaptionAvailable` | 边框样式、按钮偏好、隐藏状态栏 |
 
 `systemMode` 由实时形态决定：窗口形态发布 `desktop`，触摸形态发布 `touch`。
+渲染层先按 `windows[id]` 条目（尺寸 + `focusedWindow` 匹配）取自己的 `systemMode`，
+取不到才退回顶层共享值——因此弹 out 窗口发布 `desktop` 不会再把触摸全屏主窗口翻成桌面布局
+（2026-12-13 新增提交审计 A-01）。
+
+同一「单所有者」原则适用于系统栏与状态栏配色：`ohsidianApplySystemBars` 与
+`ohsidianApplySystemBarProperties` 均只允许主窗口调用（A-10）。
 
 ## 8. 状态栏
 
-`ohsidianApplySystemBars`（`WebAbility.ets:1390`）。
+`ohsidianApplySystemBars`。
 
 1. 只有窗口铺满显示区时才操作系统栏。
 2. 偏好开启时调用 `setWindowSystemBarEnable([])`，同时隐藏状态栏与导航栏。
@@ -122,7 +128,7 @@
 4. MAXIMIZE 且偏好关闭时不调用接口，系统保持可见。
 5. 每次轮询按当前可见状态重新判断，系统恢复栏后会被纠正。
 
-图标颜色由 `ohsidianApplySystemBarProperties`（`WebAbility.ets:1372`）设置。
+图标颜色由 `ohsidianApplySystemBarProperties` 设置（仅主窗口写入，见 §4）。
 系统不会自动反色。深浅色切换时重新下发。
 
 ### 8.1 恢复系统栏
@@ -132,8 +138,10 @@
 
 1. setWindowLayoutFullScreen(false)，让显示系统栏的调用被接受；
 2. setWindowSystemBarEnable(['status','navigation'])；
-3. setWindowLayoutFullScreen(<当前形态的布局全屏目标值>)，触摸形态为 true、
-   自由窗形态按 FULL_SCREEN/MAXIMIZE 判定（不再硬编码 true）；
+3. setWindowLayoutFullScreen(<当前形态的布局全屏目标值>)：实现取
+   `ohsidianWantedLayoutFullscreen`。当前调用面只有 FULL_SCREEN 与 MAXIMIZE，两者都满足
+   「全屏形态」，因此该值**恒为 true**，与旧硬编码等价；保留变量只为将来新增非全屏调用方
+   时不会静默用错布局（审计 A-03 纠正了此前"自由窗形态不再被强上触摸布局"的过度表述）；
 4. 重新发布模式并推送视口，渲染层按新 insets 避让。
 
 第 3 步不能省略。布局全屏关闭时，可绘制区从状态栏下方开始，引擎仍按整个窗口渲染，
@@ -150,7 +158,7 @@ drawableRect 等于 windowRect，与启动时的第 4 步状态一致。
 ## 9. 已知限制
 
 1. 引擎窗口缩放因子不跟随显示密度。自由多窗内窗口为 1644 像素，网页视口为 732 像素，
-   正确值应为 860 像素。壳层用乘性校准补偿（`WebAbility.ets:2762`），
+   正确值应为 860 像素。壳层用乘性校准补偿（`ohsidianCalibrateViewport`），
    布局正确，输入坐标仍有偏差，需引擎修复。
 2. 状态栏图标颜色依赖系统深浅色；应用内主题切换不影响系统栏。
 3. `setWindowTitleMoveEnabled` 在本机恒返回 801，拖动面由系统标题栏或渲染层负责。
@@ -168,6 +176,7 @@ drawableRect 等于 windowRect，与启动时的第 4 步状态一致。
 | 显示密度变化 | 整组复位 |
 | 窗口矩形变化超过 8 像素 | 整组复位，本轮不学习（等新读数） |
 | 复位后 400 毫秒内 | 不读渲染层上报（磁盘上的上报仍描述旧几何） |
+| 上报时间戳早于本窗口最后一次推送 | 不学习（A-06：用上报自带的 `ts` 做因果判断，慢重载时不会用旧几何学习） |
 | 上报签名与上次相同且矩形未变 | 不重复乘算（引擎忽略补偿推送时的止损） |
 
 收敛后签名照常记录；只要矩形或密度再变，签名随之作废，因此每次形态切换都

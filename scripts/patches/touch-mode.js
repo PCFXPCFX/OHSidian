@@ -526,8 +526,23 @@ function resolveWant(cfg){
   var o=cfg.override||"auto";
   if(o==="touch")return true;
   if(o==="desktop")return false;
-  if(o==="auto")return cfg.systemMode==="touch";
+  if(o==="auto")return resolveSystemMode(cfg)==="touch";
   return null;
+}
+/* Audit A-01 (2026-12-13 new-commit audit): the layout mode is a PER-WINDOW
+   fact, but ohsidian-mode.json is one shared file. ArkTS now publishes
+   systemMode inside each windows[id] entry and only the PRIMARY window writes
+   the shared top-level systemMode. Resolve THIS renderer's own entry the same
+   way geometry/insets/decor/keyboard already do (resolveGeometry: size match,
+   then cfg.focusedWindow), and only fall back to the shared field. Without
+   this, opening a popout in touch fullscreen flipped the main window into the
+   desktop layout ~2s later (the popout published systemMode='desktop'). */
+function resolveSystemMode(cfg){
+  try{
+    var g=resolveGeometry(cfg);
+    if(g&&(g.systemMode==="touch"||g.systemMode==="desktop"))return g.systemMode;
+  }catch(eSM){}
+  return cfg?cfg.systemMode:undefined;
 }
 /* The window runs layout fullscreen (official immersive pattern): the app
    background extends under the visible status bar / navigation indicator and
@@ -3999,12 +4014,16 @@ function reapSiblingVaultWindows(){
       var again=false;
       try{
         var cfg=readMode();
-        if(!cfg||cfg.systemMode===undefined){
+        /* Audit A-01: judge by THIS window's mode, not the shared field - a
+           popout renderer reading the main window's 'touch' used to run the
+           touch-only sibling reaping and could close the main window. */
+        var ownMode=resolveSystemMode(cfg);
+        if(!cfg||ownMode===undefined){
           /* Mode file not readable yet (ArkTS write still in flight): retry
              and never act on an unknown mode - closing windows on a guess is
              not recoverable. */
           again=tries<6;
-        }else if(cfg.systemMode==="touch"){
+        }else if(ownMode==="touch"){
           var rem=require("@electron/remote");
           var BW=(rem&&rem.BrowserWindow)||(rem&&rem.getGlobal&&rem.getGlobal("BrowserWindow"));
           var cur=(rem&&rem.getCurrentWindow)?rem.getCurrentWindow():null;
@@ -4375,6 +4394,33 @@ function migrateVaultToVisibleFolder(){
       __ohsidianSaveBarrier(p,3000).then(function(){try{cb(null)}catch(eCb){}},
         function(err){try{cb(err instanceof Error?err:new Error(String(err)))}catch(eCb2){}});
     };
+    /* Audit A-07: a broken/disabled plugin whose save() never resolves must not
+       make migration IMPOSSIBLE forever. Only the TIMEOUT case gets an explicit
+       escape hatch, and the copy still runs on the current on-disk content.
+       A save() that explicitly FAILED stays a hard abort (we know it is
+       unsaved). */
+    var migrateAnyway=function(target,why){
+      try{
+        if(!remote||!remote.dialog||typeof remote.dialog.showMessageBox!=="function"){
+          try{new Notice("OHSidian: 迁移已取消 —— "+why+"（无可用确认对话框）",8000)}catch(eN){}
+          return;
+        }
+        remote.dialog.showMessageBox({
+          type:"warning",
+          buttons:["取消迁移","仍然迁移"],
+          defaultId:0,
+          cancelId:0,
+          title:"编辑器保存未完成",
+          message:"有编辑器在 3 秒内没有完成保存。",
+          detail:why+"\n\n仍然迁移只复制当前磁盘内容：这些编辑器里尚未保存的修改不会进入新仓库；已保存的文件不受影响。"
+        }).then(function(res){
+          if(res&&res.response===1){startMigration(target);return}
+          try{new Notice("OHSidian: 已取消迁移，未复制任何文件")}catch(eN2){}
+        },function(){try{new Notice("OHSidian: 已取消迁移，未复制任何文件")}catch(eN3){}});
+      }catch(eDlg){
+        try{new Notice("OHSidian: 迁移已取消 —— "+why,8000)}catch(eN4){}
+      }
+    };
     var dirNonEmpty=function(p){
       try{
         if(!fsMod.existsSync(p))return false;
@@ -4436,8 +4482,12 @@ function migrateVaultToVisibleFolder(){
           var target=res.filePaths[0];
           flushThen(function(err){
             if(err){
-              try{new Notice("OHSidian: 迁移已取消 —— 编辑器保存未完成（"+err.message+
-                "）。未复制任何文件，请稍后重试。",8000)}catch(eN){}
+              /* A-07: timeout -> offer the explicit escape hatch; an actual
+                 save failure (err.message !== 'save-timeout') stays a hard
+                 abort because its content is known-unsaved. */
+              if(err.message==="save-timeout"){migrateAnyway(target,"编辑器保存超时。");return}
+              try{new Notice("OHSidian: 迁移已取消 —— 编辑器保存失败（"+err.message+
+                "）。未复制任何文件，请处理该编辑器后重试。",8000)}catch(eN){}
               return;
             }
             startMigration(target);
@@ -4464,8 +4514,9 @@ function migrateVaultToVisibleFolder(){
       try{new Notice("OHSidian: 当前仓库在应用沙箱内,卸载会丢数据。开始迁移到 "+dest+" …")}catch(e){}
       flushThen(function(err){
         if(err){
-          try{new Notice("OHSidian: 迁移已取消 —— 编辑器保存未完成（"+err.message+
-            "）。未复制任何文件，请稍后重试。",8000)}catch(eN){}
+          if(err.message==="save-timeout"){migrateAnyway(dest,"编辑器保存超时。");return}
+          try{new Notice("OHSidian: 迁移已取消 —— 编辑器保存失败（"+err.message+
+            "）。未复制任何文件，请处理该编辑器后重试。",8000)}catch(eN){}
           return;
         }
         startMigration(dest);
@@ -6604,7 +6655,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="242";
+var OHSIDIAN_PATCH_REV="243";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the
@@ -6720,7 +6771,7 @@ var install=function(app){
         var cfg=readMode()||{};
         var cur=cfg.override||"auto";
         var next=cur==="auto"?"touch":(cur==="touch"?"desktop":"auto");
-        var want=resolveWant({override:next,systemMode:cfg.systemMode});
+        var want=resolveWant({override:next,systemMode:resolveSystemMode(cfg)});
         var label=next==="auto"?(("系统当前: "+(want?"触摸":"桌面"))):(next==="touch"?"始终触摸":"始终桌面");
         var saved=patchModeFile({override:next});
         try{new Notice("OHSidian 触屏模式 → "+label+(saved?"":"(写入失败,重启后失效)"))}catch(e){}
