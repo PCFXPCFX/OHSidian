@@ -7,10 +7,12 @@
 ## 给 AI 辅助开发的阅读顺序
 
 1. 本索引
-2. [ARCHITECTURE](ARCHITECTURE.md)：分层与目录
-3. [WINDOW-BEHAVIOR](WINDOW-BEHAVIOR.md)：窗口行为表
-4. [ENGINE-NOTES](ENGINE-NOTES.md)：引擎事实与已知问题
-5. 升级期追加：[GUIDE](ELECTRON-UPGRADE-GUIDE.md)、[PLAYBOOK](ELECTRON-UPGRADE-PLAYBOOK.md)
+2. [AGENT-WORKFLOW](AGENT-WORKFLOW.md)：强制工作规范、证据状态机、审计回应协议（根目录 `AGENTS.md` 为入口）
+3. [ARCHITECTURE](ARCHITECTURE.md)：分层与目录
+4. [WINDOW-BEHAVIOR](WINDOW-BEHAVIOR.md)：窗口行为表
+5. [ENGINE-NOTES](ENGINE-NOTES.md)：引擎事实与已知问题
+6. [SECURITY](SECURITY.md)：安全属性与已知债务（明文密钥、文件操作保证）
+7. 升级期追加：[GUIDE](ELECTRON-UPGRADE-GUIDE.md)、[PLAYBOOK](ELECTRON-UPGRADE-PLAYBOOK.md)
 
 其他文档按需阅读，不要整仓喂入。
 
@@ -37,6 +39,8 @@
 |---|---|
 | [ARCHITECTURE](ARCHITECTURE.md) | 分层、模块、适配器、目录结构 |
 | [DEV-ENV-SETUP](DEV-ENV-SETUP.md) | 从零搭建 DevEco 环境并安装到平板 |
+| [AGENT-WORKFLOW](AGENT-WORKFLOW.md) | AI / 人工协作规范、证据状态、审计回应、单一写入者 |
+| [SECURITY](SECURITY.md) | 安全属性：明文密钥债务、回收站/迁移文件安全保证 |
 | [WINDOW-BEHAVIOR](WINDOW-BEHAVIOR.md) | 窗口形态、标题栏归属、状态栏、视口口径 |
 | [ENGINE-NOTES](ENGINE-NOTES.md) | 引擎基座事实、已知缺陷、与 main 的机制对照 |
 | [PLATFORM-ADAPTATION](PLATFORM-ADAPTATION.md) | 平台能力差异与弱沙箱、插件加载结论 |
@@ -60,5 +64,6 @@
 1. 一个主题一个文件。手写只改 `STYLUS.md`，发布只改 `RELEASE.md`。
 2. 当前行为写进顶层文档。一次性取证、审计、长日志放 `archive/`。
 3. 版本号只以 `AppScope/app.json5` 与 `OHSIDIAN_PATCH_REV` 为准。写文档前核对。
-4. 发布前执行 `node scripts/check-docs.cjs`，相对链接必须存在。
+4. 发布前执行 `node scripts/check-docs.cjs` 与 `node scripts/check-version-drift.cjs`：
+   相对链接必须存在，版本 / 补丁 rev / 原生库清单 / 文档必须一致。
 5. 写作用语参考《中文技术文档写作规范》：结论直述，不写反转句式，中英文之间加空格。

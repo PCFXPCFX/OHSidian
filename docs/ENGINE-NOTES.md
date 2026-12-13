@@ -13,9 +13,14 @@
 | 发布包 | 385,446,137 B，sha256 `5268fe3c…b1ac` | CPF-Electron releases |
 | `libelectron.so` | 186,990,528 B，sha256 `3afb8387…de46` | `electron/libs/arm64-v8a` |
 | `libadapter.so` | 7,807,136 B，sha256 `d6ab5617…d687` | 同上 |
-| `libffmpeg.so` | 2,206,464 B | 同上 |
+| `libffmpeg.so` | 2,206,464 B，sha256 `9e1d6a49…b1b8` | 同上 |
 | Obsidian | 1.15.1，asar sha256 `42bf7f34…bb2eb` | `scripts/obsidian-artifacts.json` |
-| 渲染补丁 | rev 241 | `scripts/patches/touch-mode.js` |
+| 渲染补丁 | rev 242 | `scripts/patches/touch-mode.js` |
+
+原生库的唯一事实来源是 `scripts/native-libs-manifest.json`：`verify-native-libs.cjs`
+按它校验 ELF 魔数 / 尺寸 / sha256，`check-version-drift.cjs` 再把它与本表、
+`docs/RELEASE.md`、补丁 rev 互相核对。**换引擎二进制必须同一个提交里改 manifest、
+本表与 RELEASE 清单**，否则门禁失败（2026-12-13 审计 OHS-003 的成因就是只换了二进制）。
 
 `libadapter.so` 与 `libelectron.so` 必须同代。只替换引擎二进制、保留旧 ArkTS 壳，
 或反向操作，都会出现接口缺失。

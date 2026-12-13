@@ -4,6 +4,23 @@
 > 2.2.0 在 ArkTS 适配层补候选段记账（堆叠）；2.2.1 再补「过删钳制」修退格吞字。
 > **两者都是缓解，不是定谳修复**，需真机回归确认。
 
+## 0. 分支范围（2026-12-13 审计补记）
+
+**本文第 2 节的适配层记账（`IME_SEGMENT_CORRECTION_ENABLED` 等）只存在于 `main` 分支；
+`rebase/electron-oh40` 分支的 `IMFAdapter.ets` 仍是 v40 上游壳，本分支未移植 Issue #2 记账**——
+因为 v40 桥面的 `DeleteBackCallback` 语义与旧引擎是否一致尚未在真机复测，审计规则不允许
+把未装机验证的补丁夹带进发布分支。
+
+因此在本分支：
+
+- 发布说明**不得**声称已做 Issue #2 缓解（`docs/CHANGELOG.md` 2.2.1 条属于 main 的发布记录）；
+- `verify-release.cjs` 的 IME 记账断言会命中本分支的缺口。该缺口已在
+  `scripts/branch-scope.json` 登记，门禁按「声明 + 本文锚点」降级为 WARN 而不是静默通过：
+  若删掉本节或声明，发布门禁立即变红；
+- 移植条件：真机复现「手写候选逐笔修订 + 一次退格」事件流，确认 v40 桥面是否仍忽略
+  `DeleteBackward(count)`，再决定直接复用 main 的记账逻辑还是改写（记录到
+  `scripts/branch-scope.json` 的 `portRequires`）。
+
 ## 1. 根因
 
 1. `libadapter.so` 与 IMF 相关的导出只有 12 个符号，全库无 `preview`/`composition` 符号、

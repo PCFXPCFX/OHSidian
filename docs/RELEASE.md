@@ -9,11 +9,19 @@
 
 ### 1.1 版本与文档
 
-- [ ] `AppScope/app.json5`：`versionName` 与本次 tag 一致，`versionCode = 主*1e6+次*1e4+修订`
-      （2.3.0 → `2030000`）。
+- [ ] `AppScope/app.json5`：`versionName` 与本次 tag 一致，`versionCode` 单调递增
+      （当前 `2.3.0` = `2030055`，即 主*1e6+次*1e4+修订*100+构建号；**不要**改回
+      `2030000`，那会让新包低于已发布版本而无法升级）。
 - [ ] `README.md` / `README_EN.md` 的版本号、系统要求、构建命令与当前实现一致。
 - [ ] `node scripts/check-docs.cjs` 通过（相对链接无失效）。
-- [ ] 门禁结论必须抄当次实际输出（`verify-*` / `check-docs` 的末行与失败项），
+- [ ] `node scripts/check-version-drift.cjs` 通过：`app.json5` 版本 / 补丁 rev /
+      `verify-asar` 断言 / `scripts/native-libs-manifest.json` / 本文件与
+      [ENGINE-NOTES](ENGINE-NOTES.md) 的引擎基座必须一致（2026-12-13 审计 §3.3：
+      引擎升到 v40 后门禁与文档仍写旧五库基座，导致发布门禁在正确工作树上失败）。
+- [ ] `node scripts/verify-safety.cjs` 通过：文件安全行为门禁（回收站符号链接越界、
+      迁移保存屏障、迁移失败清理、同步异常传播）。它跑的是 `touch-mode.js` 里
+      `OH-SAFETY` 标记块的**同一份字节**，不是另写一套逻辑。
+- [ ] 门禁结论必须抄当次实际输出（`verify-*` / `check-*` 的末行与失败项），
       不要凭印象写"全绿"——2026-11-22 审计发现 28 个提交都声称 check-docs 全绿，
       实际存在 1 条存量断链，已在本轮修掉并把这条写进模板。
 - [ ] 内置 Pandoc 的三份许可证与源码声明随包：`node scripts/build-pandoc-wasm.mjs --check`
@@ -23,7 +31,9 @@
       （`scripts/obsidian-artifacts.json` 有该条目），`--repatch` 日志 **无 `WARNING:`**，
       `verify-asar` 的 nativeTheme / `Ix="28.2.3"` / `if($t<21)` 断言通过。
 - [ ] 引擎原生库不是 LFS 指针：`node scripts/verify-native-libs.cjs` 输出
-      `NATIVE-LIBS VERIFY: OK`（5 只 `.so` 的 ELF 魔数 / 尺寸 / sha256）。
+      `NATIVE-LIBS VERIFY: OK`（当前基座 3 只 `.so` 的 ELF 魔数 / 尺寸 / sha256，
+      清单来自 `scripts/native-libs-manifest.json`；换引擎时 manifest、ENGINE-NOTES、
+      本文件三处同提交更新）。
 - [ ] Issue #2 改动需真机回归（清单见 [IME-BRIDGE](IME-BRIDGE.md) §4）；未过真机前，
       发布说明只能写"缓解"，不得写"修复"。
 - [ ] [CHANGELOG](CHANGELOG.md) 已写本次发布内容；[STYLUS](STYLUS.md) 的 `ink rev`
@@ -34,8 +44,15 @@
 ### 1.2 门禁
 
 ```powershell
-# 引擎原生库（LFS 指针防混入）
+# 文档链接 / 版本-补丁rev-原生库清单三方一致（不读设备）
+node scripts/check-docs.cjs
+node scripts/check-version-drift.cjs
+
+# 引擎原生库（LFS 指针防混入；清单 scripts/native-libs-manifest.json）
 node scripts/verify-native-libs.cjs
+
+# 文件安全行为门禁（回收站符号链接 / 迁移保存屏障与失败清理）
+node scripts/verify-safety.cjs
 
 # release asar 必须干净
 node scripts/verify-release.cjs
@@ -51,7 +68,9 @@ node scripts/stylus-eval/run.mjs --mode gate
 `asar-fingerprint` 的 `app.js` / `main.js` sha256 是发版归档值；`obsidian.asar` 整体哈希仅作辅助
 （asar 头部 integrity 表随 `@electron/asar` 版本变化，两个合规环境重建可差数 KB，内容不变）。
 
-手写改动（`ohsidian-ink.js`、Pen Kit、PDF 写回）必须跑 gate；纯文档/构建改动可只跑前两条。
+手写改动（`ohsidian-ink.js`、Pen Kit、PDF 写回）必须跑 gate；文件删除/回收站/仓库迁移
+改动必须跑 `verify-safety`（真机回归仍需按 [SECURITY](SECURITY.md) 与第 1.3 节执行）；
+纯文档/构建改动可只跑 `check-docs` + `check-version-drift`。
 需要宣传素材时用 `--mode capture`，详见 [STYLUS](STYLUS.md) 第 9 节。
 
 ### 1.3 本地构建与真机冒烟

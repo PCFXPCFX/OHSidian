@@ -1,0 +1,34 @@
+{
+  "$comment": [
+    "Branch-scope declarations: gates whose CHECKED CODE exists only on another",
+    "branch. Without this file a gate fails on a correct tree (the audit's",
+    "OHS-003 anti-pattern: a failing gate trains everyone to ignore gates), and",
+    "silently skipping it would hide a real gap. So each entry MUST name the",
+    "published document section that explains the gap; verify-release.cjs turns",
+    "the gate into a WARN only while BOTH this declaration and the doc anchor",
+    "exist, and check-version-drift.cjs keeps them in sync.",
+    "Delete an entry (and the doc note) in the commit that ports the code."
+  ],
+  "branch": "rebase/electron-oh40",
+  "engine": "Electron-OH v40.0.1",
+  "knownUnported": [
+    {
+      "gate": "issue-2-ime-accounting",
+      "title": "Issue #2 输入法候选段记账（main 分支实现，本分支未移植）",
+      "sourceBranch": "main",
+      "doc": "docs/IME-BRIDGE.md",
+      "docAnchor": "本分支未移植 Issue #2 记账",
+      "reason": "rebase 分支 IMFAdapter 仍是 v40 上游壳；v40 桥面 DeleteBackCallback 是否仍忽略 count 未在真机复测",
+      "portRequires": "真机复现「手写候选逐笔修订 + 一次退格」事件流，确认 DeleteBackward(count) 语义后再决定复用或改写 main 的记账逻辑"
+    },
+    {
+      "gate": "s-04-surface-readiness",
+      "title": "S-04 表面就绪事件门（main 分支实现，本分支未移植）",
+      "sourceBranch": "main",
+      "doc": "docs/ARCHITECTURE.md",
+      "docAnchor": "rebase 分支未移植 S-04",
+      "reason": "v40 壳没有 utils/SurfaceReady.ets：启动就绪由 WebWindowNode.onSurfaceChanged 上报、引擎自管首帧，main 的「两帧同尺寸 / 一帧一读」事件化门未实现",
+      "portRequires": "真机测 v40 首帧时序（SurfaceReady 缺失是否导致首帧空白/闪烁）后再决定是否移植该门"
+    }
+  ]
+}

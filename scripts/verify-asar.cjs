@@ -100,7 +100,16 @@ try {
     'app settings engine diagnostics':
       app.includes('Obsidian 内核') && app.includes('Chromium 内核') &&
       app.includes('Electron 版本') && app.includes('Node 版本'),
-    'app touch patch rev 241': app.includes('var OHSIDIAN_PATCH_REV="241";'),
+    'app touch patch rev 242': app.includes('var OHSIDIAN_PATCH_REV="242";'),
+    // rev242 (source audit 2026-12-13): the file-safety helpers must be in the
+    // SHIPPED renderer. This only proves presence - the behaviour is exercised
+    // by scripts/verify-safety.cjs, which runs the same bytes (OH-SAFETY block)
+    // against a real temporary directory tree.
+    'app file-safety helpers injected':
+      app.includes('/* OH-SAFETY-BEGIN */') && app.includes('/* OH-SAFETY-END */') &&
+      app.includes('function __ohsidianSaveBarrier(') &&
+      app.includes('function __ohsidianConfinePath(') &&
+      app.includes('function __ohsidianMigrateTree('),
     // Ink layer (docs/STYLUS-PEN.md P1/P2). These markers prove the block was
     // injected, the sidecar store + pressure side-channel are wired, and the
     // shared loopback socket was extended for stylus/pen messages.
@@ -183,12 +192,19 @@ try {
     // trash destinations, an owner marker so the purge only cleans our own
     // trash, granted-aware documentsDir and a non-empty migration target guard.
     'app trash unified move + owner marker': app.includes('stampTree') && app.includes('.ohsidian-trash-owner.json'),
-    'app migration non-empty target guard': app.includes('safeCopyDir') && app.includes('targetExisted'),
+    'app migration non-empty target guard': app.includes('__ohsidianMigrateTree') &&
+      app.includes('目标目录非空'),
     // 2026-10-19 second audit: one completion callback (empty dirs used to
     // fire it early), strict trash containment, fallback stamping, symlink
     // preservation on cross-device moves, purge ctime race guard.
-    'app migration single completion (2nd audit)': app.includes('if(!items.length)return doneDir(null)') && app.includes('var finish=function(err){'),
-    'app trash strict containment (2nd audit)': app.includes('if(src.indexOf(baseResolved+pathMod.sep)!==0){'),
+    // rev242 rewrote the mechanics: the copy is a promise (single completion is
+    // now structural), containment resolves the real parent path, and the save
+    // barrier aborts instead of continuing - the behaviour itself is exercised
+    // by scripts/verify-safety.cjs, these markers only prove injection.
+    'app migration single completion (2nd audit)': app.includes('copyTree(srcDir,plan.staging,0,function(errCopy)') &&
+      app.includes('resolve({mode:plan.mode'),
+    'app trash strict containment (2nd audit)': app.includes('__ohsidianConfinePath(base,relText,fsMod,pathMod)') &&
+      app.includes('real-escape'),
     'app trash fallback stamping (2nd audit)': app.includes('stampFallbackEntry') && app.includes('fsMod.symlinkSync(linkTarget,d)'),
     'main purge ctime guard (2nd audit)': main.includes('st.ctimeMs||0'),
     'app documentsDirGranted gate': app.includes('documentsDirPath') && app.includes('documentsDirGranted'),
@@ -475,8 +491,23 @@ try {
       app.includes('patchModeFile({backAck:') &&
       !app.includes('c.backAck={seq:seq,handled:!!handled,ts:Date.now()};'),
     // Audit NF-006/O-13: migration must wait for the editor saves it triggered.
+    // rev242 (source audit OHS-001): waiting is not enough - a rejected or
+    // timed-out save must ABORT the migration, so the injected markers include
+    // the barrier and the cancel branch.
     'app migration waits for editor saves': app.includes('var flushThen=function(cb)') &&
-      app.includes('flushThen(function(){startMigration('),
+      app.includes('__ohsidianSaveBarrier(p,3000)') &&
+      app.includes('迁移已取消 —— 编辑器保存未完成'),
+    // rev242 (source audit OHS-002/004/005): staged, verified, fail-closed file
+    // operations. Presence only - behaviour is covered by verify-safety.cjs.
+    'app migration staging + copy verification (rev242)':
+      app.includes('.ohsidian-migration-') &&
+      app.includes('复制校验失败：源 ') &&
+      app.includes('function __ohsidianMigrateTree('),
+    'app trash refusal is a rejection (rev242)':
+      app.includes('OHSidian 回收站：拒绝删除（') &&
+      app.includes('function __ohsidianCallOrReject('),
+    'app settings disclose plaintext secret storage (rev242)':
+      app.includes('插件密钥存储（明文）'),
     // Audit NF-012: "restore original PDF" has to clear written/baked/pdfHl.
     'app pdf restore resets written flags': app.includes('function resetPdfWrittenFlags') &&
       app.includes('resetPdfWrittenFlags(s)'),

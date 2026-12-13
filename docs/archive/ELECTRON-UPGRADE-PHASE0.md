@@ -1253,10 +1253,9 @@ ativeTheme.themeSource\ 生效）。若 Obsidian 仍显示浅色，则该应用�
 | §2.5.2 强制全屏 >= 早退，窗口比屏幕大也不缩回 | 属实 | 改为"几乎等于（±1px）且在原点"才早退；过大时 esize(display) 缩回 |
 | §3.2 MAXIMIZE 下调用 decor/button API（801 → 还原按钮消失） | 属实，且是"最大化后无法缩回"的直接原因 | ohsidianApplyCaption 增加 MAXIMIZE 显式分支：WMS 拥有标题栏与三键，应用**不调用**任何 decor API，只发布 decor='system' 让渲染层隐藏自绘标题栏；AppWindowAdapter.setUseNativeFrame 同样在 MAXIMIZE 直接返回 |
 | §3.2 失败回退隐藏全部三键 | 属实 | 失败回退改为保留三键（keepButtons=true），保证窗口始终有还原路径 |
-| §3.1 ui-prefs 首次调用只记 mtime 不应用、mtime 秒级精度 | 属实（"打开有系统边框，全屏再缩小又没了"的成因） | 去掉 mtime 快路径与 first 跳过，改为比对 rameStyle|keepSystemTitleButtons|hideSystemBar 的值键，任何变化立即 apply |
-| §3.3.1 rame=custom + 系统标题栏的 30px 空白带 | 属实 | pplyWindowDecor 在 decor=system 时同时把 ody.is-frameless 的 30px padding 归零（rev239） |
-| §4（上一轮报告 §4.2）rame IPC 默认 
-ative、无能力探测、晚注册 | 属实 | 主进程 __ohEffectiveFrame 读取 systemCaptionAvailable，不可用时降级为 "hidden"（Obsidian 画自己的标题栏）；rame IPC 改为模块加载即注册；ArkTS 在 caption 调用抛错时记录该能力标记 |
+| §3.1 ui-prefs 首次调用只记 mtime 不应用、mtime 秒级精度 | 属实（"打开有系统边框，全屏再缩小又没了"的成因） | 去掉 mtime 快路径与 first 跳过，改为比对 frameStyle|keepSystemTitleButtons|hideSystemBar 的值键，任何变化立即 apply |
+| §3.3.1 `frame=custom` + 系统标题栏的 30px 空白带 | 属实 | `applyWindowDecor` 在 decor=system 时同时把 `body.is-frameless` 的 30px padding 归零（rev239） |
+| §4（上一轮报告 §4.2）`frame IPC` 默认 `native`、无能力探测、晚注册 | 属实 | 主进程 __ohEffectiveFrame 读取 systemCaptionAvailable，不可用时降级为 "hidden"（Obsidian 画自己的标题栏）；`frame IPC` 改为模块加载即注册；ArkTS 在 caption 调用抛错时记录该能力标记 |
 | §5.6 模式文件读写竞争 | 属实 | 渲染层视口上报拆到独立文件 ohsidian-viewport.json（rev239） |
 | §5.2/§5.4/§5.5/§5.7 校准振荡、口径、键盘、未重置 | 属实 | 校准改为**乘性更新**（s ← s × bound/rendered）并锁存：收敛后 ratio≈1 不再清零；分子用实际推送的 bound（drawableRect）；键盘打开时跳过；destroy/密度变化时重置 |
 | §2.5.1 引擎 scale 本身（B-01） | 仍属引擎侧 | 校准只是可用性兜底；输入坐标偏差需引擎修复，文档已记录 |
@@ -1344,3 +1343,87 @@ ative、无能力探测、晚注册 | 属实 | 主进程 __ohEffectiveFrame 读�
 - **R-12 target 26 的 A/B 剥离实验**：需要真机双包，本轮不连接设备故未做；改动已回退，仍按 `6.1.1(24)` 发布。
 - 真机验收清单（审计 §6 第 1-8 项）全部待执行：形态往返 ×5、最大化往返、边框三档切换、自由窗内弹层位置、状态栏开关 ×3。
 
+
+## 48. 按《OHSidian 源码审计报告》修正软件与工作流（Round-17）
+
+2026-12-13 源码审计（对象为 `rebase/electron-oh40` 快照，无 `.git`）提出 3 项 P1、2 项 P2、
+1 项安全取舍与一套 AI 防错制度。本轮按"逐条结论 + 证据"处理，**不连接设备**：
+只取得 `STATIC_CONFIRMED` / `UNIT_TESTED` / `BUILD_VERIFIED`，真机项仍待设备。
+基线：补丁 rev 242（241→242）、引擎 v40.0.1、内核 1.15.1。
+
+### 48.1 逐条处理
+
+| 审计项 | 结论 | 修法 |
+|---|---|---|
+| **OHS-001（P1）迁移保存屏障失效** | 属实：`pending.push(r.then(function(){},function(){}))` 把保存失败转成成功，`flushThen` 的 3 秒 timer 无条件继续复制 | 新增 `__ohsidianSaveBarrier`：任一 save 拒绝或 3 秒未完成即中止迁移并提示"未复制任何文件"；`flushThen(cb)` 改为 `cb(err)` 语义，两个调用点都在 err 时中止 |
+| **OHS-002（P1）回收站路径可被中间目录符号链接绕过** | 属实：只用 `path.resolve` 前缀比较，审计已用独立 Node 场景复现 | 新增 `__ohsidianConfinePath`：解析仓库根与目标**父目录**的 realpath 后比较；无法解析 fail closed；文档回收站与仓库内 `.trash` 目标目录各自再做一次 realpath 边界；拒绝行为改为 `Promise.reject` |
+| **OHS-003（P1/发布阻塞）原生库校验清单与 v40 不一致** | 属实：`verify-native-libs.cjs` 仍写旧五库（1,500,704 / 160,722,000 / …），正确 v40 工作树上门禁必失败 | 新增 `scripts/native-libs-manifest.json`（v40 三库 size+sha256、Electron/Chromium/Node 基线、废弃库名单）；`verify-native-libs.cjs` 改为 manifest 驱动，识别 LFS 指针的 oid/size 并与清单比对；`docs/RELEASE.md`"5 只 .so"改为 3 只 |
+| **OHS-004（P2）回收站 fallback 同步异常被当成功** | 属实：`catch(e){return Promise.resolve()}` | 新增 `__ohsidianCallOrReject`：同步异常转 rejection（带标签）；`localFallback` 走该入口，删除失败不再被上层记为成功 |
+| **OHS-005（P2）迁移到"已存在空目录"失败后留半成品** | 属实：清理条件 `!targetExisted` 使既有空目录残留部分副本，且下次迁移因非空被拒 | 新增 `__ohsidianMigrateTree`：复制到目标同级的 `.ohsidian-migration-*.tmp` 暂存目录，复制后比对文件数与总字节，成功后 `rename`（新目录）或逐子项合并（既有空目录）；失败只清理本次创建的暂存目录与已移入子项，既有空目录保持为空 |
+| **OHS-006（安全取舍）secretStorage 明文** | 属实且为有意兼容（内核移动端同语义） | 新增 [SECURITY](../SECURITY.md) 明确"应用沙箱 ≠ 加密存储"、影响范围、用户建议与 HUKS 后续方向；设置 → 常规 增加只读说明「插件密钥存储（明文）」；`PLATFORM-ADAPTATION` §六 补安全边界段 |
+| 审计 §3.3 文档与代码版本漂移 | 属实（ENGINE-NOTES rev 239 vs 241，RELEASE 五只 .so） | `check-version-drift.cjs` 把 app.json5 版本 / 补丁 rev / verify-asar 断言 / 原生库 manifest / ENGINE-NOTES / RELEASE 全部交叉核对；本轮 ENGINE-NOTES 改为 rev 242 并补 `libffmpeg.so` sha，RELEASE 修正 versionCode 公式（`2030055` 不得回落 `2030000`）与三库说明 |
+| 审计 §4/§5 AI 防错制度 | — | 新增根目录 `AGENTS.md` 与 [AGENT-WORKFLOW](../AGENT-WORKFLOW.md)：基线锁定、五条硬规则、证据状态机（STATIC_CONFIRMED → USER_ACCEPTED）、审计回应协议、单一写入者、门禁清单与常见失效模式 |
+
+### 48.2 新增门禁（CI 已接线）
+
+| 门禁 | 作用 | 本轮结果 |
+|---|---|---|
+| `node scripts/verify-safety.cjs` | 从 `touch-mode.js` 的 `OH-SAFETY` 块**切出同一份字节**在 Node + 真实临时目录树中执行：符号链接越界、保存失败/超时、迁移失败清理、截断校验 | `SAFETY VERIFY: OK (32 checks)` |
+| `node scripts/check-version-drift.cjs` | 版本 / 补丁 rev / 原生库 manifest / 文档 / CI 五方一致 | `VERSION-DRIFT: OK (32 checks: version 2.3.0 / patch rev 242 / 3 native libraries)` |
+| `node scripts/verify-native-libs.cjs`（重写） | manifest 驱动的 ELF/尺寸/sha256/LFS 指针检查 | `NATIVE-LIBS VERIFY: OK (3 libraries, ELF + size + sha256)` |
+| CI `build-release.yml` | `npm ci` 后依次跑 `check-docs`、`check-version-drift`、`verify-safety`，再进 `verify-native-libs` 与构建 | 已接线（未在 GitHub 上实际运行） |
+
+### 48.3 证据状态
+
+- `STATIC_CONFIRMED`：6 项审计结论全部与源码逐行核对（行号见审计附录 A，本轮改动后
+  对应到新函数）。
+- `UNIT_TESTED`：`verify-safety.cjs` 32 项行为断言通过（含审计自己的"中间目录符号链接"
+  复现场景）。
+- `BUILD_VERIFIED`：`update-obsidian.mjs --repatch` 重新打包并安装 asar →
+  `verify-asar` 输出 `SYNTAX OK | all markers present`（含新注入断言）→ hvigor
+  `BUILD SUCCESSFUL`（release HAP 已产出）。
+- `DEVICE_VERIFIED` / `USER_ACCEPTED`：**未做**（本轮不连接设备）。待真机验证：
+  ① 仓库内放一个指向外部的目录符号链接后删除其中文件 → 应报错拒绝，仓库外文件不动；
+  ② 删除普通文件 → 回收站行为不回归；③ 迁移到已有空目录途中失败（可制造只读/空间不足）
+  → 目标目录仍为空、无暂存目录残留；④ 迁移成功 → 新仓库可打开、文件数与总字节一致。
+
+### 48.4 边界与未采纳
+
+- 迁移校验用"文件数 + 总字节"，不做逐字节哈希：成本/收益取舍，已在 SECURITY §3 写明
+  "不保证快照隔离"。
+- SecretStorage 真加密未实现（引擎无 `safeStorage`），本轮只做透明披露与文档定谳；
+  HUKS/Asset Store 适配器列为后续安全债务。
+- 审计建议的"引擎基座 ↔ manifest 绑定文件"已落地为 `scripts/native-libs-manifest.json`；
+  未额外引入 JSON Schema 校验（脚本自身做字段检查）。
+- `verify-plugin-install` / `verify-release` / `verify-asar` 在审计环境因 ZIP 缺
+  `@electron/asar` 与 asar 被标 BLOCKED：本地工作区有依赖与缓存，本轮实测
+  `verify-asar` 通过；该"BLOCKED"是审计环境限制，不是仓库缺陷。
+
+### 48.5 附加发现：`verify-release` 在正确工作树上失败（本轮一并修正）
+
+审计环境缺少 `@electron/asar`，`verify-release` 被标 BLOCKED，因此没有暴露一个同类问题：
+该脚本的 Issue #2 IME 记账断言与 2026-12 启动/窗口审计断言，**全部按 `main` 分支的
+函数名书写**。`rebase/electron-oh40` 用 `ohsidian*` 前缀与 `GlobalThisHelper` 实现了同类
+修复、且本分支从未移植 IME 记账，于是：
+
+- 修复前本地实测：`RELEASE VERIFY: FAIL` —— IME 14 项 + 审计块 7 项，全部为"命名不匹配/
+  未移植"，不是代码回归；
+- 这正是审计 OHS-003 同类缺陷：门禁在不该失败的工作树上失败，会让所有人忽略门禁红灯。
+
+修法（不夹带未验证功能代码）：
+
+1. 新增 `scripts/branch-scope.json`：登记"只在另一分支存在的门禁"（`gate` id、源分支、
+   文档路径与锚点、原因、移植前置条件）；
+2. `verify-release.cjs` 增加 `declaredGap()`：声明 + 文档锚点同时存在才降级为
+   `WARN`，删掉任一项立即恢复为 `FAIL`；未声明的不匹配照旧失败；
+3. 已在当前分支以改名/替代实现存在的 5 项（W-01/W-02/S-01/S-03/S-05）改为按本分支
+   真实代码断言；`S-04`（v40 壳无 `SurfaceReady.ets`）与 IME 记账登记为已声明缺口，
+   文档锚点分别在 `docs/ARCHITECTURE.md`「分支差异」与 `docs/IME-BRIDGE.md` §0；
+4. `check-version-drift.cjs` 交叉校验声明中的 engine 与原生库 manifest 一致、每条声明的
+   文档与锚点存在。
+
+修复后：`RELEASE VERIFY` 退出码 0，输出两条明确 WARN（缺口真实存在、禁止发布说明声称
+已缓解）；此前为退出码 1。真机移植后删除声明与文档条目即可。
+
+（本轮为本地取证与构建验证；真机回归取得证据后应把第 48.3 节对应行改为
+`DEVICE_VERIFIED` 并补设备/系统版本与日志路径。）

@@ -1,0 +1,39 @@
+{
+  "$comment": [
+    "Engine-baseline pin for electron/libs/arm64-v8a/*.so. This file is the ONLY",
+    "source of truth for the native engine binaries; scripts/verify-native-libs.cjs",
+    "enforces it (ELF magic + size + sha256; the sha256 IS the git-LFS oid).",
+    "scripts/check-version-drift.cjs cross-checks it against docs/ENGINE-NOTES.md",
+    "and docs/RELEASE.md so an engine upgrade cannot leave the gate or the docs",
+    "behind (audit 2026-12-13 OHS-003).",
+    "Update procedure: replace the .so files, compute size+sha256, update this",
+    "file AND docs/ENGINE-NOTES.md section 1 AND docs/RELEASE.md in the SAME commit."
+  ],
+  "baseline": {
+    "name": "Electron-OH v40.0.1",
+    "electron": "40.0.1-release",
+    "chromium": "144.0.7559.76",
+    "node": "24.11.1",
+    "releaseZip": "v40.0.1.20261028.2-release.zip",
+    "releaseZipSize": 385446137,
+    "releaseZipSha256Prefix": "5268fe3c...b1ac",
+    "abandonedLibraries": [
+      "libextractor.so",
+      "libc++_shared.so"
+    ]
+  },
+  "libraries": {
+    "libadapter.so": {
+      "size": 7807136,
+      "sha256": "d6ab5617abf81086410ae728e2726ea96e4768a7cbc192a9e7068ef2e396d687"
+    },
+    "libelectron.so": {
+      "size": 186990528,
+      "sha256": "3afb83871ad71c991003873925bd40d0cebb27e13fbd1844070cc221b9e6de46"
+    },
+    "libffmpeg.so": {
+      "size": 2206464,
+      "sha256": "9e1d6a49393c29f8040fde039819eba0ae652dca89fc5f47fb4997a6111fb1b8"
+    }
+  }
+}

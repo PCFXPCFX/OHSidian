@@ -2658,17 +2658,19 @@ function hookTrash(){
       }catch(eS){}
     };
     var localFallback=function(rel,baseResolved){
-      var res;
-      try{res=origLocal.call(ad,rel)}catch(e){return Promise.resolve()}
       var relText=typeof rel==="string"?rel.trim():"";
+      /* OHS-004 (source audit 2026-12-13): a SYNCHRONOUS throw from the stock
+         trashLocal means the file was NOT deleted. The old code returned a
+         resolved promise here, so vault.trash marked the delete as done (index
+         updated, file still on disk, note reappearing after a rescan) - a
+         failure dressed up as success. Reject instead. */
+      var res=__ohsidianCallOrReject(function(){return origLocal.call(ad,rel)},
+        "[OHSidian] 系统回收站操作失败");
       if(relText&&baseResolved)try{stampFallbackEntry(relText,baseResolved)}catch(eS){}
-      if(res&&typeof res.then==="function"){
-        return res.then(function(v){
-          if(relText&&baseResolved)try{stampFallbackEntry(relText,baseResolved)}catch(eS){}
-          return v;
-        });
-      }
-      return res;
+      return res.then(function(v){
+        if(relText&&baseResolved)try{stampFallbackEntry(relText,baseResolved)}catch(eS){}
+        return v;
+      });
     };
     ad.trashLocal=function(rel){
       try{
@@ -2676,18 +2678,27 @@ function hookTrash(){
         var relText=typeof rel==="string"?rel.trim():"";
         if(!base||!relText){
           try{console.warn("[OHSidian] trash relocate refused empty path:",rel)}catch(eW0){}
-          return Promise.resolve();
+          return Promise.reject(new Error("OHSidian 回收站：拒绝删除（空路径）"));
         }
         var baseResolved=pathMod.resolve(base);
-        var src=pathMod.resolve(baseResolved,relText);
-        /* S2: canonicalize and confine STRICTLY. rel comes from vault.trash
-           (normalized), but a plugin can call adapter.trashLocal directly with
-           ".." segments or "."; equality with the vault root must be rejected
-           too (rel="." used to rename the whole vault into the trash). */
-        if(src.indexOf(baseResolved+pathMod.sep)!==0){
-          try{console.warn("[OHSidian] trash relocate refused escaping path:",rel)}catch(eW){}
-          return Promise.resolve();
+        if(!fsMod.existsSync(baseResolved))return localFallback(rel,baseResolved);
+        /* S2 + OHS-002 (source audit 2026-12-13): the textual prefix check was
+           NOT enough. path.resolve only normalizes the STRING; it cannot see an
+           intermediate directory symlink, so a vault-internal "linked-dir"
+           pointing outside passed the check and the move relocated a file from
+           OUTSIDE the vault. __ohsidianConfinePath resolves the real parent
+           path and fails closed. A refusal is a REJECTED delete, never a
+           silent success (audit §2.8). */
+        var confine=__ohsidianConfinePath(base,relText,fsMod,pathMod);
+        if(!confine.ok){
+          try{console.warn("[OHSidian] trash relocate refused path:",rel,confine.reason)}catch(eW){}
+          var why=confine.reason==="real-escape"
+            ? "路径经符号链接指向仓库外部"
+            : (confine.reason==="text-escape" ? "路径越出仓库范围"
+              : "无法确认真实路径（"+confine.reason+"）");
+          return Promise.reject(new Error("OHSidian 回收站：拒绝删除（"+why+"）"));
         }
+        var src=confine.src;
         if(!fsMod.existsSync(src))return localFallback(rel,baseResolved);
         var docs=documentsDirPath(readMode());
         if(docs){
@@ -2703,6 +2714,15 @@ function hookTrash(){
           }
           try{
             fsMod.mkdirSync(destDir,{recursive:true});
+            /* Symmetric OHS-002 guard: a symlink planted inside OUR trash root
+               must not redirect the move outside it either. Fail closed. */
+            var trashReal=fsMod.realpathSync(targetRoot);
+            var destReal=fsMod.realpathSync(destDir);
+            if(!__ohsidianRealPathInside(trashReal,destReal,pathMod)){
+              try{console.warn("[OHSidian] trash relocate refused dest (symlink):",destDir)}catch(eW4){}
+              return Promise.reject(new Error(
+                "OHSidian 回收站：拒绝删除（回收站目标目录经符号链接指向外部）"));
+            }
             ownerStamp(trashRoot);
             var dest=uniqueDest(destDir,pathMod.basename(src));
             if(moveSync(src,dest)){
@@ -2716,6 +2736,17 @@ function hookTrash(){
         var localRoot=pathMod.join(baseResolved,".trash");
         var localDir=pathMod.join(localRoot,pathMod.dirname(relText));
         fsMod.mkdirSync(localDir,{recursive:true});
+        try{
+          var localReal=fsMod.realpathSync(localRoot);
+          var localDirReal=fsMod.realpathSync(localDir);
+          if(!__ohsidianRealPathInside(localReal,localDirReal,pathMod)){
+            try{console.warn("[OHSidian] trash relocate refused local dest (symlink):",localDir)}catch(eW5){}
+            return Promise.reject(new Error(
+              "OHSidian 回收站：拒绝删除（仓库内 .trash 目录经符号链接指向外部）"));
+          }
+        }catch(eLocalReal){
+          return Promise.reject(new Error("OHSidian 回收站：拒绝删除（无法确认真实路径）"));
+        }
         ownerStamp(localRoot);
         var localDest=uniqueDest(localDir,pathMod.basename(src));
         if(moveSync(src,localDest)){
@@ -4035,6 +4066,250 @@ function reapSiblingVaultWindows(){
   }catch(e){}
 }
 reapSiblingVaultWindows();
+/* ===== OHS-SAFETY-LIB (patch rev 242) ======================================
+   Dependency-free helpers for the file-safety fixes of the 2026-12-13 source
+   audit. scripts/verify-safety.cjs SLICES THIS BLOCK OUT (between the exact
+   OH-SAFETY-BEGIN / OH-SAFETY-END markers) and exercises it in Node against a
+   real temporary directory tree, so the shipped logic and the tested logic are
+   the same bytes - a string marker can prove a patch is present, only running
+   the code proves it behaves.
+     OHS-001  __ohsidianSaveBarrier    the save barrier ABORTS on a rejected or
+                                       timed-out editor save; it never lets the
+                                       copy start on a half-written vault.
+     OHS-002  __ohsidianConfinePath    a textual prefix check cannot see an
+                                       INTERMEDIATE DIRECTORY symlink; the real
+                                       path of the target's parent is resolved
+                                       and must stay inside the vault's real root.
+     OHS-004  __ohsidianCallOrReject   a synchronous throw from the stock
+                                       trashLocal becomes a Promise rejection,
+                                       not a fake success.
+     OHS-005  __ohsidianMigrateTree    copies through a sibling staging
+                                       directory, verifies file count + total
+                                       bytes, and only then publishes into the
+                                       target - so a failed migration cleans up
+                                       exactly what it created (an existing
+                                       EMPTY target stays an empty directory).
+   Keep the block free of DOM / Electron / global state. */
+/* OH-SAFETY-BEGIN */
+function __ohsidianRealPathInside(rootReal,targetReal,pathMod){
+  try{
+    if(typeof rootReal!=="string"||typeof targetReal!=="string")return false;
+    if(rootReal===targetReal)return true;
+    var rel=pathMod.relative(rootReal,targetReal);
+    if(!rel)return false;
+    if(pathMod.isAbsolute(rel))return false;
+    if(rel===".."||rel.indexOf(".."+pathMod.sep)===0)return false;
+    return true;
+  }catch(eInside){return false}
+}
+/* Resolve the vault root and the target's PARENT through the filesystem, then
+   compare real paths. A parent that cannot be resolved (missing / dangling /
+   permission denied) fails closed. The final path component is intentionally
+   NOT resolved: if it is a symlink, the trash move relocates the link itself
+   (rename), never the object it points at. */
+function __ohsidianConfinePath(baseResolved,relText,fsMod,pathMod){
+  try{
+    if(!baseResolved||!relText)return{ok:false,reason:"empty"};
+    var baseNorm=pathMod.resolve(baseResolved);
+    var src=pathMod.resolve(baseNorm,relText);
+    if(src===baseNorm||src.indexOf(baseNorm+pathMod.sep)!==0){
+      return{ok:false,reason:"text-escape"};
+    }
+    var baseReal,parentReal;
+    try{baseReal=fsMod.realpathSync(baseNorm)}catch(eB){return{ok:false,reason:"base-unresolvable"}}
+    try{parentReal=fsMod.realpathSync(pathMod.dirname(src))}catch(eP){return{ok:false,reason:"parent-unresolvable"}}
+    if(!__ohsidianRealPathInside(baseReal,parentReal,pathMod))return{ok:false,reason:"real-escape"};
+    return{ok:true,src:src,baseReal:baseReal,parentReal:parentReal};
+  }catch(eConfine){return{ok:false,reason:"error:"+(eConfine&&eConfine.message||eConfine)}}
+}
+/* OHS-001. Resolves only when every save settled successfully. A rejection or
+   the timeout rejects with a distinguishable message; the caller must abort the
+   migration and copy NOTHING. */
+function __ohsidianSaveBarrier(promises,timeoutMs){
+  return new Promise(function(resolve,reject){
+    var list=Array.isArray(promises)?promises:[];
+    var ms=(typeof timeoutMs==="number"&&timeoutMs>0)?timeoutMs:3000;
+    var done=false;
+    var timer=null;
+    var finish=function(err){
+      if(done)return;
+      done=true;
+      if(timer){try{clearTimeout(timer)}catch(eT){}}
+      if(err)reject(err);else resolve({count:list.length});
+    };
+    timer=setTimeout(function(){finish(new Error("save-timeout"))},ms);
+    var firstErr=null;
+    var wrapped=list.map(function(p){
+      return Promise.resolve(p).then(function(){},function(e){
+        if(!firstErr)firstErr=e;
+      });
+    });
+    Promise.all(wrapped).then(function(){
+      finish(firstErr?((firstErr instanceof Error)?firstErr:new Error(String(firstErr))):null);
+    },function(eAll){finish(eAll instanceof Error?eAll:new Error(String(eAll)))});
+  });
+}
+/* OHS-004: run a stock adapter call that may throw SYNCHRONOUSLY and always
+   return a promise - a throw must surface as a rejected delete, never as a
+   resolved one. */
+function __ohsidianCallOrReject(fn,label){
+  try{
+    return Promise.resolve(fn());
+  }catch(eSync){
+    var err=(eSync instanceof Error)?eSync:new Error(String(eSync));
+    if(label)err.message=label+": "+err.message;
+    return Promise.reject(err);
+  }
+}
+/* OHS-005 planning: never copy straight into the user's directory. A sibling
+   staging directory is filled first; an already-existing EMPTY target is
+   merged from it only after verification (mode "merge"), a new target is
+   renamed into place atomically (mode "rename"). */
+function __ohsidianMigrationPlan(target,exists,nonEmpty,pathMod,nowMs){
+  try{
+    if(nonEmpty)return{ok:false,reason:"target-non-empty"};
+    var abs=pathMod.resolve(target);
+    var parent=pathMod.dirname(abs);
+    if(!parent||parent===abs)return{ok:false,reason:"bad-target"};
+    var stamp=String((typeof nowMs==="number"&&nowMs>0)?nowMs:Date.now()).toString(36);
+    return{
+      ok:true,
+      mode:exists?"merge":"rename",
+      target:abs,
+      parent:parent,
+      staging:pathMod.join(parent,".ohsidian-migration-"+stamp+".tmp")
+    };
+  }catch(ePlan){return{ok:false,reason:"error:"+(ePlan&&ePlan.message||ePlan)}}
+}
+/* A destination is never allowed to be the source or one of its ancestors' own
+   descendants: copying a vault into itself can recurse forever. */
+function __ohsidianTargetInsideSource(srcNorm,dstNorm,pathMod){
+  try{
+    var s=pathMod.resolve(srcNorm),d=pathMod.resolve(dstNorm);
+    if(s===d)return true;
+    var rel=pathMod.relative(s,d);
+    if(!rel)return true;
+    if(pathMod.isAbsolute(rel))return false;
+    return !(rel===".."||rel.indexOf(".."+pathMod.sep)===0);
+  }catch(eT){return true}
+}
+/* Copy srcDir into staging, verify count+bytes, then publish into target and
+   resolve with {mode,copied,skipped,files,bytes}. The whole staging tree - and
+   ONLY what this run moved into the target - is removed on any failure. */
+function __ohsidianMigrateTree(srcDir,target,fsMod,pathMod){
+  return new Promise(function(resolve,reject){
+    var stat=function(root){
+      var files=0,bytes=0,symlinks=0;
+      var walk=function(dir,depth){
+        if(depth>64)throw new Error("目录嵌套过深，已停止迁移");
+        var names=fsMod.readdirSync(dir);
+        for(var i=0;i<names.length;i++){
+          var p=pathMod.join(dir,names[i]);
+          var st=fsMod.lstatSync(p);
+          if(st.isSymbolicLink()){symlinks++;continue;}
+          if(st.isDirectory())walk(p,depth+1);
+          else{files++;bytes+=st.size}
+        }
+      };
+      walk(root,0);
+      return{files:files,bytes:bytes,symlinks:symlinks};
+    };
+    var copyTree=function(src,dst,depth,cb){
+      if(depth>64)return cb(new Error("目录嵌套过深，已停止迁移"));
+      fsMod.mkdir(dst,{recursive:true},function(eMk){
+        if(eMk)return cb(eMk);
+        fsMod.readdir(src,function(eRd,names){
+          if(eRd)return cb(eRd);
+          if(!names.length)return cb(null);
+          var pending=names.length,fail=null;
+          var done=function(e){if(e&&!fail)fail=e;if(--pending===0)cb(fail)};
+          names.forEach(function(nm){
+            var sp=pathMod.join(src,nm),dp=pathMod.join(dst,nm);
+            fsMod.lstat(sp,function(eL,st){
+              if(eL)return done(eL);
+              if(st.isSymbolicLink())return done(null); /* reported as skipped */
+              if(st.isDirectory())return copyTree(sp,dp,depth+1,done);
+              fsMod.copyFile(sp,dp,function(eC){
+                if(eC)return done(eC);
+                try{fsMod.utimes(dp,st.atime,st.mtime,function(){done(null)})}
+                catch(eU){done(null)}
+              });
+            });
+          });
+        });
+      });
+    };
+    var exists=false;
+    try{exists=fsMod.existsSync(target)}catch(eEx){exists=false}
+    var nonEmpty=false;
+    if(exists){
+      try{
+        var stT=fsMod.lstatSync(target);
+        nonEmpty=!stT.isDirectory()||stT.isSymbolicLink()||fsMod.readdirSync(target).length>0;
+      }catch(eNe){nonEmpty=true}
+      if(nonEmpty)return reject(new Error("目标目录非空"));
+    }
+    var plan=__ohsidianMigrationPlan(target,exists,false,pathMod,Date.now());
+    if(!plan||!plan.ok)return reject(new Error(plan&&plan.reason||"迁移计划失败"));
+    var moved=[];
+    var removeStaging=function(){
+      try{fsMod.rmSync(plan.staging,{recursive:true,force:true})}catch(eRs){}
+    };
+    var fail=function(e){
+      removeStaging();
+      for(var i=0;i<moved.length;i++){
+        try{fsMod.rmSync(pathMod.join(plan.target,moved[i]),{recursive:true,force:true})}catch(eRm){}
+      }
+      if(plan.mode==="rename"){
+        try{
+          var stNow=fsMod.lstatSync(plan.target);
+          if(stNow.isDirectory()&&fsMod.readdirSync(plan.target).length===0)fsMod.rmdirSync(plan.target);
+        }catch(eRt){}
+      }
+      reject(e instanceof Error?e:new Error(String(e)));
+    };
+    try{
+      fsMod.mkdirSync(plan.parent,{recursive:true});
+      removeStaging();
+      fsMod.mkdirSync(plan.staging,{recursive:true});
+    }catch(eMkDir){return reject(eMkDir)}
+    var moveChildren=function(){
+      var names=fsMod.readdirSync(plan.staging);
+      for(var i=0;i<names.length;i++){
+        fsMod.renameSync(pathMod.join(plan.staging,names[i]),pathMod.join(plan.target,names[i]));
+        moved.push(names[i]);
+      }
+      try{fsMod.rmdirSync(plan.staging)}catch(eRd){}
+    };
+    copyTree(srcDir,plan.staging,0,function(errCopy){
+      if(errCopy)return fail(errCopy);
+      var srcStats,dstStats;
+      try{srcStats=stat(srcDir);dstStats=stat(plan.staging)}
+      catch(eSt){return fail(eSt)}
+      if(srcStats.files!==dstStats.files||srcStats.bytes!==dstStats.bytes){
+        return fail(new Error("复制校验失败：源 "+srcStats.files+" 个文件/"+srcStats.bytes+
+          " 字节，目标 "+dstStats.files+" 个/"+dstStats.bytes+" 字节"));
+      }
+      try{
+        if(plan.mode==="rename"){
+          try{
+            fsMod.renameSync(plan.staging,plan.target);
+          }catch(eRen){
+            /* Same parent directory, so this normally cannot fail; fall back to
+               moving the children into a created target. */
+            fsMod.mkdirSync(plan.target,{recursive:true});
+            moveChildren();
+          }
+        }else{
+          moveChildren();
+        }
+      }catch(ePub){return fail(ePub)}
+      resolve({mode:plan.mode,copied:srcStats.files,skipped:srcStats.symlinks,
+        files:srcStats.files,bytes:srcStats.bytes});
+    });
+  });
+}
+/* OH-SAFETY-END */
 /* Migrate the current vault into a user-visible folder: HarmonyOS sandboxes
    app files, so a vault inside userData (the quick-start default) and its
    .trash can never be reached from 文件管理 or a PC. There is no API to
@@ -4055,10 +4330,12 @@ function migrateVaultToVisibleFolder(){
     var remote=require("@electron/remote");
     if(!remote||!remote.dialog){try{new Notice("OHSidian: 无法调起文件夹选择器")}catch(e){}return}
     var fsMod=require("fs"),pathMod=require("path");
-    /* Collect the save() promises instead of firing and forgetting: save() is
-       async, and migration used to start copying a fixed 300 ms later, so a big
-       file that was still being written was copied half-done into the target
-       (audit NF-006 / O-13). */
+    /* OHS-001 (source audit 2026-12-13): collect the save() promises AND their
+       failures. The old code mapped every rejection to a resolved promise and
+       ran a hard 3 s escape timer that started the copy regardless, so a failed
+       or still-writing editor produced a half-written target vault. The barrier
+       now ABORTS the migration instead (see __ohsidianSaveBarrier), which is
+       also why the comment above can promise "copy what was saved". */
     var flushEditors=function(){
       var pending=[];
       try{
@@ -4076,25 +4353,27 @@ function migrateVaultToVisibleFolder(){
                 return;
               }
               if(leaf&&leaf.view&&typeof leaf.view.save==="function"){
-                var r=leaf.view.save();
-                if(r&&typeof r.then==="function")pending.push(r.then(function(){},function(){}));
+                /* A synchronous throw must reject, not vanish (OHS-004 class
+                   of bug: a swallowed save looked like success). */
+                pending.push(__ohsidianCallOrReject(function(){return leaf.view.save()},
+                  "编辑器保存"));
               }
-            }catch(eS){}
+            }catch(eS){
+              pending.push(Promise.reject(eS instanceof Error?eS:new Error(String(eS))));
+            }
           });
         }
       }catch(e){}
-      if(!pending.length)return Promise.resolve();
-      return Promise.all(pending);
+      return pending;
     };
-    /* Run cb once every flush finished or after a hard 3 s ceiling (a wedged
-       plugin save must not block the migration dialog forever). */
+    /* Run cb(null) only when every editor save really finished. cb(err) means
+       the caller must ABORT: a rejected save or a save that stayed pending for
+       3 s is a hard failure, never a reason to copy anyway. */
     var flushThen=function(cb){
-      var done=false,go=function(){if(done)return;done=true;try{cb()}catch(e){}};
       var p;
-      try{p=flushEditors()}catch(e){p=null}
-      if(!p||typeof p.then!=="function"){go();return}
-      p.then(go,go);
-      setTimeout(go,3000);
+      try{p=flushEditors()}catch(e){p=[Promise.reject(e instanceof Error?e:new Error(String(e)))]}
+      __ohsidianSaveBarrier(p,3000).then(function(){try{cb(null)}catch(eCb){}},
+        function(err){try{cb(err instanceof Error?err:new Error(String(err)))}catch(eCb2){}});
     };
     var dirNonEmpty=function(p){
       try{
@@ -4105,89 +4384,32 @@ function migrateVaultToVisibleFolder(){
         return fsMod.readdirSync(p).length>0;
       }catch(e){return true}   /* unknown -> treat as non-empty (never overwrite) */
     };
-    var safeCopyDir=function(s,d,cb){
-      var copied=0,failed=0,skipped=0;
-      var finished=false;
-      var finish=function(err){
-        if(finished)return;
-        finished=true;
-        cb(err,{copied:copied,failed:failed,skipped:skipped});
-      };
-      var walk=function(ss,dd,depth,doneDir){
-        if(depth>64)return doneDir(new Error("目录嵌套过深，已停止迁移"));
-        fsMod.mkdir(dd,{recursive:!0},function(eMk){
-          if(eMk)return doneDir(eMk);
-          fsMod.readdir(ss,function(err,items){
-            if(err)return doneDir(err);
-            /* Empty directory: only this branch's parent completion fires -
-               the old code called the GLOBAL callback here, which made the
-               migration report "done" (and open the vault) after the first
-               empty directory while the rest of the tree was still copying. */
-            if(!items.length)return doneDir(null);
-            var pending=items.length,fail=null;
-            var done=function(e2){
-              if(e2){fail=fail||e2;failed++}
-              if(--pending===0)doneDir(fail);
-            };
-            items.forEach(function(nm){
-              var sp=pathMod.join(ss,nm),dp=pathMod.join(dd,nm);
-              fsMod.lstat(sp,function(err2,st){
-                if(err2)return done(err2);
-                if(st.isSymbolicLink()){skipped++;return done(null)}
-                if(st.isDirectory()){walk(sp,dp,depth+1,done)}
-                else{
-                  fsMod.copyFile(sp,dp,function(e3){
-                    if(e3)return done(e3);
-                    copied++;
-                    try{
-                      fsMod.utimes(dp,st.atime,st.mtime,function(){done(null)});
-                    }catch(eU){done(null)}
-                  });
-                }
-              });
-            });
-          });
-        });
-      };
-      walk(s,d,0,finish);
-    };
     var startMigration=function(target){
       var srcDir;
       try{srcDir=v.adapter.getFullPath("/")}catch(e){}
       if(!srcDir){try{new Notice("OHSidian: 无法定位仓库根目录")}catch(e){}return}
       var norm=function(p){try{return pathMod.resolve(p)}catch(e){return p}};
       var srcNorm=norm(srcDir),dstNorm=norm(target);
-      if(dstNorm===srcNorm||dstNorm.indexOf(srcNorm+pathMod.sep)===0){
+      if(__ohsidianTargetInsideSource(srcNorm,dstNorm,pathMod)){
         try{new Notice("OHSidian: 目标目录在当前仓库内,请选择仓库以外的位置")}catch(e){}return;
       }
-      var targetExisted=false;
-      try{targetExisted=fsMod.existsSync(target)}catch(e){}
-      /* Never merge into a non-empty directory: copyFile overwrites silently
-         and a repeated migration would roll the copy back to the old content. */
+      /* Never merge into a non-empty directory: the copy would overwrite
+         silently and a repeated migration would roll the copy back. */
       if(dirNonEmpty(target)){
         try{new Notice("OHSidian: 目标目录非空，请选择空目录或新建目录（已取消，未写入任何文件）")}catch(e){}return;
       }
       globalThis.__ohsidianMigrating=true;
-      var opened=false;
       try{new Notice("OHSidian: 开始迁移仓库到 "+target)}catch(e){}
-      safeCopyDir(srcDir,target,function(err,stats){
+      /* OHS-005: __ohsidianMigrateTree stages the copy in a sibling directory,
+         verifies file count + total bytes, and only then publishes it into the
+         target. A failure (or a mismatch) leaves NEITHER a half-copied target
+         NOR an unusable non-empty directory behind. */
+      __ohsidianMigrateTree(srcDir,target,fsMod,pathMod).then(function(stats){
         globalThis.__ohsidianMigrating=false;
-        if(err){
-          /* Only remove a target this run created, and only if the vault was
-             never opened: after sendSync("vault-open") the directory is the
-             live vault (Obsidian writes .obsidian into it), so a late error
-             must never rm -rf it. */
-          if(!targetExisted&&!opened){try{fsMod.rmSync(target,{recursive:true,force:true})}catch(eR){}
-            try{new Notice("OHSidian: 迁移失败 "+err.message+"（已清理未完成的副本）")}catch(e){}
-          }else{
-            try{new Notice("OHSidian: 迁移失败 "+err.message+"（目标目录内可能残留部分副本，请检查后删除）")}catch(e){}
-          }
-          return;
-        }
         var n=(stats&&typeof stats.copied==="number")?stats.copied:0;
         var sk=(stats&&typeof stats.skipped==="number")?stats.skipped:0;
-        opened=true;
-        try{new Notice("OHSidian: 已复制 "+n+" 个文件到 "+target+"（跳过软链接 "+sk+" 个），正在打开新仓库…")}catch(e){}
+        try{new Notice("OHSidian: 已复制 "+n+" 个文件到 "+target+"（跳过软链接 "+sk+
+          " 个，已校验文件数与总字节），正在打开新仓库…")}catch(e){}
         try{
           /* Same dead handle as the console bridge: @electron/remote has no
              ipcRenderer (audit 2026-11-22, P1 follow-up), so the last step of
@@ -4198,6 +4420,10 @@ function migrateVaultToVisibleFolder(){
           var r=vaultIpc.sendSync("vault-open",target,!1);
           if(r!==!0){try{new Notice("OHSidian: 打开新仓库返回 "+r)}catch(e){}}
         }catch(e){try{new Notice("OHSidian: 打开新仓库失败 "+e.message)}catch(e2){}}
+      },function(err){
+        globalThis.__ohsidianMigrating=false;
+        try{new Notice("OHSidian: 迁移失败 "+(err&&err.message||err)+
+          "（未保留半成品副本，源仓库未改动；目标目录保持迁移前的状态）")}catch(e){}
       });
     };
     var pickMigration=function(){
@@ -4208,7 +4434,14 @@ function migrateVaultToVisibleFolder(){
         try{
           if(!res||!res.filePaths||!res.filePaths.length)return;
           var target=res.filePaths[0];
-          flushThen(function(){startMigration(target)});
+          flushThen(function(err){
+            if(err){
+              try{new Notice("OHSidian: 迁移已取消 —— 编辑器保存未完成（"+err.message+
+                "）。未复制任何文件，请稍后重试。",8000)}catch(eN){}
+              return;
+            }
+            startMigration(target);
+          });
         }catch(e){try{new Notice("OHSidian: 迁移失败 "+e.message)}catch(e2){}}
       },function(){/* canceled by user */});
     };
@@ -4229,7 +4462,14 @@ function migrateVaultToVisibleFolder(){
         dest=pathMod.join(docsDir,"OHSidian",name+" ("+i+")");
       }
       try{new Notice("OHSidian: 当前仓库在应用沙箱内,卸载会丢数据。开始迁移到 "+dest+" …")}catch(e){}
-      flushThen(function(){startMigration(dest)});
+      flushThen(function(err){
+        if(err){
+          try{new Notice("OHSidian: 迁移已取消 —— 编辑器保存未完成（"+err.message+
+            "）。未复制任何文件，请稍后重试。",8000)}catch(eN){}
+          return;
+        }
+        startMigration(dest);
+      });
     }else{
       pickMigration();
     }
@@ -5035,6 +5275,15 @@ function ohsidianSettingsRows(root){
         var ok=ohsidianWriteUiPrefs(prefs);
         try{new Notice("OHSidian: 嵌入网页字体跟随 → "+(on?"开":"关")+(ok?"（重开该网页生效）":"（写入失败）"),5000)}catch(e){}
       });
+    /* OHS-006 (source audit 2026-12-13): the kernel's secretStorage falls back
+       to PLAINTEXT because this engine ships no safeStorage implementation. The
+       kernel already warns when a plugin stores a secret; this read-only row
+       states the same fact where users look for settings, so "应用沙箱保护"
+       can never be mistaken for "密钥已加密". There is deliberately no toggle:
+       an encrypted implementation does not exist yet (tracked as security
+       debt in docs/SECURITY.md). */
+    itemEl(basic,"插件密钥存储（明文）",
+      "引擎没有系统密钥库，插件 Token / API Key 由内核明文保存在应用数据目录；应用沙箱不等同于加密存储。详见 docs/SECURITY.md。",false);
     /* Audit 2026-12: native <select>/color popups are replaced by an
        Obsidian-styled .menu layer (see the interceptor above). This switch is
        the hand-revert: turning it off restores the engine popup instantly. */
@@ -6355,7 +6604,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="241";
+var OHSIDIAN_PATCH_REV="242";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

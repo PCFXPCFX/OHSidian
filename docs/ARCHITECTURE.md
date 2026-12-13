@@ -222,3 +222,17 @@ OHsidian/
 |------|------|------|
 | `@ohos/hypium` | ^1.0.6 | HarmonyOS 测试框架 |
 | `@ohos/hvigor-ohos-plugin` | — | Hvigor 构建插件 |
+
+## 分支差异（rebase/electron-oh40 与 main）
+
+本分支是 v40 引擎重写，部分 main 分支的优化/修复尚未移植。`scripts/branch-scope.json` 登记这些缺口，发布门禁 `verify-release.cjs` 按「声明 + 本文锚点」把它们降级为 WARN
+（删除声明或本节文字，门禁立即变红）；移植完成后同提交删除对应条目。
+
+- **rebase 分支未移植 S-04（表面就绪事件门）**：main 用 `utils/SurfaceReady.ets`
+  的「两帧同尺寸 / 一帧一读」事件化门替代固定轮询下限；v40 壳没有该工具类，启动就绪
+  由 `WebWindowNode.onSurfaceChanged` 上报、引擎自管首帧。移植前需先真机确认 v40
+  首帧时序是否存在空白/闪烁。
+- **Issue #2 输入法候选段记账**（W 类）：main 的 IMFAdapter 记账未移植，v40 桥面的
+  `DeleteBackCallback` 语义待真机复测；详见 [IME-BRIDGE](IME-BRIDGE.md) §0。
+- 已在当前分支以改名/替代实现存在的门禁项（W-01/W-02/S-01/S-03/S-05）由
+  `verify-release.cjs` 按本分支的真实函数名断言，不再按 main 的命名断言。

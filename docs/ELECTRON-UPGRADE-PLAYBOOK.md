@@ -102,7 +102,20 @@ node .dsh-tmp/electron-ohos/replace-engine.cjs <解包目录>   # 若脚本缺�
 ```powershell
 # so 体积应与新包一致（个体积差 1 字节都说明拿错文件）
 Get-ChildItem electron/libs/arm64-v8a | Select-Object Name,Length
+
+# 原生库清单门禁：manifest 必须与新二进制同一提交更新（审计 OHS-003）
+node scripts/verify-native-libs.cjs
+node scripts/check-version-drift.cjs
 ```
+
+替换 `electron/libs/arm64-v8a/*` 时，**同一个提交**必须更新：
+
+1. `scripts/native-libs-manifest.json`：文件清单 + size + sha256（sha256 即 LFS oid），
+   以及 `baseline` 里的 Electron / Chromium / Node 版本；
+2. `docs/ENGINE-NOTES.md` §1：基座版本、每只 `.so` 的 size 与 sha256 前 8 位、`渲染补丁` rev；
+3. `docs/RELEASE.md`：原生库数量与门禁说明。
+
+`check-version-drift.cjs` 会四处交叉核对；漏改任何一处，发布门禁直接失败（不是警告）。
 
 ---
 

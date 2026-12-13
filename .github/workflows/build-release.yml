@@ -120,6 +120,22 @@ jobs:
       - name: Install scripts dependencies
         run: npm ci --prefix scripts
 
+      # Docs + version/revision/native-manifest consistency. These are cheap and
+      # protect against the 2026-12-13 source-audit finding OHS-003 / §3.3: the
+      # engine floor moved to v40 (three libraries) while the gate and the docs
+      # still described the old five-library base.
+      - name: Verify docs links and version drift
+        run: |
+          node scripts/check-docs.cjs
+          node scripts/check-version-drift.cjs
+
+      # Behavioural gate for the file-safety helpers (trash symlink confinement,
+      # migration save barrier, migration staging/cleanup). It runs the exact
+      # OH-SAFETY block out of scripts/patches/touch-mode.js in Node with a real
+      # temporary directory tree - string markers alone cannot prove behaviour.
+      - name: Verify file-safety behaviour (audit OHS-001/002/004/005)
+        run: node scripts/verify-safety.cjs
+
       # Native engine libraries are git-LFS objects. A checkout that skipped
       # `git lfs pull` leaves 132-byte pointer files behind and hvigor packs them
       # as the engine -> the app crashes on launch, and no asar gate can see it.
