@@ -67,7 +67,7 @@ setInterval(function(){
     var p=__ohApp.getPath("userData")+"/ohsidian-protocol.json";
     var fsMod=require("fs");
     if(!fsMod.existsSync(p))return;
-    var cfg=JSON.parse(fsMod.readFileSync(p,"utf8"));
+    var cfg=JSON.parse(fsMod.readFileSync(p,"utf8").replace(/^\uFEFF/,""));
     if(!cfg)return;
     var items=cfg.items||[];
     /* Dispatch cursor lives in a SEPARATE file: this loop used to write
@@ -133,7 +133,7 @@ var __ohDvRegister=function(){
     var __ohDvUserData=__ohDvApp.getPath("userData");
     var __ohDvResolve=function(){
       try{
-        var cfg=JSON.parse(__ohDvFs.readFileSync(__ohDvPathMod.join(__ohDvUserData,"ohsidian-mode.json"),"utf8"));
+var cfg=JSON.parse(__ohDvFs.readFileSync(__ohDvPathMod.join(__ohDvUserData,"ohsidian-mode.json"),"utf8").replace(/^\uFEFF/,""));
         if(cfg&&cfg.documentsDirGranted===false)return null;
         var docs=cfg&&cfg.documentsDir;
         if(typeof docs==="string"&&docs.length>0){
@@ -208,7 +208,7 @@ var __cbResolve=function(){
     var ud=__cbEl.app.getPath("userData");
     var docs=null;
     try{
-      var cfg=JSON.parse(__cbFs.readFileSync(__cbPath.join(ud,"ohsidian-mode.json"),"utf8"));
+var cfg=JSON.parse(__cbFs.readFileSync(__cbPath.join(ud,"ohsidian-mode.json"),"utf8").replace(/^\uFEFF/,""));
       if(cfg&&typeof cfg.documentsDir==="string"&&cfg.documentsDir&&cfg.documentsDirGranted!==false)docs=cfg.documentsDir;
     }catch(e0){}
     var base=docs?__cbPath.join(docs,"OHSidian"):ud;
@@ -258,7 +258,7 @@ var __ohTrashPurgeOnce=function(){try{
   var ud=el.app.getPath("userData");
   var roots=[];
   try{
-    var cfg=JSON.parse(fsMod.readFileSync(pathMod.join(ud,"ohsidian-mode.json"),"utf8"));
+var cfg=JSON.parse(fsMod.readFileSync(pathMod.join(ud,"ohsidian-mode.json"),"utf8").replace(/^\uFEFF/,""));
     var docs=cfg&&typeof cfg.documentsDir==="string"&&cfg.documentsDir&&cfg.documentsDirGranted!==false?cfg.documentsDir:"";
     if(docs)roots.push(pathMod.join(docs,"OHSidianTrash"));
   }catch(e){}
@@ -351,7 +351,7 @@ var __vrEl=require("electron"),__vrFs=require("fs"),__vrPath=require("path");
 var __vrTouch=function(){
   try{
     var ud=__vrEl.app.getPath("userData");
-    var cfg=JSON.parse(__vrFs.readFileSync(__vrPath.join(ud,"ohsidian-mode.json"),"utf8"));
+var cfg=JSON.parse(__vrFs.readFileSync(__vrPath.join(ud,"ohsidian-mode.json"),"utf8").replace(/^\uFEFF/,""));
     return !!(cfg&&cfg.systemMode==="touch");
   }catch(e){return false}
 };
@@ -803,7 +803,7 @@ try{
   var __ohThemeRead=function(){
     try{
       var dir=__ohThemeElectron.app.getPath("userData");
-      var raw=__ohThemeFs.readFileSync(__ohThemePath.join(dir,"ohsidian-mode.json"),"utf8");
+var raw=__ohThemeFs.readFileSync(__ohThemePath.join(dir,"ohsidian-mode.json"),"utf8").replace(/^\uFEFF/,"");
       var cfg=JSON.parse(raw);
       var want=(cfg&&cfg.colorScheme)||"system";
       if(want!=="dark"&&want!=="light"&&want!=="system")want="system";

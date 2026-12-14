@@ -174,7 +174,7 @@ function readMode(){
     var dir=dataDir();if(!dir)return null;
     var txt=require("fs").readFileSync(dir+MODE_FILE,"utf8");
     modeTextCache=txt;
-    try{modeCfgCache=JSON.parse(txt)}catch(eM){modeCfgCache=null}
+    try{modeCfgCache=JSON.parse(txt.replace(/^\uFEFF/,""))}catch(eM){modeCfgCache=null}
     modeCacheValid=true;
     return modeCfgCache;
   }catch(e){return null}
@@ -193,7 +193,7 @@ function readFonts(){
     var txt=require("fs").readFileSync(dir+FONTS_FILE,"utf8");
     if(txt===fontsTextCache)return fontsCfgCache;
     fontsTextCache=txt;
-    try{fontsCfgCache=JSON.parse(txt)}catch(eF){fontsCfgCache=null}
+    try{fontsCfgCache=JSON.parse(txt.replace(/^\uFEFF/,""))}catch(eF){fontsCfgCache=null}
     return fontsCfgCache;
   }catch(e){fontsStatMtimeMs=-1;fontsStatSize=-1;return null}
 }
@@ -396,6 +396,10 @@ function documentsDirPath(cfg){
    session, then the main window's legacy top-level fields (pre-B2 shape,
    still mirrored by the main window). Returns null when nothing matches
    (callers fall back to the legacy fields). */
+/* OH-WINDOW-ID-BEGIN: identity/geometry/layout resolution. verify-window-machine
+   slices this block (plus OH-WINDOW) and runs it with stubbed window/document,
+   so the identity rules tested and shipped are one copy. Keep it top-level side
+   effect free (only reads window/document/readMode inside functions). */
 function resolveGeometry(cfg){
   try{
     var wins=cfg&&cfg.windows;
@@ -482,8 +486,12 @@ function focusedEntry(cfg){
        Desktop/PC mode keeps the document.hasFocus() guard because several
        windows are visible at once and a background window must not adopt the
        focused window's geometry. */
-    var touch=false;
-    try{touch=resolveWant(cfg)===true}catch(e0){}
+    /* Round-21: do NOT call resolveWant here. resolveWant -> resolveSystemMode
+       -> resolveGeometry -> focusedEntry recursed ~1.6k-2.9k frames on a size
+       miss (RangeError swallowed by the catches below, 10-64ms per call and a
+       result that depended on where the stack overflow landed). The touch hint
+       needs no geometry. */
+    var touch=ohsidianTouchHint(cfg);
     if(!touch&&!(document.hasFocus&&document.hasFocus()))return null;
     var wins=cfg&&cfg.windows;
     if(!wins||typeof wins!=="object")return null;
@@ -523,51 +531,79 @@ function resolveKeyboardEntry(cfg){
 }
 function resolveWant(cfg){
   if(!cfg)return null;
-  return ohsidianWantFrom(cfg.override||"auto",resolveSystemMode(cfg));
+  var o=cfg.override||"auto";
+  /* Explicit intent must not resolve geometry: before Round-21 this path ran
+     resolveSystemMode for every override and inherited the recursion below. */
+  if(o==="touch")return true;
+  if(o==="desktop")return false;
+  if(o==="auto"){
+    var m=resolveSystemMode(cfg);
+    /* 'ambiguous': a background window whose own entry cannot be told apart
+       from a sibling's. Keep the layout it already renders instead of adopting
+       the focused window's (or the primary's) mode. */
+    if(m==="ambiguous")return null;
+    return ohsidianWantFrom("auto",m);
+  }
+  return null;
+}
+/* Round-21: the identity source for the D-6 push signal. The old version
+   resolved the geometry and echoed whatever entry it got; with a size-gate miss
+   (device: outer 1140x724 / 1467x929 vs published 1244x818) that was the
+   FOCUSED sibling's entry, so a background renderer echoed another window's
+   pushId/seq and its report was learned as that window's. Now the resolved
+   entry must pass ohsidianOwnEntryTrusted(); otherwise no identity is echoed
+   and ArkTS refuses the anonymous report (safe degradation, no wrong learning). */
+function ohsidianOwnWindowId(){
+  try{
+    var cfg=readMode();
+    var g=resolveGeometry(cfg);
+    if(!g||typeof g.xcomponentId!=="string"||!g.xcomponentId)return "";
+    if(!ohsidianOwnEntryTrusted(cfg,g,documentHasFocusSafe(),
+      window.outerWidth||0,window.outerHeight||0))return "";
+    return g.xcomponentId;
+  }catch(e){
+  }
+  return "";
 }
 /* Audit A-01 (2026-12-13 new-commit audit): the layout mode is a PER-WINDOW
-   fact, but ohsidian-mode.json is one shared file. ArkTS now publishes
-   systemMode inside each windows[id] entry and only the PRIMARY window writes
-   the shared top-level systemMode. Resolve THIS renderer's own entry the same
-   way geometry/insets/decor/keyboard already do (resolveGeometry: size match,
-   then cfg.focusedWindow), and only fall back to the shared field. Without
-   this, opening a popout in touch fullscreen flipped the main window into the
-   desktop layout ~2s later (the popout published systemMode='desktop'). */
+   fact, but ohsidian-mode.json is one shared file. ArkTS publishes systemMode
+   inside each windows[id] entry and only the PRIMARY window writes the shared
+   top-level systemMode. Resolve THIS renderer's own entry the same way
+   geometry/insets/decor/keyboard already do (resolveGeometry: size match, then
+   cfg.focusedWindow), and only fall back to the shared field when it is safe.
+   Audit B-02 (Round-20) added the same-size guard; Round-21 extends it to the
+   size-gate miss that resolveGeometry answers through focusedEntry, and returns
+   'ambiguous' instead of the primary's shared mode so a background popout is
+   never flipped into the primary's layout. */
 function resolveSystemMode(cfg){
   try{
     var g=resolveGeometry(cfg);
+    var hasFocus=documentHasFocusSafe();
+    var ow=window.outerWidth||0,oh=window.outerHeight||0;
     if(g&&(g.systemMode==="touch"||g.systemMode==="desktop")){
-      /* Audit B-02: when several windows share this renderer's size,
-         resolveGeometry decides by cfg.focusedWindow - a BACKGROUND renderer
-         must not adopt the focused window's mode (that would flip it).
-         Fall back to the shared top-level mode instead. */
-      if(ohsidianSameSizeWindowCount(cfg)>1&&!documentHasFocusSafe())return cfg?cfg.systemMode:undefined;
+      if(!ohsidianOwnEntryTrusted(cfg,g,hasFocus,ow,oh))return "ambiguous";
       return g.systemMode;
     }
+    /* No usable entry: an unfocused window in a multi-window session has no
+       trustworthy source - keep its current layout. A single window keeps the
+       legacy shared-field fallback. */
+    if(cfg&&cfg.windows&&Object.keys(cfg.windows).length>1&&!hasFocus)return "ambiguous";
   }catch(eSM){}
   return cfg?cfg.systemMode:undefined;
 }
 function documentHasFocusSafe(){
   try{return !!document.hasFocus()}catch(e){return true}
 }
-/* Audit B-02: how many windows entries have the same outer size as this
-   renderer (+-2px, the same tolerance resolveGeometry uses). >1 means the size
-   match cannot identify this window by itself. */
-function ohsidianSameSizeWindowCount(cfg){
-  try{
-    var wins=cfg&&cfg.windows;
-    if(!wins||typeof wins!=="object")return 0;
-    var ow=window.outerWidth||0,oh=window.outerHeight||0;
-    if(!(ow>0&&oh>0))return 0;
-    var keys=Object.keys(wins),n=0;
-    for(var i=0;i<keys.length;i++){
-      var e=wins[keys[i]];
-      if(e&&typeof e==="object"&&e.w>0&&e.h>0&&
-        Math.abs(e.w-ow)<=2&&Math.abs(e.h-oh)<=2)n++;
-    }
-    return n;
-  }catch(e){return 0}
+/* Round-21: the "touch regime" hint focusedEntry needs, WITHOUT resolving
+   geometry. It mirrors the pre-A-01 auto rule: explicit override first, then
+   the shared systemMode (the primary window's mode). */
+function ohsidianTouchHint(cfg){
+  var o=(cfg&&cfg.override)||"auto";
+  if(o==="touch")return true;
+  if(o==="desktop")return false;
+  return !!(cfg&&cfg.systemMode==="touch");
 }
+/* OH-WINDOW-ID-END */
 /* The window runs layout fullscreen (official immersive pattern): the app
    background extends under the visible status bar / navigation indicator and
    the WEB CONTENT must avoid them. Obsidian hardcodes a simulated iPhone
@@ -1008,30 +1044,34 @@ function ohsidianPublishViewport(){
       next.mobile=!!(document.body&&document.body.classList&&document.body.classList.contains("is-mobile"));
       next.insetTop=parseFloat(cs.getPropertyValue("--safe-area-inset-top"))||0;
     }catch(eProbe){}
-    /* Spec v2.0 D-6: echo the push seq this renderer has seen. readPushSignal
-       is per-window; when the window cannot be resolved yet the field is absent
-       and ArkTS falls back to its timestamp gate. */
+    /* Spec v2.0 D-6 / Round-21: echo the causal identity of the push this
+       renderer has seen (id + per-stage nonce + seq). readPushSignal is
+       per-window; when this window's own entry cannot be trusted the fields are
+       absent and ArkTS refuses the anonymous report (safe: no wrong learning). */
     try{
       var ps=readPushSignal(ohsidianOwnWindowId());
       if(ps&&typeof ps.seq==="number"){
         next.pushSeq=ps.seq;
         if(typeof ps.key==="string")next.pushKey=ps.key;
         if(typeof ps.id==="string"&&ps.id)next.pushId=ps.id;
+        if(typeof ps.nonce==="string"&&ps.nonce)next.pushNonce=ps.nonce;
       }
     }catch(ePushSig){}
     var prev=null;
-    try{prev=JSON.parse(fs.readFileSync(p,"utf8"))}catch(e0){}
+    try{prev=JSON.parse(fs.readFileSync(p,"utf8").replace(/^\uFEFF/,""))}catch(e0){}
     if(prev&&prev.w===next.w&&prev.h===next.h&&Math.abs((prev.dpr||0)-next.dpr)<0.001&&
       prev.padTop===next.padTop&&prev.hdrY===next.hdrY&&prev.mobile===next.mobile&&
-      prev.pushSeq===next.pushSeq)return;
+      prev.pushSeq===next.pushSeq&&prev.pushId===next.pushId&&
+      prev.pushKey===next.pushKey&&prev.pushNonce===next.pushNonce)return;
     fs.writeFileSync(p,JSON.stringify(next));
   }catch(e){}
 }
 
 /* Spec v2.0 D-6: the push signal ArkTS writes for THIS window
-   (ohsidian-push-<xcomponentId>.json: seq/key/ts). The viewport report echoes
-   `pushSeq` so ArkTS calibration only learns from a report that has actually
-   seen the latest push (causal gate, replaces the time heuristic). */
+   (ohsidian-push-<xcomponentId>.json: id/nonce/seq/key/ts). The viewport report
+   echoes pushId/pushNonce/pushSeq so ArkTS calibration only learns from a
+   report that has seen this stage's latest push (Round-21 causal gate: no
+   timestamp fallback is left for reports that cannot prove it). */
 function readPushSignal(id){
   try{
     if(!id)return null;
@@ -1039,20 +1079,6 @@ function readPushSignal(id){
     var txt=require("fs").readFileSync(dir+"/ohsidian-push-"+id+".json","utf8");
     return JSON.parse(txt.replace(/^\uFEFF/,""));
   }catch(e){return null}
-}
-function ohsidianOwnWindowId(){
-  try{
-    var cfg=readMode();
-    var g=resolveGeometry(cfg);
-    if(!g||typeof g.xcomponentId!=="string"||!g.xcomponentId)return "";
-    /* Audit B-02: same-size siblings make the focus tiebreak pick the FOCUSED
-       window; a background renderer must then not echo an identity/seq at all
-       (ArkTS calibration falls back to its timestamp gate). */
-    if(ohsidianSameSizeWindowCount(cfg)>1&&!documentHasFocusSafe())return "";
-    return g.xcomponentId;
-  }catch(e){
-  }
-  return "";
 }
 function pollTick(){
   try{
@@ -1073,7 +1099,7 @@ function pollTick(){
            cfg poisoned readMode() for every consumer until the next focus
            event (round-4 audit §3.1, sandbox-reproduced). */
         modeTextCache=txt;
-        try{modeCfgCache=JSON.parse(txt)}catch(eM){modeCfgCache=null}
+        try{modeCfgCache=JSON.parse(txt.replace(/^\uFEFF/,""))}catch(eM){modeCfgCache=null}
         modeCacheValid=true;
         try{lastWant=syncFromSystem(lastWant)}catch(e){}
         /* Back gesture published by the @Entry pages (round 96). */
@@ -3194,17 +3220,6 @@ function applyMobile(on,reason){
     return true;
   }catch(e){return false}
 }
-/* Layout-flip merge window (state machine §九 / invariant I9): one window
-   action (resize / rotation / fold) can make ArkTS publish systemMode several
-   times in a row, and every applyMobile() ends in location.reload() - flipping
-   on the first tick turned ONE window move into several reloads. Only the
-   auto (跟随系统) path is merged: the poll arms/resets a 2000ms timer and
-   keeps the LATEST want; at expiry it applies at most once and no-ops if the
-   value flipped back meanwhile. The manual command path stays immediate and
-   cancels the pending window. `lastWant` is the last value we actually
-   RENDERED - it is only advanced when applyMobile() reports a real flip,
-   never on the tick that merely read a new value, otherwise the merge could
-   never converge. */
 /* Layout-flip merge (spec v2.0 D-5 / I2-9). One window action can make ArkTS
    publish systemMode several times in a row, and every applyMobile() ends in
    location.reload(). The old FIXED 2000ms window merged those publishes but
@@ -3213,13 +3228,13 @@ function applyMobile(on,reason){
    moving, with the old 2000ms kept as a hard ceiling for a wedged transition.
    The manual command path stays immediate and cancels any pending window.
    `lastWant` is the last value actually RENDERED - it is only advanced when
-   applyMobile() reports a real flip, never on a tick that merely read a value. */
+   applyMobile() reports a real flip, never on a tick that merely read a value.
+   Round-21: the B-04 500ms "return flip" window is removed. It could only act
+   inside the old page after the flip had already scheduled location.reload(),
+   and the new page starts with lastWant=null and applies immediately; the
+   measurement could not reduce the A->B->A reload count. The tradeoff is
+   documented honestly in WINDOW-BEHAVIOR §11 instead. */
 var ohsidianFlipStableMs=300;      /* pending target + geometry stable this long */
-/* Audit B-04: A->B->A oscillation - B may itself be a WMS intermediate state
-   that outlives the 200ms form hysteresis. A flip BACK to the value rendered
-   before the last applied flip gets a longer settle window, which absorbs most
-   of those double reloads without slowing the normal single flip. */
-var ohsidianFlipReturnStableMs=500;
 var ohsidianFlipCeilingMs=2000;    /* hard ceiling (the old fixed merge window) */
 var ohsidianFlipPollMs=100;
 var ohsidianFlipSettleTimer=null;
@@ -3227,8 +3242,6 @@ var ohsidianFlipPendingWant=null;
 var ohsidianFlipPendingSince=0;
 var ohsidianFlipGeom="";
 var ohsidianFlipGeomStableSince=0;
-var ohsidianFlipPrevRendered=null;  /* lastWant before the last APPLIED flip */
-var ohsidianFlipAppliedAt=0;
 function ohsidianFlipGeomNow(){
   return (window.innerWidth||0)+"x"+(window.innerHeight||0)+"@"+
     (Math.round(window.screenX||0))+","+(Math.round(window.screenY||0));
@@ -3249,12 +3262,7 @@ function ohsidianFlipSettleRun(){
   ohsidianFlipPendingWant=null;
   /* merged back to the rendered value: no reload, no Notice */
   if(target===null||target===lastWant)return;
-  var previous=lastWant;
-  if(applyMobile(target,"跟随系统")){
-    lastWant=target;
-    ohsidianFlipPrevRendered=previous;
-    ohsidianFlipAppliedAt=Date.now();
-  }
+  if(applyMobile(target,"跟随系统"))lastWant=target;
 }
 /* OH-WINDOW-BEGIN: pure window-decision helpers (no DOM, no timers, no I/O).
    scripts/verify-window-machine.cjs slices THIS block out and runs it in Node,
@@ -3272,6 +3280,46 @@ function ohsidianWantFrom(override,ownMode){
   if(override==="auto")return ownMode==="touch";
   return null;
 }
+/* Audit B-02 / Round-21: how many windows entries have the same outer size as
+   this renderer (+-2px, the same tolerance resolveGeometry uses). >1 means the
+   size match cannot identify this window by itself. Explicit outer size so the
+   gate tests this exact copy without a DOM. */
+function ohsidianSameSizeWindowCount(cfg,ow,oh){
+  try{
+    var wins=cfg&&cfg.windows;
+    if(!wins||typeof wins!=="object")return 0;
+    if(!(ow>0&&oh>0))return 0;
+    var keys=Object.keys(wins),n=0;
+    for(var i=0;i<keys.length;i++){
+      var e=wins[keys[i]];
+      if(e&&typeof e==="object"&&e.w>0&&e.h>0&&
+        Math.abs(e.w-ow)<=2&&Math.abs(e.h-oh)<=2)n++;
+    }
+    return n;
+  }catch(e){return 0}
+}
+/* Audit B-02 / Round-21: is the entry resolveGeometry returned really OURS?
+   Trusted when this renderer has focus, when it is the only entry, or when it is
+   the unique size match AND its size really matches ours. A focus tiebreak on
+   same-size siblings, or a focusedEntry fallback after a size-gate miss, is NOT
+   ours: the caller must treat the mode/identity as unknown. */
+function ohsidianOwnEntryTrusted(cfg,g,hasFocus,ow,oh){
+  try{
+    if(!g)return false;
+    if(hasFocus)return true;
+    var wins=cfg&&cfg.windows;
+    if(!wins||typeof wins!=="object")return false;
+    var keys=Object.keys(wins),valid=0;
+    for(var i=0;i<keys.length;i++){
+      var e=wins[keys[i]];
+      if(e&&typeof e==="object"&&e.w>0&&e.h>0)valid++;
+    }
+    if(valid<=1)return true;
+    if(ohsidianSameSizeWindowCount(cfg,ow,oh)>1)return false;
+    if(!(ow>0&&oh>0))return false;
+    return Math.abs((+g.w)-ow)<=2&&Math.abs((+g.h)-oh)<=2;
+  }catch(e){return false}
+}
 /* OH-WINDOW-END */
 function ohsidianFlipTick(){
   ohsidianFlipSettleTimer=null;
@@ -3284,10 +3332,8 @@ function ohsidianFlipTick(){
     ohsidianFlipGeomStableSince=now;
   }
   if(!ohsidianFlipGeomStableSince)ohsidianFlipGeomStableSince=now;
-  var returnFlip=(target===ohsidianFlipPrevRendered&&now-ohsidianFlipAppliedAt<3000);
-  var stableMs=returnFlip?ohsidianFlipReturnStableMs:ohsidianFlipStableMs;
   if(ohsidianFlipShouldApply(now,ohsidianFlipPendingSince,ohsidianFlipGeomStableSince,
-    stableMs,ohsidianFlipCeilingMs)){
+    ohsidianFlipStableMs,ohsidianFlipCeilingMs)){
     ohsidianFlipSettleRun();
     return;
   }
@@ -3298,8 +3344,12 @@ function ohsidianFlipSettleArm(want){
   ohsidianFlipPendingWant=want;
   if(!same){
     ohsidianFlipPendingSince=Date.now();
-    ohsidianFlipGeom="";
-    ohsidianFlipGeomStableSince=0;
+    /* Round-21: start the geometry clock at ARM time when the geometry is
+       already stable, so the documented "300ms" is the real minimum (the old
+       code reset it to "" and only started the clock on the first tick, i.e.
+       arm+400ms). A real geometry change still resets it in tick(). */
+    ohsidianFlipGeom=ohsidianFlipGeomNow();
+    ohsidianFlipGeomStableSince=ohsidianFlipPendingSince;
   }
   if(ohsidianFlipSettleTimer){try{clearTimeout(ohsidianFlipSettleTimer)}catch(e){}}
   ohsidianFlipSettleTimer=setTimeout(ohsidianFlipTick,ohsidianFlipPollMs);
@@ -3308,7 +3358,14 @@ function ohsidianFlipSettleArm(want){
 function syncFromSystem(curWant){
   var cfg=readMode();
   var want=resolveWant(cfg);
-  if(want===null)return curWant;
+  if(want===null){
+    /* Round-21 (self-audit): an ambiguous identity (or an unknown override)
+       must also cancel an armed flip. A target resolved before the ambiguity
+       would otherwise still fire after the settle timer and flip away from the
+       layout that "keep current on ambiguity" promised to preserve. */
+    ohsidianFlipSettleCancel();
+    return curWant;
+  }
   /* First read (startup): the initial layout is not a "flip" - apply now. */
   if(curWant===null){
     applyMobile(want,"跟随系统");
@@ -3457,7 +3514,7 @@ applySystemFonts();applyToolbarHitFix();applyPlatformClassFix();try{ohsidianPubl
 pollTick();
 /* Frame style can change WITHOUT a reload: Obsidian applies 窗口边框样式到 DOM
    immediately (frameDom created/removed), but ArkTS only knows what we publish.
-   A 5 s re-publish gives the native side the new value without a restart, and
+   A 1 s re-publish gives the native side the new value without a restart, and
    the writer only touches the file when the value actually changed. */
 try{setInterval(function(){try{ohsidianPublishFrameStyle()}catch(eFp){}},1000)}catch(eFp0){}
 /* The touch-mode drawer exposes the vault switcher as a <select> whose
@@ -5248,19 +5305,47 @@ function ohsidianUiPrefsPath(){
     return np.join(remote.app.getPath("userData"),"ohsidian-ui-prefs.json");
   }catch(e){return ""}
 }
+/* Round-21 (F10 self-audit): a present-but-unparseable ui-prefs file must not
+   be rewritten from {} - one BOM/malformed read used to wipe frameStyle,
+   hideSystemBar, keepSystemTitleButtons and the other settings. The flag is set
+   by every failed read and refused by every write until a clean read succeeds. */
+var __ohsidianUiPrefsCorrupt=false,__ohsidianUiPrefsCorruptLogged=false;
+function ohsidianUiPrefsReadFail(err){
+  __ohsidianUiPrefsCorrupt=true;
+  if(!__ohsidianUiPrefsCorruptLogged){
+    __ohsidianUiPrefsCorruptLogged=true;
+    try{console.warn("[OHSidian] ui-prefs unreadable; refusing to overwrite it (settings unchanged until the file is repaired):",
+      (err&&err.message)||err)}catch(eW){}
+  }
+  return {};
+}
 function ohsidianReadUiPrefs(){
   try{
     var p=ohsidianUiPrefsPath(),fs2=require("fs");
-    if(!p||!fs2.existsSync(p))return {};
+    if(!p||!fs2.existsSync(p)){
+      __ohsidianUiPrefsCorrupt=false;
+      __ohsidianUiPrefsCorruptLogged=false;
+      return {};
+    }
     var text=fs2.readFileSync(p,"utf8");
     /* A UTF-8 BOM makes JSON.parse throw, and the caller then rewrites the file
        from an empty object - wiping every other preference. Strip it. */
-    j=JSON.parse(String(text).replace(/^\uFEFF/,""));
-    return (j&&typeof j==="object")?j:{};
-  }catch(e){return {}}
+    var j=JSON.parse(String(text).replace(/^\uFEFF/,""));
+    if(!j||typeof j!=="object"||Array.isArray(j))return ohsidianUiPrefsReadFail("root is not an object");
+    __ohsidianUiPrefsCorrupt=false;
+    __ohsidianUiPrefsCorruptLogged=false;
+    return j;
+  }catch(e){return ohsidianUiPrefsReadFail(e)}
 }
 function ohsidianWriteUiPrefs(obj){
   try{
+    if(__ohsidianUiPrefsCorrupt){
+      if(!__ohsidianUiPrefsCorruptLogged){
+        __ohsidianUiPrefsCorruptLogged=true;
+        try{console.warn("[OHSidian] ui-prefs unreadable; write refused so the existing file is not wiped")}catch(eW){}
+      }
+      return false;
+    }
     var p=ohsidianUiPrefsPath();if(!p)return false;
     var fs2=require("fs");
     var tmp=p+".tmp-"+Date.now();
@@ -6195,9 +6280,12 @@ function ohsidianPublishFrameStyle(){
     var prefs=ohsidianReadUiPrefs();
     if(prefs.frameStyle!==st){
       prefs.frameStyle=st;
-      ohsidianWriteUiPrefs(prefs);
-      /* log transitions only: this runs from a 5 s poll too */
-      try{console.log("[OHSidian] frame style:",st)}catch(eL){}
+      /* Round-21: only claim/log the change when the write was accepted; a
+         corrupt prefs file makes WriteUiPrefs refuse (no 1s log spam). */
+      if(ohsidianWriteUiPrefs(prefs)){
+        /* log transitions only: this also runs from the 1 s poll */
+        try{console.log("[OHSidian] frame style:",st)}catch(eL){}
+      }
     }
     return st;
   }catch(e){return ""}
@@ -6798,7 +6886,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="245";
+var OHSIDIAN_PATCH_REV="246";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the
@@ -6914,12 +7002,20 @@ var install=function(app){
         var cfg=readMode()||{};
         var cur=cfg.override||"auto";
         var next=cur==="auto"?"touch":(cur==="touch"?"desktop":"auto");
-        var want=resolveWant({override:next,systemMode:resolveSystemMode(cfg)});
-        var label=next==="auto"?(("系统当前: "+(want?"触摸":"桌面"))):(next==="touch"?"始终触摸":"始终桌面");
+        /* Round-21: resolve the want from the REAL mode file (with the new
+           override applied) instead of a hand-built {override,systemMode} probe:
+           the probe bypassed the per-window entry and could resolve 'ambiguous'
+           into desktop. When auto cannot be resolved yet (ambiguous identity),
+           persist the choice and let the next mode-file change apply it. */
+        var probe={};
+        for(var pk in cfg)probe[pk]=cfg[pk];
+        probe.override=next;
+        var want=resolveWant(probe);
+        var label=next==="auto"?(want===null?"跟随系统(暂未判定)":("系统当前: "+(want?"触摸":"桌面"))):(next==="touch"?"始终触摸":"始终桌面");
         var saved=patchModeFile({override:next});
         try{new Notice("OHSidian 触屏模式 → "+label+(saved?"":"(写入失败,重启后失效)"))}catch(e){}
         /* Manual switch is immediate, never merged: drop any auto flip that
-           the 2000ms window still holds, or it could fire after the user has
+           the pending merge window still holds, or it could fire after the user has
            already chosen a layout and reload them into the wrong one. */
         if(want!==null){ohsidianFlipSettleCancel();lastWant=want;applyMobile(want,"手动切换")}
       }});

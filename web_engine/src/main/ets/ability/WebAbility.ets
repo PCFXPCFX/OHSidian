@@ -82,12 +82,20 @@ export class WebAbility extends WebBaseAbility {
   private static ohsidianFontsPublished: boolean = false;
   private static ohsidianBootPublishesDone: boolean = false;
   private static ohsidianConfigListenerRegistered: boolean = false;
+  // Round-21: one-shot process-level cleanups (stale push-signal files and
+  // stale windows[] entries left by a previous run). A primary STAGE REBUILD
+  // must not repeat them - live popout windows would lose their signal/entry.
+  private static ohsidianPushSwept: boolean = false;
+  private static ohsidianWindowEntriesPruned: boolean = false;
   private ohsidianFontRetries: number = 0;
   private ohsidianKnownFontCount: number = -1;
   private ohsidianManifestFontIsStub: boolean = false;
   private ohsidianPollLastW: number = -1;
   private ohsidianPollLastH: number = -1;
   private ohsidianPollTimer: number = -1;
+  // Round-21 (D-8): lightweight 1s ui-prefs watcher, independent of the status
+  // poll's 5s idle backoff (see ohsidianStartPrefsWatch).
+  private ohsidianPrefsTimer: number = -1;
   // Window-shape state (main 2.3.0 parity): the v40 shell lost the state
   // machine, so these fields back the equivalent predicates/reconcile here.
   private ohsidianWindow: window.Window | undefined = undefined;
@@ -139,9 +147,6 @@ export class WebAbility extends WebBaseAbility {
   // blind. Remembering the free tier itself makes an exact-tier match a signal.
   private ohsidianFreeDensity: number = 0;
   private ohsidianDensityTimer: number = -1;
-  // Round-8: ui-prefs mtime, so a renderer switch (隐藏系统状态栏 / 边框样式 / 系统
-  // 窗口按钮) is picked up within one poll tick instead of on the next launch.
-  private ohsidianPrefsMtime: number = -1;
   // Value key of the ui-prefs fields this class acts on (see checkUiPrefs).
   private ohsidianAppliedPrefsKey: string = '';
   // Audit M3: hold the poll at 250ms for 2s after a form flip so the
@@ -223,11 +228,15 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianLastPushedKey: string = '';
   private ohsidianLastPushedAt: number = 0;
   // Spec v2.0 D-6 / I2-14: causal calibration signal. Every viewport push writes
-  // {seq,key} to its OWN small file (single ArkTS writer, no mode-file churn);
-  // the renderer echoes the seq it has seen in ohsidian-viewport.json, and the
-  // calibration only learns from a report that has seen the LATEST push. The
-  // 400ms and ts gates remain fallbacks for an older renderer.
+  // {id,nonce,seq,key} to its OWN small file (single ArkTS writer, no mode-file
+  // churn); the renderer echoes id+nonce+seq in ohsidian-viewport.json, and the
+  // calibration only learns from a report that has seen this stage's LATEST
+  // push (Round-21: no timestamp fallback - an unproven report is not learned).
   private ohsidianPushSeq: number = 0;
+  // Round-21: per-stage nonce for the D-6 causal gate. Resets with the stage, so
+  // a report from a previous stage (or a sibling window, on the shared viewport
+  // file) cannot match even when its seq number coincides.
+  private ohsidianPushNonce: string = '';
   // Focus starts FALSE: a STARTUP_HIDE (background) window must not claim the
   // keyboard/geometry slot before the WMS reports it active.
   private ohsidianFocused: boolean = false;
@@ -565,12 +574,26 @@ export class WebAbility extends WebBaseAbility {
         // cannot announce the touch layout to a window that boots in 自由多窗.
         this.ohsidianWindowFormStable =
           this.ohsidianWindowFormWanted(data, this.ohsidianWindowStatusType(data));
+        // Round-21: this stage starts with a fresh push sequence. Drop this
+        // window's signal file from a previous stage/run before the renderer
+        // can echo its stale seq (this also covers the primary's own leftover,
+        // which the old sweep skipped as "own").
+        this.ohsidianRemovePushSignal();
         this.ohsidianShape.setPcMode(this.ohsidianPcMode());
         if (this.xcomponentId === ConfigData.DEFAULT_WINDOW_ID) {
           WindowShapeMachine.bind(this.ohsidianShape);
           // Audit B-06: a previous run may have crashed before destroying a
           // popout window; the primary window sweeps its stale push-signal files.
-          this.ohsidianSweepStalePushSignals();
+          // Round-21: both cleanups are ONCE PER PROCESS - a primary stage
+          // rebuild must not delete a live popout's signal/entry.
+          if (!WebAbility.ohsidianPushSwept) {
+            WebAbility.ohsidianPushSwept = true;
+            this.ohsidianSweepStalePushSignals();
+          }
+          if (!WebAbility.ohsidianWindowEntriesPruned) {
+            WebAbility.ohsidianWindowEntriesPruned = true;
+            this.ohsidianPruneStaleWindowEntries();
+          }
         }
         LogUtil.info(TAG, '[OHSidian] window shape machine (pre-load): ' + this.ohsidianShape.snapshot());
         this.ohsidianPublishSystemMode(data);
@@ -817,6 +840,10 @@ export class WebAbility extends WebBaseAbility {
       clearInterval(this.ohsidianPollTimer);
       this.ohsidianPollTimer = -1;
     }
+    if (this.ohsidianPrefsTimer >= 0) {
+      clearInterval(this.ohsidianPrefsTimer);
+      this.ohsidianPrefsTimer = -1;
+    }
     if (this.ohsidianReconcileTimer !== -1) {
       clearTimeout(this.ohsidianReconcileTimer);
       this.ohsidianReconcileTimer = -1;
@@ -866,18 +893,14 @@ export class WebAbility extends WebBaseAbility {
     this.ohsidianLastFormWindow = undefined;
     this.ohsidianLastPushedKey = '';
     this.ohsidianLastPushedAt = 0;
-    // Spec v2.0 D-6: a rebuilt stage starts a fresh push sequence. The stale
-    // signal file is harmless (the renderer re-echoes the next seq).
+    // Spec v2.0 D-6 / Round-21: a rebuilt stage starts a fresh push sequence and
+    // a fresh nonce. Remove this window's signal AND its windows[] / focus entry
+    // so destroyed popouts leave no phantom sibling for the size/identity match
+    // (crash leftovers are swept/pruned once by the primary at pre-load).
     this.ohsidianPushSeq = 0;
-    // Audit B-06: remove this window's push-signal file so destroyed popouts do
-    // not accumulate stale sidecars (crash leftovers are swept by the primary).
-    try {
-      const signalPath: string = this.ohsidianPushSignalPath();
-      if (fileIo.accessSync(signalPath)) {
-        fileIo.unlinkSync(signalPath);
-      }
-    } catch (signalRemoveException) {
-    }
+    this.ohsidianPushNonce = '';
+    this.ohsidianRemovePushSignal();
+    this.ohsidianRemoveWindowEntry();
     if (CheckEmptyUtils.isEmpty(this.xcomponentId)) {
       LogUtil.warn(TAG, 'onWindowStageDestroy component is not instantiated');
       return;
@@ -995,19 +1018,6 @@ export class WebAbility extends WebBaseAbility {
     return true;
   }
 
-  // OHSidian: with frameStyle=hidden/custom the web content owns the whole window
-  // and the renderer pads its own safe area; reporting the status-bar inset here
-  // made the page avoid the bar TWICE (Index padding + drawableRect offset), the
-  // reported "顶部避让过度". Native frame keeps the real inset.
-  private ohsidianUserDrawsFrame(): boolean {
-    const cfg = this.ohsidianReadPrefsJson();
-    if (cfg === undefined) {
-      return false;
-    }
-    const st: string = cfg["frameStyle"] as string;
-    return st === "hidden" || st === "custom";
-  }
-
   // Audit R-09: every reader of the renderer-written prefs file goes through
   // this ONE BOM-tolerant parse. The rev-240 fix only covered
   // ohsidianReadUiPrefs, so a BOM (PowerShell/user tooling writes one) still
@@ -1027,20 +1037,22 @@ export class WebAbility extends WebBaseAbility {
     }
   }
 
-  // Audit B-05 (new-commit audit rev244): ONE BOM-tolerant JSON read for every
-  // file this class parses (mode/protocol/keyboard/fonts/...). Several callers
-  // used to fall back to {} on a parse throw and then REWRITE the whole file,
-  // dropping the fields they did not own; a single BOM was enough to trigger it.
+  // Audit B-05 (new-commit audit rev244) + Round-21: ONE BOM-tolerant JSON read
+  // for the read-modify-write paths (keyboard/protocol/fonts/patch/remove).
+  // Missing file -> undefined (the caller may seed a new file). Present but
+  // unreadable/malformed -> THROW: the old helper returned undefined for both,
+  // so a malformed non-BOM file still made every caller overwrite the whole
+  // file with {}, dropping fields it did not own (B-05 auditor F11). Every
+  // caller is inside try/catch, so a throw aborts the write safely.
   private ohsidianReadJsonFile(filePath: string): Record<string, Object> | undefined {
-    try {
-      if (!fileIo.accessSync(filePath)) {
-        return undefined;
-      }
-      const cfg = JSON.parse(fileIo.readTextSync(filePath).replace(/^\uFEFF/, '')) as Record<string, Object>;
-      return cfg === null || cfg === undefined ? undefined : cfg;
-    } catch (readException) {
+    if (!fileIo.accessSync(filePath)) {
       return undefined;
     }
+    const cfg = JSON.parse(fileIo.readTextSync(filePath).replace(/^\uFEFF/, '')) as Record<string, Object>;
+    if (cfg === null || cfg === undefined) {
+      throw new Error('JSON root is null: ' + filePath);
+    }
+    return cfg;
   }
 
   // One JSON read per publish/apply instead of one per consumer: the frame
@@ -1062,19 +1074,34 @@ export class WebAbility extends WebBaseAbility {
     return this.context.getApplicationContext().filesDir + "/ohsidian-mode.json";
   }
 
-  // Spec v2.0 D-6: the last viewport push (seq/key/ts) for THIS window. Written
-  // by ArkTS only and read by the renderer, so its viewport report can carry the
-  // push seq it has actually seen. Per-window file: several abilities push their
-  // own viewport, and a shared file would make one window's seq look stale to
-  // the others (calibration would stop learning).
+  // Spec v2.0 D-6 / Round-21: the last viewport push (id/nonce/seq/key/ts) for
+  // THIS window. Written by ArkTS only and read by the renderer, so its viewport
+  // report can prove it has seen this stage's latest push. Per-window file:
+  // several abilities push their own viewport, and a shared file would make one
+  // window's seq look stale to the others.
   private ohsidianPushSignalPath(): string {
     return this.context.getApplicationContext().filesDir + "/ohsidian-push-" + this.xcomponentId + ".json";
   }
 
-  // Audit B-06: destroyed windows unlink their own push-signal file; a run that
-  // crashed before onWindowStageDestroy leaves one behind, so the PRIMARY window
-  // sweeps leftovers at boot. Only files shaped like our signal (prefix+suffix)
-  // are touched; unknown files in filesDir are left alone.
+  // Round-21: remove THIS window's signal file (every window at pre-load, and on
+  // onWindowStageDestroy). The old sweep skipped the primary's own file, so a
+  // crashed primary's stale signal survived into the next run and was echoed by
+  // a fresh renderer before the first push.
+  private ohsidianRemovePushSignal(): void {
+    try {
+      const signalPath: string = this.ohsidianPushSignalPath();
+      if (fileIo.accessSync(signalPath)) {
+        fileIo.unlinkSync(signalPath);
+      }
+    } catch (signalRemoveException) {
+      LogUtil.warn(TAG, 'push-signal remove failed: ' + JSON.stringify(signalRemoveException));
+    }
+  }
+
+  // Audit B-06 + Round-21: a crash can leave popout signal files behind; the
+  // PRIMARY window sweeps them ONCE PER PROCESS at pre-load (a stage rebuild
+  // must not delete a live popout's signal). Only files shaped like our signal
+  // (prefix + .json or .json.tmp) are touched; unknown files are left alone.
   private ohsidianSweepStalePushSignals(): void {
     try {
       if (this.xcomponentId !== ConfigData.DEFAULT_WINDOW_ID) {
@@ -1083,14 +1110,35 @@ export class WebAbility extends WebBaseAbility {
       const filesDir: string = this.context.getApplicationContext().filesDir;
       const own: string = this.ohsidianPushSignalPath();
       const names: Array<string> = fileIo.listFileSync(filesDir);
+      // Round-21: never sweep a signal that belongs to a LIVE ability proxy
+      // (restore ordering can create a popout before the primary's first
+      // pre-load). The id namespace is xcomponentId (BaseWindowAdapter).
+      const live: Array<string> = [];
+      const proxies = this.abilityManager?.getProxyList();
+      if (proxies !== undefined && proxies !== null) {
+        for (let i = 0; i < proxies.length; i++) {
+          live.push(proxies[i].getWindowId());
+        }
+      }
+      if (live.indexOf(this.xcomponentId) < 0) {
+        live.push(this.xcomponentId);
+      }
       let removed: number = 0;
       for (let i = 0; i < names.length; i++) {
         const name: string = names[i];
-        if (!name.startsWith('ohsidian-push-') || !name.endsWith('.json')) {
+        const isSignal: boolean = name.endsWith('.json');
+        const isTemp: boolean = name.endsWith('.json.tmp');
+        if (!name.startsWith('ohsidian-push-') || (!isSignal && !isTemp)) {
           continue;
         }
         const full: string = filesDir + '/' + name;
-        if (full === own) {
+        if (full === own || full === own + '.tmp') {
+          continue;
+        }
+        let idPart: string = name.substring('ohsidian-push-'.length);
+        idPart = isTemp ? idPart.substring(0, idPart.length - '.json.tmp'.length) :
+          idPart.substring(0, idPart.length - '.json'.length);
+        if (live.indexOf(idPart) >= 0) {
           continue;
         }
         try {
@@ -1107,16 +1155,129 @@ export class WebAbility extends WebBaseAbility {
     }
   }
 
+  // Round-21: a graceful close removes THIS window's mode-file entry and its
+  // focusedWindow marker. Before this, entries of long-dead windows stayed
+  // forever (device 2026-12-14: ONE live window, THREE windows[] entries), so
+  // the size match and the same-size count saw phantom siblings.
+  private ohsidianRemoveWindowEntry(): void {
+    try {
+      if (CheckEmptyUtils.isEmpty(this.xcomponentId)) {
+        return;
+      }
+      const filePath: string = this.ohsidianModePath();
+      const cfg = this.ohsidianReadJsonFile(filePath);
+      if (cfg === undefined) {
+        return;
+      }
+      let changed: boolean = false;
+      const winsRaw = cfg['windows'];
+      if (winsRaw !== undefined && winsRaw !== null) {
+        const wins = winsRaw as Record<string, Object>;
+        const keys: string[] = Object.keys(wins);
+        if (keys.indexOf(this.xcomponentId) >= 0) {
+          const kept: Record<string, Object> = {};
+          for (let i = 0; i < keys.length; i++) {
+            if (keys[i] !== this.xcomponentId) {
+              kept[keys[i]] = wins[keys[i]];
+            }
+          }
+          cfg['windows'] = kept;
+          changed = true;
+        }
+      }
+      if (cfg['focusedWindow'] === this.xcomponentId) {
+        cfg['focusedWindow'] = '';
+        changed = true;
+      }
+      if (changed) {
+        this.ohsidianWriteModeFile(filePath, cfg);
+      }
+    } catch (entryException) {
+      LogUtil.warn(TAG, 'remove window entry failed: ' + JSON.stringify(entryException));
+    }
+  }
+
+  // Round-21: at the PRIMARY's first pre-load of a process, drop windows[]
+  // entries that no live ability proxy owns, clear a focusedWindow pointing at
+  // a dead window, and remove legacy debug fields no current build reads.
+  // ONCE PER PROCESS: a primary stage rebuild must not delete a live popout.
+  private ohsidianPruneStaleWindowEntries(): void {
+    try {
+      if (this.xcomponentId !== ConfigData.DEFAULT_WINDOW_ID) {
+        return;
+      }
+      const filePath: string = this.ohsidianModePath();
+      const cfg = this.ohsidianReadJsonFile(filePath);
+      if (cfg === undefined) {
+        return;
+      }
+      const live: Array<string> = [];
+      const proxies = this.abilityManager?.getProxyList();
+      if (proxies !== undefined && proxies !== null) {
+        for (let i = 0; i < proxies.length; i++) {
+          live.push(proxies[i].getWindowId());
+        }
+      }
+      if (live.indexOf(this.xcomponentId) < 0) {
+        live.push(this.xcomponentId);
+      }
+      let changed: boolean = false;
+      // 1) legacy debug fields left by old builds (device mode file still had
+      //    probe/dbg* from 2026-10-18; no current reader exists).
+      const legacy: Array<string> = ['probe', 'dbgBoot', 'dbgSync', 'dbgApply', 'dbgDom',
+        'dbgGeo', 'viewport'];
+      const cleaned: Record<string, Object> = {};
+      const allKeys: Array<string> = Object.keys(cfg);
+      for (let i = 0; i < allKeys.length; i++) {
+        const k: string = allKeys[i];
+        if (legacy.indexOf(k) >= 0) {
+          changed = true;
+          continue;
+        }
+        cleaned[k] = cfg[k];
+      }
+      // 2) windows[] entries whose ability is gone.
+      let removed: number = 0;
+      const winsRaw = cleaned['windows'];
+      if (winsRaw !== undefined && winsRaw !== null) {
+        const wins = winsRaw as Record<string, Object>;
+        const keys: string[] = Object.keys(wins);
+        const kept: Record<string, Object> = {};
+        for (let i = 0; i < keys.length; i++) {
+          const id: string = keys[i];
+          if (live.indexOf(id) >= 0) {
+            kept[id] = wins[id];
+          } else {
+            removed++;
+          }
+        }
+        if (removed > 0) {
+          cleaned['windows'] = kept;
+          changed = true;
+        }
+      }
+      // 3) focus marker pointing at a dead window.
+      const focusedNow: string = cleaned['focusedWindow'] === undefined ? '' :
+        (cleaned['focusedWindow'] as string);
+      if (focusedNow !== '' && live.indexOf(focusedNow) < 0) {
+        cleaned['focusedWindow'] = '';
+        changed = true;
+      }
+      if (changed) {
+        LogUtil.info(TAG, '[OHSidian] pruned stale mode state: ' + removed +
+          ' stale window entr' + (removed === 1 ? 'y' : 'ies'));
+        this.ohsidianWriteModeFile(filePath, cleaned);
+      }
+    } catch (pruneException) {
+      LogUtil.warn(TAG, 'prune stale mode state failed: ' + JSON.stringify(pruneException));
+    }
+  }
+
   // Font payload lives in its own file: the mode file is rewritten on every
   // geometry change, and carrying ~30KB of font data there meant a full
   // read/parse/serialize/write per frame while a window is dragged.
   private ohsidianFontsPath(): string {
     return this.context.getApplicationContext().filesDir + "/ohsidian-fonts.json";
-  }
-
-  private ohsidianKeepSystemTitleButtons(): boolean {
-    const cfg = this.ohsidianReadPrefsJson();
-    return cfg !== undefined && cfg["keepSystemTitleButtons"] === true;
   }
 
   // OHSidian: hand the renderer its layout mode. Without this file the touch
@@ -1138,7 +1299,30 @@ export class WebAbility extends WebBaseAbility {
     }
     this.ohsidianIdleTicks = 0;
     this.ohsidianPollTick(frameWindow);
+    this.ohsidianStartPrefsWatch();
     LogUtil.info(TAG, '[OHSidian] window mode poll started');
+  }
+
+  // Spec v2.0 D-8 / Round-21: the renderer's 1s frameStyle re-publish was only
+  // half of the chain - the status poll backs off to 5s when idle, so a
+  // frameStyle change could still take ~6s. This 1s watcher reuses the
+  // value-compare in ohsidianCheckUiPrefs (no window IPC until a value really
+  // changes) and runs only while this window is visible; the status/size poll's
+  // 5s idle backoff is untouched.
+  private ohsidianStartPrefsWatch(): void {
+    if (this.ohsidianPrefsTimer >= 0) {
+      clearInterval(this.ohsidianPrefsTimer);
+      this.ohsidianPrefsTimer = -1;
+    }
+    this.ohsidianPrefsTimer = setInterval(() => {
+      try {
+        const win: window.Window | undefined = this.ohsidianWindow;
+        if (this.ohsidianVisible && win !== undefined) {
+          this.ohsidianCheckUiPrefs(win);
+        }
+      } catch (prefsWatchException) {
+      }
+    }, 1000);
   }
 
   private ohsidianPollTick(frameWindow: window.Window): void {
@@ -1343,9 +1527,12 @@ export class WebAbility extends WebBaseAbility {
     layoutFullscreen: boolean): void {
     let decor: string = 'none';
     try {
-      // Spec v2.0 F10 / D-2: this function is the ONLY writer of the system
-      // decor (the engine bridge records a request; the poll re-runs this pass).
-      // The former cross-writer epoch handshake is retired here.
+      // Spec v2.0 F10 / D-2: on the main-window path this function is the ONLY
+      // writer of the caption policy (the engine bridge setUseNativeFrame records
+      // a request; the poll re-runs this pass). Round-21 scoping: other adapters
+      // (SubWindowAdapter / SystemFloatingWindowAdapter) and the 2in1/PC title
+      // button bridge setters still write their own windows' decor/buttons; the
+      // "single writer" claim is about this path, not the whole repo.
       const prefs: OhsidianUiPrefs = this.ohsidianReadUiPrefs();
       // Audit F2/B-08 (main BUG-003): a tablet free window needs the SYSTEM
       // caption as its drag + maximize surface, even when the user picked an
@@ -1417,16 +1604,30 @@ export class WebAbility extends WebBaseAbility {
       // file here used to fail on a BOM, fall back to {}, and then REWRITE the
       // file without the user's frameStyle/buttons/status-bar preferences.
       let cfg: Record<string, Object> = {};
-      const existingPrefs = this.ohsidianReadPrefsJson();
-      if (existingPrefs !== undefined) {
-        cfg = existingPrefs;
+      let prefsPresent: boolean = false;
+      try {
+        prefsPresent = fileIo.accessSync(p);
+      } catch (accessException) {
+        prefsPresent = true;
       }
+      const existingPrefs = this.ohsidianReadPrefsJson();
       // R2: the capability is part of what the caption decision depends on, so a
       // change must force the next poll to re-apply (no re-entrant apply here -
       // this runs inside one).
       this.ohsidianAppliedPrefsKey = '';
       this.ohsidianDecorApplied = undefined;
       this.ohsidianCaptionApplied = false;
+      // Round-21 (F10 self-audit): "present but unparseable" must not be
+      // rewritten from {} (it would wipe frameStyle/title-button/status-bar
+      // prefs). Keep the in-memory capability + latch invalidation, skip only
+      // the file write; a missing file still seeds a fresh prefs file.
+      if (existingPrefs === undefined && prefsPresent) {
+        LogUtil.warn(TAG, 'ui-prefs unreadable; caption capability not persisted (would wipe prefs)');
+        return;
+      }
+      if (existingPrefs !== undefined) {
+        cfg = existingPrefs;
+      }
       cfg['systemCaptionAvailable'] = available;
       const tmp: string = p + '.tmp-' + Date.now();
       try {
@@ -1793,9 +1994,11 @@ export class WebAbility extends WebBaseAbility {
   // then alternated decor=system/none in every subsequent publication
   // (device log 23:16:57).
   private ohsidianEnsureSystemCaption(win: window.Window): boolean {
-    // Audit R-05: a true latch is not proof that the caption is still up - an
-    // external writer (setUseNativeFrame) can have hidden it in between. Only
-    // claim "already applied" when OUR last write also recorded decor visible.
+    // Round-21: with D-2 there is no external decor writer on this path (the
+    // engine bridge only records a request), but the latch must still record
+    // what OUR last write actually observed - a half-applied caption or a
+    // rebuilt stage resets it. Only claim "already applied" when our last write
+    // also recorded decor visible.
     if (this.ohsidianCaptionApplied && this.ohsidianDecorVisibleLast === true) {
       return true;
     }
@@ -2748,20 +2951,26 @@ export class WebAbility extends WebBaseAbility {
         return;
       }
       this.nativeContext.OnWindowSizeChange(this.xcomponentId, bound);
-      this.ohsidianLastPushedKey = key;
-      this.ohsidianLastPushedAt = now;
-      // Spec v2.0 D-6: publish the causal push signal. The renderer echoes this
-      // seq in its viewport report; calibration refuses to learn from a report
-      // that predates the latest push. Separate file: the mode file must not be
-      // rewritten per push (it carries renderer-owned override fields).
-      this.ohsidianPushSeq = this.ohsidianPushSeq + 1;
+      // Spec v2.0 D-6 / Round-21: publish the causal push signal BEFORE committing
+      // the sequence. A failed write must not advance ohsidianPushSeq: the
+      // renderer can only echo the last file it read, so an advanced seq with an
+      // old file would reject every report until the next successful push. The
+      // per-stage nonce also defeats a previous stage's seq (shared viewport
+      // report, seq resets to 1) and a sibling window's equal seq.
+      const nextSeq: number = this.ohsidianPushSeq + 1;
+      if (this.ohsidianPushNonce === '') {
+        this.ohsidianPushNonce = Date.now().toString(36) + '-' +
+          Math.floor(Math.random() * 1000000).toString(36);
+      }
       const pushSignal: Record<string, Object> = {
-        // Audit B-02: the id travels with seq so calibration can reject a report
-        // written by another window (shared viewport file + ambiguous size match).
         'id': this.xcomponentId,
-        'seq': this.ohsidianPushSeq, 'key': key, 'ts': now
+        'nonce': this.ohsidianPushNonce,
+        'seq': nextSeq, 'key': key, 'ts': now
       };
       this.ohsidianWriteModeFile(this.ohsidianPushSignalPath(), pushSignal);
+      this.ohsidianPushSeq = nextSeq;
+      this.ohsidianLastPushedKey = key;
+      this.ohsidianLastPushedAt = now;
       LogUtil.info(TAG, '[OHSidian] viewport pushed: ' + JSON.stringify(bound) +
         ' seq=' + this.ohsidianPushSeq);
     } catch (pushSizeException) {
@@ -3116,30 +3325,26 @@ export class WebAbility extends WebBaseAbility {
       if (Date.now() < this.ohsidianCalibDeferUntil) {
         return;
       }
-      // Spec v2.0 D-6: causal signal first. The renderer echoes the push seq it
-      // has seen; a report that has not seen the LATEST push still describes the
-      // previous geometry (slow reload / stale renderer), so it is not learnable.
-      // Audit B-02: the report is a SHARED file; when it carries a window id, it
-      // must be THIS window's - otherwise a same-size sibling wrote it (size
-      // matching cannot tell two equal rectangles apart) and learning would mix
-      // two windows' geometry.
+      // Spec v2.0 D-6 / Round-21: the report must prove it has seen THIS stage's
+      // latest push. The report is a SHARED file, so id alone is not enough:
+      // id+nonce+seq is the causal tuple (the nonce also rejects a previous
+      // stage's report whose seq happens to coincide after the reset). The old
+      // timestamp fallback is gone - a report without the tuple cannot be
+      // attributed, and "ts is newer than the last push" let a B-02 ambiguous
+      // (anonymous) report be learned by whichever window last pushed. Refusing
+      // is the safe direction: calibration waits for a report that carries the
+      // causal fields (the current renderer always echoes them when its own
+      // entry is trustworthy).
       const reportId: string = vp['pushId'] as string;
-      if (reportId !== undefined && reportId !== null && reportId !== '') {
-        if (reportId !== this.xcomponentId) {
-          return;
-        }
+      if (reportId !== this.xcomponentId) {
+        return;
       }
+      const reportNonce: string = vp['pushNonce'] as string;
       const reportSeq: number = vp['pushSeq'] as number;
-      if (reportSeq > 0 && this.ohsidianPushSeq > 0) {
-        if (reportSeq !== this.ohsidianPushSeq) {
-          return;
-        }
-      } else {
-        const reportAt: number = vp['ts'] as number;
-        if (reportAt > 0 && this.ohsidianLastPushedAt > 0 &&
-          reportAt <= this.ohsidianLastPushedAt) {
-          return;
-        }
+      if (this.ohsidianPushSeq <= 0 || this.ohsidianPushNonce === '' ||
+        !(reportSeq > 0) || reportSeq !== this.ohsidianPushSeq ||
+        reportNonce !== this.ohsidianPushNonce) {
+        return;
       }
       const renderedW: number = cw * dpr;
       const renderedH: number = ch * dpr;
@@ -3484,18 +3689,42 @@ export class WebAbility extends WebBaseAbility {
       const filePath: string = this.ohsidianModePath();
       let raw: string = '';
       let cfg: Record<string, Object> = {};
-      try {
-        if (fileIo.accessSync(filePath)) {
-          raw = fileIo.readTextSync(filePath);
-          cfg = JSON.parse(raw.replace(/^\uFEFF/, '')) as Record<string, Object>;
-          if (!cfg) {
-            cfg = {};
-            raw = '';
-          }
+      if (fileIo.accessSync(filePath)) {
+        raw = fileIo.readTextSync(filePath);
+        let parsed: Record<string, Object> | null = null;
+        try {
+          parsed = JSON.parse(raw.replace(/^\uFEFF/, '')) as Record<string, Object>;
+        } catch (parseException) {
+          parsed = null;
         }
-      } catch (readException) {
-        cfg = {};
-        raw = '';
+        if (parsed === null) {
+          // Round-21 (F10 self-audit): a present-but-unreadable mode file must
+          // not be silently rewritten from {} (that dropped other windows'
+          // entries and renderer-owned fields). Preserve it as *.corrupt and
+          // rebuild a fresh file; if it cannot be preserved, skip this publish
+          // instead of overwriting it.
+          let preserved: boolean = false;
+          try {
+            fileIo.renameSync(filePath, filePath + '.corrupt');
+            preserved = true;
+          } catch (renameCorruptException) {
+            try {
+              fileIo.renameSync(filePath, filePath + '.corrupt-' + Date.now());
+              preserved = true;
+            } catch (renameCorruptAltException) {
+              preserved = false;
+            }
+          }
+          if (!preserved) {
+            LogUtil.warn(TAG, 'mode publish skipped (mode file unreadable and could not be preserved)');
+            return;
+          }
+          LogUtil.warn(TAG, 'mode file unreadable; preserved as .corrupt and rebuilding');
+          cfg = {};
+          raw = '';
+        } else {
+          cfg = parsed;
+        }
       }
       // Round-6: the systemMode follows the LIVE form (inWindowForm = PC mode
       // or a live FLOATING/SPLIT window). The pcmode switch alone used to
@@ -3640,31 +3869,16 @@ export class WebAbility extends WebBaseAbility {
           cfg['focusedWindow'] = this.xcomponentId;
         }
       }
-      // Audit B-01 (new-commit audit rev244): a NON-primary window read the file
-      // at the START of this pass, while the primary window may have written its
-      // shared fields in between. Re-read immediately before the write and take
-      // the shared fields from THAT read, so a popout's read-modify-write cannot
-      // roll the primary window's systemMode/insets/decor/theme back to a stale
-      // snapshot. The residual race shrinks from "one whole apply pass" to the
-      // microseconds between this read and the rename below.
-      if (!isPrimaryWindow) {
-        const freshCfg: Record<string, Object> | undefined = this.ohsidianReadJsonFile(filePath);
-        if (freshCfg !== undefined) {
-          const sharedKeys: Array<string> = ['systemMode', 'fontScale', 'colorScheme',
-            'windowDecor', 'insets', 'sandbox', 'sandboxDeclared', 'sandboxApi'];
-          for (let i = 0; i < sharedKeys.length; i++) {
-            const k: string = sharedKeys[i];
-            if (freshCfg[k] !== undefined) {
-              cfg[k] = freshCfg[k];
-            }
-          }
-          // focusedWindow is a process-wide handoff written by whichever window
-          // is focused; the fresh value wins unless THIS pass set it.
-          if (!this.ohsidianFocused && freshCfg['focusedWindow'] !== undefined) {
-            cfg['focusedWindow'] = freshCfg['focusedWindow'];
-          }
-        }
-      }
+      // Round-21 (self-audit of rev244/rev245): the B-01 "non-primary re-read"
+      // workaround is REMOVED. Every ArkTS writer of this file runs synchronously
+      // on the one UI thread per process, so two ArkTS publishes cannot
+      // interleave (same conclusion as archive round-31; BackPressBridge.ets
+      // documents the same invariant). The workaround narrowed no reachable
+      // race and, worse, restored the stale focusedWindow that the branch above
+      // had deliberately cleared. The genuinely concurrent writer is the
+      // RENDERER (patchModeFile / writeModeFileSync); that whole-file
+      // read-modify-write debt is disclosed in WINDOW-BEHAVIOR §7 instead of
+      // being masked here.
       const nextJson: string = JSON.stringify(cfg);
       if (nextJson === raw) {
         return;

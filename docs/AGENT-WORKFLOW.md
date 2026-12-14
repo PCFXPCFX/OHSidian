@@ -58,7 +58,7 @@
 - 提交通前检查：
   1. `node --check` 覆盖改动的 `.js/.cjs/.mjs`；
   2. `node scripts/verify-safety.cjs`（文件安全）/ `node scripts/verify-window-machine.cjs`
-     （窗口决策，规格 v2.0 M1/D-5）/ 对应行为测试；
+     （窗口决策与身份，规格 v2.0 M1/D-5/D-6）/ 对应行为测试；
   3. `node scripts/check-docs.cjs`；
   4. `node scripts/check-version-drift.cjs`；
   5. `node scripts/verify-native-libs.cjs`（动了引擎/构建时）；

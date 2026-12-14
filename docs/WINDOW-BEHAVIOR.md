@@ -71,12 +71,14 @@
 
 | 写入者 | 行为 |
 |---|---|
-| `AppWindowAdapter.setUseNativeFrame` | **只提交请求**（`WindowShapeMachine.requestUseNativeFrame`），不写任何 WMS 装饰；单一入口在下一轮询按 M2 决策表执行（规格 v2.0 F10/D-2，装饰纪元握手已退役） |
+| `AppWindowAdapter.setUseNativeFrame` | **只提交请求**（`WindowShapeMachine.requestUseNativeFrame`），不写任何 WMS 装饰；主窗路径的唯一策略执行者 `ohsidianApplyCaption` 在下一轮询按 M2 决策表执行（规格 v2.0 F10/D-2，装饰纪元握手已退役）。Round-21 限定：`SubWindowAdapter`/`SystemFloatingWindowAdapter` 与 2in1/PC 标题按钮桥仍写各自窗口的 decor/按钮，不在「主入口唯一」范围内 |
 | `WebAbility.updateAvoidAreaStatus` | 只设置布局全屏，随后调用统一的状态栏逻辑 |
 
 引擎桥不再是写入者（规格 v2.0 F10）：`setUseNativeFrame` 只递增 `requestUseNativeFrame` 的
 请求纪元，主入口在下一个轮询周期清空标题栏闩锁并按 M2 决策表重新断言。旧 R-04/R-05 的
-「双谓词镜像 + 装饰纪元」过渡协议已退役，装饰写入只剩主入口一处。
+「双谓词镜像 + 装饰纪元」过渡协议已退役，主窗路径的边框/标题栏策略写入只剩主入口一处。
+请求是**进程级**重断言触发：任何窗口的请求都会让所有 WebAbility 重新 apply；请求负载
+（window/useNativeFrame）目前只进日志；apply 失败不会重试（Round-21 列为残留，见归档 §52）。
 
 ## 5. 矩形纠正
 
@@ -107,26 +109,56 @@
 
 | 文件 | 写入方 | 字段 |
 |---|---|---|
-| `ohsidian-mode.json` | ArkTS 单写；**共享字段仅主窗口写**（`browser1`），每个窗口只写自己的 `windows[id]` 条目 | 共享：`systemMode`、`insets`、`colorScheme`、`fontScale`、`windowDecor`；逐窗口：`l/t/w/h`、`insetsTop/Bottom`、`decor`、`keyboard`、`systemMode`、`xcomponentId` |
-| `ohsidian-viewport.json` | 渲染层单写 | `w`、`h`、`dpr`、`ts` |
+| `ohsidian-mode.json` | **多写者、按字段归属**：共享字段仅主窗口写（`browser1`）；每个窗口只写自己的 `windows[id]` 条目；`keyboard` 由触发 IME 的窗口写；渲染层写 `override`/`fontScaleOverride`/`systemFontOverride`/`backAck`；`BackPressBridge` 写 `backPress`/`backAck` | 共享：`systemMode`、`insets`、`colorScheme`、`fontScale`、`windowDecor`、`sandbox*`；逐窗口：`l/t/w/h`、`insetsTop/Bottom`、`decor`、`keyboard`、`systemMode`、`xcomponentId` |
+| `ohsidian-viewport.json` | 各窗口渲染层共同写（共享文件） | `w`、`h`、`dpr`、`ts`、`padTop/padLeft`、`hdrY/hdrH`、`tbY/tbH`、`mobile`、`insetTop`；命中自身推送信号时另带 `pushId`、`pushNonce`、`pushSeq`、`pushKey` |
 | `ohsidian-ui-prefs.json` | 渲染层写偏好，ArkTS 补写 `systemCaptionAvailable` | 边框样式、按钮偏好、隐藏状态栏 |
-| `ohsidian-push-<id>.json` | ArkTS 单写（每窗口一个文件） | 最近一次视口推送的 `id`/`seq`/`key`/`ts`，渲染层回显 `pushId`/`seq` 用于校准因果门（规格 v2.0 D-6）；窗口销毁时删除，主窗启动时清扫残留（B-06） |
+| `ohsidian-push-<id>.json` | ArkTS 单写（每窗口一个文件） | 最近一次视口推送的 `id`/`nonce`/`seq`/`key`/`ts`；`nonce` 每舞台生成。渲染层回显 `pushId`/`pushNonce`/`pushSeq` 用于校准因果门（规格 v2.0 D-6 / Round-21）。舞台预加载与销毁时删除自身文件；主窗每进程首次 pre-load 清扫残留（含 `.tmp`，B-06） |
 
-**已知竞态（B-01，文档已披露、部分缓解）**：`ohsidian-mode.json` 是整文件读-改-写，
-`tmp+rename` 只保证单次写不撕裂，不保证 lost-update。非主窗口发布时会在写入前**重新读一次**
-并只沿用其中的共享字段（B-01 修复），把竞态窗口从「一整轮 apply」压到「读→rename 的毫秒级」；
-残留风险仍存在但已不可感知（不会长时间回滚正确值）。彻底单一化（popout 改写 sidecar、
-主窗轮询合并）列为中期方案，见 `docs/WINDOW-STATE-MACHINE-v2.md` 相关条目。
+**已知竞态（Round-21 更正 B-01）**：
 
-**身份歧义（B-02）**：两个窗口外接矩形相同/±2px 时，尺寸匹配无法区分；渲染层此时只在
-**本窗有焦点**时采用焦点决胜，否则退回共享 `systemMode`，并且不向视口上报回显
-`pushId`/`seq`（ArkTS 校准回退时间戳门）。校准侧另有 `pushId === xcomponentId` 硬校验，
-异窗写入的报告不会被本窗学习。
+- **ArkTS↔ArkTS 不存在交错**：所有 ArkTS 写者都在同一 UI 线程同步执行
+  （`ohsidianPublishSystemMode` 内无 await；`BackPressBridge` 注释同述；归档 round-31 同一结论）。
+  rev245 的 B-01「非主窗写入前再读共享字段」基于不可达前提，已撤销；它还会把本 pass 刚清掉的
+  `focusedWindow` 复活（自审 P2）。
+- **真正的并发方是渲染层**：`patchModeFile`/`writeModeFileSync` 读整文件后写回；若与 ArkTS
+  整文件写交错，仍可能短暂回滚 ArkTS 字段（NF-010 已知债务）。`tmp+rename` 只保证单次写不撕裂。
+  当前缓解：渲染层写前重读、ArkTS 字段由事件自愈；彻底方案（sidecar + 主窗合并）仍是中期项。
+- **死条目（真机 2026-12-14）**：rev245 及之前 `windows[id]` 从不在关闭时删除；设备上 1 个活窗
+  （WMS 仅 `obsidian0`）却有 `browser1/browser4/browser6` 三条，旧 `probe`/`dbg*` 字段自
+  2026-10-18 残留。Round-21：关闭/舞台销毁删自身条目与 `focusedWindow`；主窗每进程首次
+  pre-load 清理死条目与旧调试字段；身份解析不再信任无法确认属于本窗的条目。
+- **坏文件不覆写（Round-21b）**：mode 文件存在但不可解析时，`ohsidianPublishSystemMode` 先尝试
+  移存为 `ohsidian-mode.json.corrupt`（失败则跳过本次发布，不覆盖），随后重建新文件；
+  `ohsidianReadJsonFile` 的读改写调用方中止写入；`BackPressBridge` 继续拒写不可读文件；
+  `ohsidianRecordCaptionCapability` 与 renderer `ohsidianWriteUiPrefs`（`__ohsidianUiPrefsCorrupt`）
+  拒绝从 `{}` 覆写损坏的 ui-prefs（内存里的 capability/latch 仍更新，落盘待文件修复/重启）；
+  `pandoc-wasm` 的 mode 读取补 BOM 容忍。
+- **清扫与活窗（Round-21b）**：`ohsidianSweepStalePushSignals` 跳过 `getProxyList()` 中存活
+  代理的 `ohsidian-push-<id>.json(.tmp)`，避免 restore 顺序下误删活 popout 的信号。
+
+**身份歧义（B-02 / Round-21）**：`resolveGeometry` 返回的条目只在「本窗有焦点 / 唯一窗口 /
+唯一尺寸匹配且条目尺寸确实等于本窗外接尺寸」时被信任。同尺寸候选 >1、或尺寸门 miss 后经
+`focusedEntry` 回退到别的窗口时：`resolveSystemMode` 返回 `ambiguous`，`resolveWant` 返回
+`null`（**保持当前布局，不跟随焦点窗或主窗的共享模式**）；`ohsidianOwnWindowId` 返回空，
+不回显 `pushId/pushNonce/pushSeq`。ArkTS 校准要求 `pushId=本窗 + nonce=本阶段 + seq=最新`，
+否则不学习（不再回退时间戳门）。歧义窗口最坏是**暂停校准**（安全方向），不会拿别的窗口几何学习。
+
+**Round-21b 评审残留（未在无真机下改语义，待矩阵第 12/13 行验证）**：
+
+- `ohsidianOwnEntryTrusted` 的「本窗有焦点」与「唯一条目」捷径仍可能信任兄弟条目：焦点标记
+  （`focusedWindow`）滞后，或本窗条目尚未写入/已被清时，size 门 miss 下 `resolveGeometry`
+  可返回聚焦窗/旧窗条目，而 trust 表只看 focus/单条目，不验证该条目确实属于本窗；焦点窗会
+  采用别的窗口的布局（可能翻成触摸并 reload），校准则因 id 不匹配暂停。
+- trust 表只覆盖 `resolveSystemMode` 与 `ohsidianOwnWindowId`；`resolveGeometry` 仍把
+  `focusedEntry`（以顶层共享 `systemMode` 作 touch hint）作为 size miss 回退，safe area
+  （`readInsets`）、`applyWindowDecor`、`resolveKeyboardEntry`、`ohsidianNativeWindowKey`/
+  `ohsidianNativeXComponentId` 等消费者未过 trust 表。混合形态（主窗 touch + 桌面 popout）下
+  后台 popout 在 size miss 时可能拿到焦点窗的 insets/decor/keyboard/xcomponentId。
 
 `systemMode` 由实时形态决定：窗口形态发布 `desktop`，触摸形态发布 `touch`。
-渲染层先按 `windows[id]` 条目（尺寸 + `focusedWindow` 匹配）取自己的 `systemMode`，
-取不到才退回顶层共享值——因此弹 out 窗口发布 `desktop` 不会再把触摸全屏主窗口翻成桌面布局
-（A-01）。
+渲染层先按 `windows[id]` 条目（尺寸 + `focusedWindow` 匹配）取自己的 `systemMode`；
+单窗口/无条目时退回顶层共享值，多窗后台窗口无法确认自身条目时保持当前布局（Round-21）——
+因此弹 out 窗口发布 `desktop` 不会再把触摸全屏主窗口翻成桌面布局（A-01）。
 
 同一「单所有者」原则适用于系统栏与状态栏配色：`ohsidianApplySystemBars` 与
 `ohsidianApplySystemBarProperties` 均只允许主窗口调用（A-10）。
@@ -189,8 +221,8 @@ drawableRect 等于 windowRect，与启动时的第 4 步状态一致。
 | 显示密度变化 | 整组复位 |
 | 窗口矩形变化超过 8 像素 | 整组复位，本轮不学习（等新读数） |
 | 复位后 400 毫秒内 | 不读渲染层上报（磁盘上的上报仍描述旧几何） |
-| 上报的 `pushSeq` 与最近一次推送不一致 | 不学习（规格 v2.0 D-6 因果门；渲染层回显它已看到的推送序号） |
-| 上报没有 `pushSeq`（旧渲染层）且 `ts` 早于最后推送 | 不学习（A-06 时间戳兜底） |
+| 上报的 `pushId`/`pushNonce`/`pushSeq` 与本阶段最新推送不完全一致 | 不学习（规格 v2.0 D-6 因果门；Round-21 收紧为三元组全匹配） |
+| 上报缺少 `pushId`/`pushNonce`/`pushSeq`（身份歧义或旧渲染层） | 不学习（Round-21 删除时间戳兜底；安全方向：宁可暂停校准也不学错） |
 | 上报签名与上次相同且矩形未变 | 不重复乘算（引擎忽略补偿推送时的止损） |
 
 收敛后签名照常记录；只要矩形或密度再变，签名随之作废，因此每次形态切换都
@@ -202,13 +234,21 @@ drawableRect 等于 windowRect，与启动时的第 4 步状态一致。
 
 | 阶段 | 行为 |
 |---|---|
-| 合并条件 | 待应用的目标值连续稳定 300 毫秒，且窗口几何（innerW×innerH@screenX,screenY）也稳定 300 毫秒 |
-| 回归目标（B-04） | 目标等于**上一次已应用翻转之前**渲染的值（A→B→A 的 A）且距上次应用 <3 秒时，稳定窗放宽到 500 毫秒，吸收 WMS 中间态 |
+| 合并条件 | 待应用的目标值连续稳定 300 毫秒，且窗口几何（innerW×innerH@screenX,screenY）也稳定 300 毫秒；Round-21 起几何时钟从 arm 起算，最早约 300ms（旧实现实际最早 arm+400ms） |
 | 硬上限 | 2000 毫秒（旧固定窗，防卡住的过渡永远不落） |
 | 合并语义 | 窗口内的新翻转重置计时并只保留最新目标；回到已渲染值则零动作 |
 | 手动路径 | 命令面板 override 立即应用并取消 pending 合并窗 |
-| 重载次数 | 一次窗口操作最多一次 `location.reload()`；快速 A→B→A 震荡仍可能两次（B-04 已知权衡，真机矩阵第 1 行观察） |
+| 歧义保护 | 多窗后台窗口无法确认自身条目时 `resolveWant` 返回 `null`，保持当前布局、不 reload，并取消已 arm 的 pending flip（旧目标不会在 300ms 后落地，Round-21b；旧 B-02 会退回主窗共享模式，可能把 popout 翻成触摸布局） |
+| 重载次数 | 常规一次窗口操作最多一次 `location.reload()`；快速 A→B→A（B 已应用且 reload 已启动）仍可能两次，未根治（真机矩阵第 1 行观察） |
+
+**B-04 自审（Round-21）**：rev245 的 500ms「回归目标」稳定窗已撤销。`prevRendered/appliedAt`
+只存在于旧页面，`applyMobile` 一返回就排程 `location.reload()`，新页面初始化 `lastWant=null`
+并在启动路径立即 `applyMobile`；该窗只在旧页面尚未卸载的窄窗口内可能生效，无法减少 A→B→A 的
+reload 次数，还可能把本可合并的一次 reload 拖成两次。原门禁只把 500 当参数传入同一个 helper，
+从未测 `returnFlip` 或跨 reload 语义。有效缓解需要延迟 reload 或局部重排（未来工程）。
 
 边框样式（Obsidian `外观→窗口边框样式`）的生效链：渲染层每 **1 秒**把 `frame` 值
-重发布进 `ohsidian-ui-prefs.json`，ArkTS 1 秒轮询做值比对后重应用；最长约 2 秒生效
-（旧值：5 秒重发布 ⇒ 最长约 6 秒）。
+重发布进 `ohsidian-ui-prefs.json`；ArkTS 由 Round-21 新增的独立 **1 秒** prefs watcher
+（仅窗口可见时，空闲也不回退到 5s）做值比对后重应用；最长约 2 秒生效。
+历史：rev244 只改了重发布（1s），ArkTS 空闲轮询仍退到 5s（设备 WMS 日志实测约 5s 一次），
+最坏约 6s；旧值原为 5s 重发布 ⇒ 最长约 10s（空闲）/6s（活跃）。

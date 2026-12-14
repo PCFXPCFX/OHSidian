@@ -52,7 +52,7 @@
       try {
         var f = modeFile();
         if (!f) return null;
-        return JSON.parse(fs.readFileSync(f, "utf8"));
+        return JSON.parse(fs.readFileSync(f, "utf8").replace(/^\uFEFF/,""));
       } catch (e) { return null; }
     }
 

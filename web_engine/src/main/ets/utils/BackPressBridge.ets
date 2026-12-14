@@ -75,7 +75,10 @@ export class BackPressBridge {
       if (!fileIo.accessSync(filePath)) {
         return null;
       }
-      const parsed = JSON.parse(fileIo.readTextSync(filePath)) as Record<string, Object>;
+      // Round-21 (B-05 self-audit): BOM-tolerant like every other mode-file
+      // reader. Without this, a BOM made notify() start from {} and overwrite
+      // every other field of the shared mode file.
+      const parsed = JSON.parse(fileIo.readTextSync(filePath).replace(/^\uFEFF/, '')) as Record<string, Object>;
       if (parsed === null) {
         return null;
       }
@@ -91,7 +94,19 @@ export class BackPressBridge {
     let published: number = 0;
     try {
       let cfg: Record<string, Object> = {};
+      // Round-21: distinguish "file missing" (safe to seed) from "file present
+      // but unreadable" (must NOT rewrite it with only backPress/backAck).
+      let modePresent: boolean = true;
+      try {
+        modePresent = fileIo.accessSync(BackPressBridge.modePath(filesDir));
+      } catch (accessException) {
+        modePresent = true;
+      }
       const loaded = BackPressBridge.readMode(filesDir);
+      if (loaded === null && modePresent) {
+        LogUtil.warn(TAG, 'mode file unreadable; back press not published (would wipe mode state)');
+        return 0;
+      }
       if (loaded !== null) {
         cfg = loaded;
       }

@@ -15,7 +15,7 @@
 | `libadapter.so` | 7,807,136 B，sha256 `d6ab5617…d687` | 同上 |
 | `libffmpeg.so` | 2,206,464 B，sha256 `9e1d6a49…b1b8` | 同上 |
 | Obsidian | 1.15.1，asar sha256 `42bf7f34…bb2eb` | `scripts/obsidian-artifacts.json` |
-| 渲染补丁 | rev 245 | `scripts/patches/touch-mode.js` |
+| 渲染补丁 | rev 246 | `scripts/patches/touch-mode.js` |
 
 原生库的唯一事实来源是 `scripts/native-libs-manifest.json`：`verify-native-libs.cjs`
 按它校验 ELF 魔数 / 尺寸 / sha256，`check-version-drift.cjs` 再把它与本表、
@@ -62,13 +62,15 @@
 `ohsidianCalibrateViewport` 做闭环校正。
 
 ```
-渲染层报告 innerWidth/innerHeight/dpr/ts → ohsidian-viewport.json
+渲染层报告 innerWidth/innerHeight/dpr/ts + pushId/pushNonce/pushSeq → ohsidian-viewport.json
 分子 = 实际推送的视口（可绘制区）
 s ← s × (推送值 / 渲染值)，钳位 [0.5, 2]
 收敛后比值≈1，保持系数，不再清零
 形态翻转 / 密度变化 / 窗口尺寸变化超过 8 像素 → 整组复位（系数+矩形+签名）
 复位后 400 毫秒内不学习（磁盘上的上报仍描述旧几何）
-上报 pushSeq 与最近一次推送不一致 → 不学习（D-6 因果门；旧渲染层回退到 ts 比较）
+上报 pushId/pushNonce/pushSeq 与本阶段最新推送不完全一致 → 不学习（D-6 因果门；
+  Round-21 已删除 ts 兜底：缺因果字段的上报一律不学，安全方向为暂停校准）
+push 信号 seq 仅在文件写成功后提交；每舞台 nonce 防止重启后 seq 重置造成的旧报告碰撞
 读取失败（含 BOM）→ 每 10 秒一条 warn，不再静默失效
 ```
 

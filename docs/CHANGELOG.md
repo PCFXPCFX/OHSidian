@@ -6,31 +6,62 @@
 
 ## 2.3.0（弹窗接管 + 窗口/边框/状态栏修复）
 
-`versionCode 2030055` · Obsidian 1.15.1 · 渲染补丁 `rev 245` · 内核 `ink rev 63` · pandoc rev 213
+`versionCode 2030055` · Obsidian 1.15.1 · 渲染补丁 `rev 246` · 内核 `ink rev 63` · pandoc rev 213
 
 ---
 
-### 新增提交审计修复（2026-12-13 · B 系列）
+### 自审更正（2026-12-14 · Round-21，rev 246）
 
-- 多窗口模式文件：非主窗口发布时在写入前重新读取共享字段，把 popout 回写造成的主窗
-  布局/insets 短暂回滚窗口从「一整轮 apply」压到毫秒级（B-01）；已知竞态与中期 sidecar
-  方案写入 `WINDOW-BEHAVIOR` §7。
-- 同尺寸多窗口身份：渲染层只在自身有焦点时采用焦点决胜，否则退回共享模式且不回显推送
-  身份；校准侧新增 `pushId === 本窗 id` 校验，异窗报告不再被学习（B-02）。
-- 布局翻转回归目标（A→B→A 的 A）稳定窗放宽到 500ms，减少 WMS 中间态造成的双 reload
-  概率（B-04，权衡已记录）。
-- 模式文件相关读取统一走 BOM 容忍入口（含键盘高度发布、协议队列、字体文件等读改写路径，
-  B-05）；窗口销毁删除自己的推送信号文件，主窗启动清扫崩溃残留（B-06）。
+- **撤销 B-01**：rev245 的「非主窗写入前再读共享字段」基于不可达前提——ArkTS 写者都在
+  同一 UI 线程同步执行，不存在读→写→写回交错；该补丁还会把本 pass 刚清掉的
+  `focusedWindow` 复活。真实跨进程竞态（渲染层整文件读-改写）与中期 sidecar 方案在
+  `WINDOW-BEHAVIOR` §7 如实披露。
+- **B-02 身份信任表**：仅当本窗有焦点、唯一窗口、或唯一尺寸匹配且尺寸确实相符时才采用
+  `windows[id]` 条目；同尺寸/尺寸门 miss 歧义时保持当前布局（常规路径不再退回主窗共享模式，
+  避免把后台 popout 翻成触摸布局），且不回显推送身份。同时修复
+  `resolveGeometry↔focusedEntry↔resolveWant↔resolveSystemMode` 的递归（尺寸 miss 时
+  1.6k~2.9k 层、每次 10~64ms、结果取决于栈溢出落点）。
+  已知残留（待真机）：焦点窗口拿不到可信条目时仍回落到共享 `systemMode`；trust 表只覆盖
+  `resolveSystemMode`/`ohsidianOwnWindowId`，`resolveGeometry` 的 insets/decor/keyboard/
+  native 身份消费者仍可能经 `focusedEntry` 回退（见 archive §52.5）。
+- **撤销 B-04**：500ms 回归稳定窗随 reload 丢失、新页面立即应用，无法减少 A→B→A 重载；
+  原门禁只测了 helper 传参。A→B→A 双 reload 作为已知权衡明示，根治需延迟 reload 或局部重排。
+- **多窗口死条目**：关闭/舞台销毁删除自身 push 信号与 `windows[id]`/`focusedWindow`；主窗
+  每进程首次 pre-load 清理死 `windows[]` 条目、旧 probe/dbg 字段与残留信号（真机
+  2026-12-14：仅 1 个活窗，`windows[]` 却有 3 条，旧 probe 字段自 2026-10-18 残留）。
+- **校准因果门收紧**：push 信号增加每舞台 `nonce`，渲染层回显 `pushId+pushNonce+pushSeq`；
+  无因果字段的上报一律不学习（删除时间戳兜底）；`seq` 仅在信号写成功后提交。歧义窗口最坏
+  暂停校准（安全方向），不会用别的窗口几何学习。
+- **BOM 与坏文件**：模式文件读取在 renderer / `BackPressBridge` / main-process 全部容忍
+  BOM；`ohsidianReadJsonFile` 对「存在但解析失败」抛错，读改写路径中止写入而不是用 `{}`
+  覆写；`BackPressBridge` 不再覆写不可读的模式文件。`ohsidianPublishSystemMode` 遇到损坏
+  mode 文件时先移存为 `.corrupt`（失败则跳过发布）再重建；`ohsidianRecordCaptionCapability`
+  与 renderer `ohsidianWriteUiPrefs` 对损坏 prefs 拒绝落盘（内存中的 capability/latch 仍更新）；
+  `pandoc-wasm` 的 mode 读取补 BOM 容忍。
+- **frameStyle 生效链补全**：新增独立 1s `ui-prefs` watcher（仅可见时，空闲不回退），
+  最坏约 2s（rev244 只改重发布，ArkTS 空闲仍 5s，实测最坏约 6s）。
+- **评审后补修（Round-21b）**：`resolveWant` 返回 null（歧义/未知 override）时取消已 arm
+  的布局翻转，旧目标不再在 300ms 后落地；`ohsidianSweepStalePushSignals` 按 live proxies
+  过滤，不再误删活 popout 的信号；移除死方法 `ohsidianKeepSystemTitleButtons`。
+  已知残留（待真机）：`ohsidianOwnEntryTrusted` 的焦点/单条目捷径在焦点标记滞后或自身条目
+  缺失时仍可能信任兄弟条目；未在无真机证据下改 `resolveGeometry` 的 focus/position 排序与
+  trust 语义（详见 archive §52.5 与 `WINDOW-BEHAVIOR` §7）。
+- **文档与门禁**：规格/行为表按 rev244~246 对齐；D-2「单一写者」限定为主窗路径；
+  `verify-window-machine` 扩到 49 checks（含身份/歧义/递归边界、生产常量与 null-want
+  取消 pending），`verify-asar` rev 246，`verify-release` 断言更新（含坏文件保留、sweep
+  live-proxy、死方法移除）。
 
 ### 窗口总状态机规格 v2.0 落地（2026-12-13）
 
-- 引擎 `SetUseNativeFrame` 降为**请求**：适配器不再自行写系统装饰，所有装饰写入只剩
+- 引擎 `SetUseNativeFrame` 降为**请求**：适配器不再自行写系统装饰，主窗路径的装饰写入只剩
   主入口一处（规格 F10/D-2），去掉「双谓词镜像 + 装饰纪元」过渡协议。
 - 布局切换不再固定等 2 秒：目标值与窗口几何各稳定 300ms 即应用，2000ms 仅作硬上限；
-  一次窗口操作最多一次重载（规格 D-5/I2-9）。手动切换仍立即生效。
+  常规一次窗口操作最多一次重载（快速 A→B→A 仍可能两次，规格 D-5/I2-9）。手动切换仍立即生效。
 - 视口校准改为**因果门**：ArkTS 每次推送写 `ohsidian-push-<id>.json`，渲染层在视口上报中
-  回显 `pushSeq`，校准只学习「已看到最新推送」的上报（规格 D-6）。
-- 边框样式生效延迟从最长约 6 秒降到约 2 秒（渲染层重发布 5s→1s，规格 D-8）。
+  回显 `pushId/pushNonce/pushSeq`，校准只学习「已看到本阶段最新推送」的上报（规格 D-6；
+  Round-21 收紧为三元组全匹配并删除时间戳兜底）。
+- 边框样式生效延迟从最长约 6 秒降到约 2 秒（渲染层重发布 5s→1s + Round-21 独立 1s
+  `ui-prefs` 轮询，规格 D-8）。
 - 「隐藏系统状态栏」说明改为「全屏与最大化时生效；自由窗口不适用」（规格 B3/E-3）。
 - 设计规格入库：[WINDOW-STATE-MACHINE-v2](WINDOW-STATE-MACHINE-v2.md)，含决策表、
   转换剧本与 18 行回归矩阵；落地记录见文末。

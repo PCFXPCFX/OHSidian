@@ -100,18 +100,20 @@ try {
     'app settings engine diagnostics':
       app.includes('Obsidian 内核') && app.includes('Chromium 内核') &&
       app.includes('Electron 版本') && app.includes('Node 版本'),
-    'app touch patch rev 245': app.includes('var OHSIDIAN_PATCH_REV="245";'),
-    // rev245 (new-commit audit rev244 B-02/B-04): same-size identity guards for
-    // the per-window layout/calibration resolution, push-id echo, and the longer
-    // settle window for a flip back to the previously rendered value.
-    'app same-size identity guards (audit B-02)':
+    'app touch patch rev 246': app.includes('var OHSIDIAN_PATCH_REV="246";'),
+    // rev245/246 identity guards (audit B-02 + Round-21): the resolved entry
+    // must pass the trust table (focus / single entry / unique size match), a
+    // size-gate miss must not echo a sibling's identity, and the push report
+    // echoes id+nonce+seq. The ineffective B-04 return window is REMOVED.
+    'app same-size/size-miss identity guards (audit B-02, Round-21)':
       app.includes('function ohsidianSameSizeWindowCount(') &&
-      app.includes('function documentHasFocusSafe(') &&
-      app.includes('ohsidianSameSizeWindowCount(cfg)>1&&!documentHasFocusSafe()') &&
+      app.includes('function ohsidianOwnEntryTrusted(') &&
+      app.includes('function ohsidianTouchHint(') &&
+      app.includes('ohsidianOwnEntryTrusted(cfg,g,documentHasFocusSafe(),') &&
       app.includes('next.pushId=ps.id'),
-    'app return-flip settle window (audit B-04)':
-      app.includes('var ohsidianFlipReturnStableMs=500;') &&
-      app.includes('var stableMs=returnFlip?ohsidianFlipReturnStableMs:ohsidianFlipStableMs;'),
+    'app B-04 return-flip window removed (Round-21)':
+      !app.includes('ohsidianFlipReturnStableMs') &&
+      !app.includes('ohsidianFlipPrevRendered'),
     // rev244 (window state-machine spec v2.0): D-5 stability-triggered layout
     // flip, D-6 push-seq echo, D-8 1s frame-style republish. Presence only.
     'app flip merge is geometry-stable (spec D-5)':
@@ -122,15 +124,26 @@ try {
     'app viewport echoes the push seq (spec D-6)':
       app.includes('function readPushSignal(') &&
       app.includes('ohsidianOwnWindowId(') &&
-      app.includes('next.pushSeq=ps.seq'),
+      app.includes('next.pushSeq=ps.seq') &&
+      app.includes('next.pushNonce=ps.nonce') &&
+      app.includes('prev.pushNonce===next.pushNonce'),
+    'app ui-prefs corrupt guard refuses writes instead of wiping (Round-21)':
+      app.includes('__ohsidianUiPrefsCorrupt') &&
+      app.includes('write refused so the existing file is not wiped') &&
+      app.includes('ui-prefs unreadable; refusing to overwrite it'),
+    'app cancels an armed flip when resolveWant is ambiguous (Round-21)':
+      app.includes('if(want===null){') &&
+      app.includes('ohsidianFlipSettleCancel();') &&
+      app.includes('return curWant;'),
     // Spec v2.0 M1/D-5: the pure decision helpers AND their call sites must be
     // in the shipped renderer; verify-window-machine.cjs runs the same block.
     'app window decision helpers injected (spec M1/D-5)':
       app.includes('/* OH-WINDOW-BEGIN') &&
+      app.includes('/* OH-WINDOW-ID-BEGIN') &&
       app.includes('function ohsidianFlipShouldApply(') &&
       app.includes('function ohsidianWantFrom(') &&
       app.includes('ohsidianFlipShouldApply(now,') &&
-      app.includes('ohsidianWantFrom(cfg.override||"auto"'),
+      app.includes('ohsidianWantFrom("auto",m)'),
     'app frame style republished every 1s (spec D-8)':
       app.includes('ohsidianPublishFrameStyle()}catch(eFp){}},1000)'),
     // rev243 (2026-12-13 new-commit audit): per-window layout mode resolution
@@ -139,7 +152,8 @@ try {
     // exercised by verify-safety.cjs.
     'app per-window layout mode resolver (A-01)':
       app.includes('function resolveSystemMode(') &&
-      app.includes('ohsidianWantFrom(cfg.override||"auto",resolveSystemMode(cfg))'),
+      app.includes('ohsidianWantFrom("auto",m)') &&
+      app.includes('ohsidianOwnEntryTrusted(cfg,g,documentHasFocusSafe(),'),
     'app migration timeout escape hatch (A-07)':
       app.includes('仍然迁移') && app.includes('编辑器保存超时。'),
     // rev242 (source audit 2026-12-13): the file-safety helpers must be in the

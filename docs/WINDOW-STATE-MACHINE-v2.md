@@ -39,7 +39,7 @@ L2 FormRegime（形态域：TOUCH / WINDOW，200ms 迟滞）  ← 已存在，�
 
 ## 1. 设计动机：为什么必须是一台统一状态机
 
-现状（138eaaa）已经收敛了大半：`WindowShapeMachine` 管形状、`settleWindowForm` 管形态、`applyCaption/applySystemBars` 管边框与栏、`decorWriteEpoch` 管外部写入。但三个用户维度仍然：
+现状（138eaaa）已经收敛了大半：`WindowShapeMachine` 管形状、`settleWindowForm` 管形态、`applyCaption/applySystemBars` 管边框与栏、`decorWriteEpoch` 管外部写入（该装饰纪元协议已在 rev244 D-2 退役，此处保留为设计基线描述）。但三个用户维度仍然：
 
 | 维度 | 用户输入落点 | 决策者 | 执行者 | 消费者 | 病灶 |
 |---|---|---|---|---|---|
@@ -161,11 +161,11 @@ WINDOW    → desktop     touch*       desktop*
 * = 用户锁定：形状照常迁移，发布不动（I8）
 ```
 
-渲染侧子状态（消费端，现有 2000ms 合并窗语义的正式化）：
+渲染侧子状态（消费端，300ms 稳定窗 + 2000ms 上限语义的正式化）：
 
 ```
 [启动] 首读值 → 直接初始布局，不 reload
-[auto 路径] systemMode 翻转 → 2000ms 合并窗（窗口内再翻转重置计时、只留最新）
+[auto 路径] systemMode 翻转 → 300ms 稳定窗（几何同步稳定；窗口内再翻转重置计时、只留最新；2000ms 硬上限）
           → 到期 → applyMobile → 写布局文件 → location.reload()
 [手动路径] override 命令 → 取消 pending 合并窗 → 立即 applyMobile
 ```
@@ -204,7 +204,7 @@ WINDOW    → desktop     touch*       desktop*
 
 | # | 事件 | 动作 |
 |---|---|---|
-| F9 | frameStyle 变更（渲染层 5s 重发布 ui-prefs） | 仅重算 F4/F5/F7 分支与发布值；**不改形状、不改发布、不动状态栏机**； prefs 值比对触发（不用 mtime） |
+| F9 | frameStyle 变更（渲染层 1s 重发布 ui-prefs） | 仅重算 F4/F5/F7 分支与发布值；**不改形状、不改发布、不动状态栏机**； prefs 值比对触发（不用 mtime） |
 | F10 | 外部写入者（引擎 `AppWindow.SetUseNativeFrame`）到达 | **只作为请求**：走本表重算，实际写入仍由单一入口执行；**rev244 已退役装饰纪元**（D-2：本桥只调用 `WindowShapeMachine.requestUseNativeFrame`，不再写 WMS） |
 
 ### 4.2 状态栏决策表 M3（形状 × 形态 × hidePref）
@@ -258,9 +258,9 @@ MAXIMIZE 的隐藏/恢复（B5）走同一对 API 但**不换状态**；FULL_SCR
 | `isInFreeWindowMode()` | 查询 | 中（WMS 自己的标志比事件晚到） | 密度 < normal×0.9 或 ≈ 自由档（R-07 分档记忆） |
 | `densityPixels` | 查询（1s 轮询） | 高（系统按设计切档） | 唯一信号时是最后防线 |
 | `window_pcmode_switch_status` | 设置键观察 | 高 | 缓存 + 懒读（IPC 节流） |
-| ui-prefs 值比对（frameStyle/keepButtons/hideSystemBar） | 1s 轮询 | 高 | BOM 容忍统一读入口 |
-| viewport 上报（渲染层单写） | 1s 轮询 | 高 | 键盘 >0 时不校准（§5.5） |
-| 引擎调用（AppWindow.*） | 桥 | 高（但语义属请求） | 守卫表 + 纪元握手 |
+| ui-prefs 值比对（frameStyle/keepButtons/hideSystemBar） | 1s 轮询（Round-21 专用 prefs watcher，空闲也不回退） | 高 | BOM 容忍统一读入口 |
+| viewport 上报（共享文件，各窗口渲染层写） | 事件驱动（resize 250ms 防抖 + 5s 周期） | 高 | 键盘 >0 时不校准；D-6 因果门（id+nonce+seq） |
+| 引擎调用（AppWindow.*） | 桥 | 高（但语义属请求） | 守卫表 + 请求纪元（rev244：桥只记请求） |
 | 渲染层 override 写（mode.json） | 文件 | 高 | 值比对防抖（I9） |
 
 **快轮询**：任何形态翻转后 2s 内提速 250ms；空闲 ≥30 tick 退 5s；隐藏窗口 5s 只做活性检查。
@@ -284,7 +284,7 @@ MAXIMIZE 的隐藏/恢复（B5）走同一对 API 但**不换状态**；FULL_SCR
       ③ applyWindowMode 流水线：layoutFullscreen→false；F2 强制系统标题栏；
          bars→all+insets=0；钳制窗口入工作区；发布 desktop；推视口（不带旧系数）
       ④ 密度事件链：250ms 后 refreshEngineDeviceMode + OnDisplayChange + 重推
-      ⑤ 渲染层：200ms 轮询读到 desktop → 2000ms 合并窗 → reload（触摸→移动消失，桌面 chrome 出现）
+⑤ 渲染层：200ms 轮询读到 desktop → 300ms 稳定窗（2000ms 上限）→ reload（触摸→移动消失，桌面 chrome 出现）
 ```
 
 **注意事项**：
@@ -312,7 +312,7 @@ MAXIMIZE 的隐藏/恢复（B5）走同一对 API 但**不换状态**；FULL_SCR
 **注意事项**：
 - **P-B1 18% 超界的两道门**（真机 20:37:18 的 3296px 案例）：旧系数 1.175 只属于它学到的 drawable 矩形——迟到几何事件（矩形已变）与迟滞未到期都禁用系数。
 - **P-B2 输入坐标残余**：校准只修布局；退出后右下 ~18% 区域短时点击偏移（E-01 引擎侧，壳层不可修，需向用户解释）。
-- **P-B3 抖动**：离开窗口形态的 200ms 迟滞 + 渲染层 2000ms 合并窗，双层防抖缺一不可（少一层=一次窗口操作变多次 reload）。
+- **P-B3 抖动**：离开窗口形态的 200ms 迟滞 + 渲染层 300ms 稳定窗（2000ms 上限），双层防抖缺一不可（少一层=一次窗口操作变多次 reload）。
 
 ### 剧本 C：自由窗内最大化 → 还原
 
@@ -335,7 +335,7 @@ MAXIMIZE 的隐藏/恢复（B5）走同一对 API 但**不换状态**；FULL_SCR
 
 ```
 前置分场合：D-1 触摸全屏 / D-2 自由窗 / D-3 MAXIMIZE / D-4 能力降级机
-事件：Obsidian 写 obsidian.json frame → 渲染层 5s 重发布 frameStyle → ui-prefs 值比对触发
+事件：Obsidian 写 obsidian.json frame → 渲染层 1s 重发布 frameStyle → ui-prefs 值比对触发
 轨迹：无形状变化；只走 F9（重算边框表分支）
 D-1 TOUCH：无系统栏；发布 none；mobile CSS 已藏 .titlebar——**用户感知≈0**（触摸无栏是范式）
 D-2 WINDOW/自由窗：forceCaption 无视 frameStyle ⇒ 系统标题栏恒在、渲染层自绘栏恒藏
@@ -345,9 +345,9 @@ D-4 capability=false：F3——native 请求也走自绘（frame IPC 已降级�
 ```
 
 **注意事项**：
-- **P-D1 双写者**：`setUseNativeFrame`（引擎触发）与本表必须同谓词（R-04 的 forceCaption 镜像）；任何一侧谓词漂移 = 无栏窗口回归。目标态：引擎调用降为请求（F10）。
+- **P-D1 双写者（历史）**：`setUseNativeFrame`（引擎触发）曾与本表同谓词（R-04 的 forceCaption 镜像）；任何一侧谓词漂移 = 无栏窗口回归。rev244 D-2 已把引擎调用降为请求（F10），主窗路径的装饰写入只剩主入口。
 - **P-D2 30px 空白带**：decor=system 时 CSS 必须清 `body.is-frameless` 的 padding-top 与 `--frame-right-space:126px`（移动布局额外清）。
-- **P-D3 生效延迟**：frameStyle 5s 重发布 + 1s 值比对轮询 ⇒ 最长 6s 生效；用户侧文案「立即生效」需改口或缩短重发布间隔。
+- **P-D3 生效延迟**：1s 重发布 + 1s ui-prefs 轮询 ⇒ 最长约 2s。历史：rev244 只改了重发布（1s），ArkTS 空闲轮询仍退到 5s，实测最坏约 6s；Round-21 增加独立 1s prefs watcher 后才达到约 2s。
 - **P-D4 隐藏档的三键**：keepSystemTitleButtons 只作用于 hidden 档（F5）；切换不跨档携带。
 
 ### 剧本 E：隐藏系统状态栏开关
@@ -381,7 +381,7 @@ E-4 FULL_SCREEN（窗口形态）：B6/B7 —— 唯一走完整四步链的切�
 命令面板写 override（mode.json）：
   override=touch/desktop ⇒ 发布锁定（I8）；形状照常迁移但发布不动
   override=auto ⇒ 解锁，发布重新=regime 派生值
-渲染层：手动路径取消 pending 合并窗立即 applyMobile；auto 路径走 2000ms 合并窗
+渲染层：手动路径取消 pending 合并窗立即 applyMobile；auto 路径走 300ms 稳定窗（2000ms 上限）；自身条目无法可靠识别（歧义）时保持当前布局，不跟随别的窗口
 注意：override 与系统形态不一致（如 WINDOW+touch）是合法态——用户意图最高；
      此时视口/边框/栏决策照常按 regime=WINDOW 走（渲染布局 ≠ WMS 形态）
 ```
@@ -391,7 +391,7 @@ E-4 FULL_SCREEN（窗口形态）：B6/B7 —— 唯一走完整四步链的切�
 ```
 SetUseNativeFrame(id, false)：引擎按 Electron frame:false 请求无边框
   ⇒ 守卫表：MAXIMIZE 拒（801）；自由窗走 F2 forceCaption（用户偏好被系统形态 override）
-  ⇒ 实际写入由单一入口执行；写入后 decorWriteEpoch++ ⇒ 下一轮询清闩锁重断言（过渡期协议）
+  ⇒ 桥只记录请求（requestUseNativeFrame，进程级请求纪元）⇒ 下一轮询清闩锁并按 M2 表重断言；实际写入仅主入口执行。请求是进程级重断言触发，window/useNativeFrame 负载目前只进日志（Round-21 明确，见 §52 审计记录）
 SetFullscreen：走 E9 守卫表；触摸整屏已成立时拒绝（省一次事件→发布→reload 的无效循环）
 SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
 ```
@@ -402,9 +402,10 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
 事实：popout = BrowserAbility 实例（继承 WebAbility 全套），有自己的 stage/shape/轮询
 风险（A-01）：共享 mode.json 被非焦点窗口覆写 ⇒ 主窗渲染层被翻布局 / insets 被覆盖 /
       popout 读到 touch 后 reapSiblingVaultWindows 关掉主窗
-规则（本规格）：**主窗口（DEFAULT_WINDOW_ID）是 mode.json / bars / bar-color 的唯一写者**；
-      popout：a) 不写共享文件（或 b) 按窗口分键 windows[id] 各写各键——落地二选一，见 §10）
-      焦点仲裁：发布值取焦点窗形状；无焦点不发布
+规则（已落地 rev243 A-01）：**mode.json 的共享字段（systemMode/insets/theme/...）与 bars / bar-color 仍只由主窗口写**；
+      popout 只写自己的 windows[id] 条目（含逐窗口 systemMode），渲染层按自身条目解析（A-01）；
+      焦点仲裁：focusedWindow 由 WMS 焦点事件发布，渲染层仅在能确认条目属于本窗时使用（B-02 / Round-21）；
+      Round-21 起：窗口关闭/舞台销毁会删除自己的 windows[id]，主窗每进程首次 pre-load 清理死条目与遗留调试字段
 ```
 
 ---
@@ -416,16 +417,16 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
 | I2-1 | 形态与几何分离：发布只消费 regime+override；矩形/密度数值不进发布 | G-1/G-5 类发布抖动 |
 | I2-2 | 转移起点语义：事件回调内禁现读状态 | 「最大化像变手机」误判 |
 | I2-3 | 发布幂等+原子：值不变不写盘；tmp+rename | 文件撕裂/多余重载 |
-| I2-4 | 单写者：mode.json=主窗 publisher；viewport=渲染层；ui-prefs=渲染层写+ArkTS 只补 capability | A-01 popout 覆写主窗布局 |
+| I2-4 | 单写者/分键：mode.json 共享字段=主窗；windows[id]=各窗口；override=渲染层；viewport=渲染层（共享文件）；ui-prefs=渲染层写+ArkTS 只补 capability；push 信号=各窗 ArkTS | A-01 popout 覆写主窗布局 |
 | I2-5 | 焦点仲裁：多窗口发布取焦点窗 | 弹窗期主窗布局翻转 |
 | I2-6 | 触摸态封闭：TOUCH 只经真实形态迁移/自愈离开；窗内 S2⇄S4⇄S5 不经 TOUCH | 「进入自由多窗铺不满」 |
 | I2-7 | 失败方向=不改变：读失败/调用失败/发布失败一律保持现值 | 假失败扩散 |
 | I2-8 | 用户意图最高：override 锁发布，不锁形状 | 手动切换被系统覆盖 |
-| I2-9 | 重载最小化：auto 路径 2000ms 合并窗；手动立即；一窗一 reload | 一次拖动多次重载 |
+| I2-9 | 重载最小化：auto 路径 300ms 稳定窗（2000ms 上限）；手动立即；常规一窗一 reload（快速 A→B→A 仍可能两次，见 WINDOW-BEHAVIOR §11） | 一次拖动多次重载 |
 | I2-10 | 触摸态动作白名单：整屏校正/layout 全屏/caption 藏 仅限 tablet+TOUCH 形状 | 每秒无效 IPC 循环 |
 | I2-11 | 2in1 常量：发布 desktop、校正不作为 | 2in1 上多余动作 |
 | I2-12 | 官方手势可预期性：2.4 节每个手势在任何组合下产出名义效果 | 用户「点不动/回不去」 |
-| I2-13 | **闩锁必有复位钥匙**：CaptionApplied/DecorApplied/CalibSig/BarsLatch 的每个写点都定义清零事件（形状翻转/prefs 变化/纪元移动/密度/矩形 >8px） | 冻结型缺陷（N-01/R-01 家族） |
+| I2-13 | **闩锁必有复位钥匙**：CaptionApplied/DecorApplied/CalibSig/BarsLatch 的每个写点都定义清零事件（形状翻转/prefs 变化/请求纪元移动/密度/矩形 >8px） | 冻结型缺陷（N-01/R-01 家族） |
 | I2-14 | **校准组整组复位**：系数+矩形+签名是一个状态组，任何复位键全清 + 400ms 禁学 | 第二次往返 18% 永久超界 |
 | I2-15 | **801 禁区静态化**：decor/按钮写入只发生在「存在标题栏三键区的形态」（自由窗族），MAXIMIZE 恒禁 | 三键丢失无法还原 |
 | I2-16 | **栏变化联动 insets**：barEnable/layoutFullscreen 任一翻转 ⇒ 重发 insets+视口+模式文件 | 内容压栏/顶空一条 |
@@ -450,14 +451,15 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
 | status 事件先于密度恢复 | 旧系数推 3293px 进 2800 窗 | formInFlux 双门（计时器+矩形 >8px） |
 | freeWindowModeChange 晚于 status | 形态短暂误判 | regime 三信号或 + 事件不单独定谳 |
 | isInFreeWindowMode 返回陈旧值 | 刚进入读 false 弹回触摸 | 事件值优先，查询只做轮询兜底（注释自证：WMS 自己的标志晚于事件） |
-| 弹出子窗创建期 pre-load 发布 | 主窗模式文件被覆写 | I2-4 单写者 |
-| 渲染层上报描述旧几何 | 校准学错 | 400ms 禁学 + 签名止损 |
+| 弹出子窗创建期 pre-load 发布 | 主窗模式文件被覆写 | I2-4 共享字段单写 + windows[id] 分键 + 焦点身份（A-01/B-02） |
+| 窗口关闭后 `windows[id]` 残留 | 死条目污染尺寸匹配/同尺寸计数（真机 2026-12-14：1 活窗 3 条目） | Round-21：销毁删自身条目；主窗每进程首次 pre-load 清理死条目与旧调试字段 |
+| 渲染层上报描述旧几何 / 来自别的窗口 | 校准学错或跨窗学习 | 400ms 禁学 + 签名止损 + D-6 因果门（id+nonce+seq，Round-21 去掉 ts 兜底） |
 
 ### 8.3 闩锁复位钥匙对照表
 
 | 闩锁 | 清零事件（必须全配齐） |
 |---|---|
-| CaptionApplied / DecorApplied / DecorVisibleLast | 形态翻转、prefs 值变、纪元移动、舞台销毁、settle 触发 |
+| CaptionApplied / DecorApplied / DecorVisibleLast | 形态翻转、prefs 值变、请求纪元移动、舞台销毁、settle 触发 |
 | CalibSig / CalibratedRect / Scales | 形态翻转、密度变、矩形 >8px、舞台销毁（整组） |
 | BarsHidden / BarsReassertAt | 形态翻转、prefs 值变、观测可见性不符 |
 | LayoutFullscreenApplied | 形态翻转、updateAvoidAreaStatus、leaveImmersive 尾步 |
@@ -476,8 +478,10 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
 | 栏重发节流 | 2000ms | observedVisible 重发 |
 | leaveImmersive 节流 | 3000ms | 防每秒 recover |
 | 形态快轮询 | 2s@250ms | 翻转后 |
-| 常规轮询 | 1s（空闲 5s） | status/size/prefs/密度 |
-| frameStyle 重发布 | 5s | 渲染层 → ui-prefs |
+| 常规轮询 | 1s（空闲 5s） | status/size/密度 |
+| ui-prefs 轮询 | 1s（Round-21 独立 prefs watcher，空闲不回退） | D-8 frameStyle 生效 |
+| frameStyle 重发布 | 1s | 渲染层 → ui-prefs |
+| push 信号 | id+nonce+seq（Round-21） | D-6 因果门 |
 | 矩形偏离阈值 | 8px | 校准组重置门 |
 | 校准比值/系数钳位 | [0.7,1.4] / [0.5,2] | 止损 |
 
@@ -501,16 +505,16 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
 | L1 形状机 8 态 + 转移表 | `WindowShapeMachine.ets` 全量 |
 | L2 形态域 + 200ms 迟滞 | `ohsidianSettleWindowForm` |
 | M1 发布表 + override 锁定 | `ohsidianPublishSystemMode` + `resolveWant` |
-| M1 渲染侧合并窗 | `ohsidianFlipSettle*` |
-| M2 决策表 F1-F7 | `ohsidianApplyCaption` + `setUseNativeFrame` forceCaption（R-04 镜像） |
+| M1 渲染侧合并窗 | `ohsidianFlipSettle*`（300ms 稳定 + 2000ms 上限；Round-21 起几何时钟从 arm 起算） |
+| M2 决策表 F1-F7 | `ohsidianApplyCaption`（主窗路径唯一策略执行；`setUseNativeFrame` 只记请求，D-2） |
 | M2 能力降级链 | `ohsidianRecordCaptionCapability` + frame IPC `__ohEffectiveFrame` |
 | M3 决策表 B1-B7 | `ohsidianApplySystemBars` + N-02 成对路径 |
 | 四步恢复链 | `ohsidianLeaveImmersive` |
 | I2-13/14 闩锁钥匙 + 校准整组复位 | rev 240~242（N-01/R-01/R-02 系列） |
 | E9 守卫表（5 条） | `allowMaximize` 等五守卫 |
-| 装饰写入单一执行（D-2，rev244） | `AppWindowAdapter.setUseNativeFrame` 只提交请求；`ohsidianApplyCaption` 是唯一装饰写入者 |
+| 装饰写入单一执行（D-2，rev244） | `AppWindowAdapter.setUseNativeFrame` 只提交请求；`ohsidianApplyCaption` 是主窗路径的唯一策略执行者（SubWindow/SystemFloating 适配器与 2in1/PC 标题按钮桥仍写各自窗口，Round-21 修正措辞） |
 
-### 9.2 差距清单（按优先级）
+### 9.2 差距清单（按优先级；138eaaa 基线快照，落地状态见文末「落地记录」）
 
 | # | 差距 | 规格目标 | 现状病灶 | 建议动作 |
 |---|---|---|---|---|
@@ -538,7 +542,7 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
 | 3 | 自由窗 | 最大化→还原 ×3 | 还原后系统标题栏必在、可拖 | 剧本 C/P-C1 |
 | 4 | 边框=隐藏 | 自由窗冷启动 | 系统标题栏在（拖动面） | F2 forceCaption |
 | 5 | 边框=隐藏 | 窗内最大化→还原 | 无栏窗口不出现 | P-C2 闩锁钥匙 |
-| 6 | 任意 | 边框三档各切换一次 | ≤6s 生效（D-8 后 ≤1s）；无双栏/无栏瞬态 | 剧本 D |
+| 6 | 任意 | 边框三档各切换一次 | ≤2s 生效（Round-21：1s 重发布 + 1s prefs 轮询；rev244 空闲轮询仍 5s ⇒ 最坏约 6s）；无双栏/无栏瞬态 | 剧本 D |
 | 7 | 边框=原生，能力正常 | 触摸全屏 | 无栏且可手势导航（范式） | F1 |
 | 8 | 触摸全屏 | 状态栏开关 ×3 | 开=内容避让；关=沉浸+底 inset 保留 | 剧本 E-1 |
 | 9 | MAXIMIZE | 状态栏开关 ×3 | 三键与最大化状态全程不丢 | 剧本 E-2/P-E1 |
@@ -573,7 +577,7 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
 - Electron 官方教程「Custom Title Bar」（titleBarStyle hidden、titleBarOverlay、app-region: drag）：https://www.electronjs.org/docs/latest/tutorial/custom-title-bar
 - CPF-Electron 引擎发行页（Electron-OH v40.0.1，2026-10-28 构建）：https://atomgit.com/CPF-Electron/Electron/releases/tag/v40.0.1
 - 本仓库引擎二进制取证：`docs/ENGINE-NOTES.md` §2（E-01 密度闩锁、0xf3b20/0x700b08 符号）；`libadapter.so` 符号表（本文 §2.3 取证）
-- 本仓库行为基准：`docs/WINDOW-BEHAVIOR.md`（rev 242 行号基 9e00f14，注意行号漂移 A-09）
+- 本仓库行为基准：`docs/WINDOW-BEHAVIOR.md`（当前工作树；行号会漂移，按函数名检索）
 
 ### 11.2 术语表
 
@@ -606,10 +610,10 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
    ├─ 矩形纠正（窗形钳制 / 触摸整屏）                                │
    ├─ M1 LayoutMode → 发布 systemMode（override 锁定）              │
    └─ 推视口（formInFlux 门 / 校准系数）──────────────┐             │
-        │ mode.json(单写者) / viewport 推送           │             │
+        │ mode.json(共享字段主窗写 / windows[id] 各窗写) / viewport 推送 │             │
         ▼                                            ▼             │
   [渲染层] 轮询 200ms → 值 diff 分发：                                 │
-     systemMode 翻转 → 300ms 稳定触发（2000ms 上限）→ applyMobile → reload(≤1)      │
+     systemMode 翻转 → 300ms 稳定触发（2000ms 上限）→ applyMobile → reload(≤1；快速 A→B→A 可两次)      │
      windowDecor → applyWindowDecor（藏自绘栏+清 30px/126px 预留）     │
      insets → applySafeArea（body inline 重断言）                      │
 ```
@@ -618,7 +622,7 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
 
 ## 12. 结语
 
-本规格没有发明新机制——它把 40+ 轮真机实证、华为官方语义、Obsidian 与 Electron 的窗口契约**收编成一张可执行的表**。三条用户维度（触摸/桌面、边框三档、状态栏开关）从此有了统一的状态空间、统一的转移表和统一的注意事项清单；历轮缺陷（B 族、N 族、R 族、A 族）逐条映射到表中的行或不变量。落地不需要重写：§9.1 列出的 12 项现状实现直接保留，§9.2 的 10 项差距里只有 D-1（mode.json 单写者）与 D-2（引擎桥降为请求）是结构性改动，其余是参数与文案修正。验收以 §10 的 18 行矩阵为准，其中第 12/13 行（popout 在场）是当前代码唯一已知会翻车的前置状态，也是下一次真机回归的第一优先级。
+本规格没有发明新机制——它把 40+ 轮真机实证、华为官方语义、Obsidian 与 Electron 的窗口契约**收编成一张可执行的表**。三条用户维度（触摸/桌面、边框三档、状态栏开关）从此有了统一的状态空间、统一的转移表和统一的注意事项清单；历轮缺陷（B 族、N 族、R 族、A 族）逐条映射到表中的行或不变量。落地不需要重写：§9.1 列出的 12 项现状实现直接保留，§9.2 的 10 项差距里只有 D-1（mode.json 单写者）与 D-2（引擎桥降为请求）是结构性改动，其余是参数与文案修正。验收以 §10 的 18 行矩阵为准；第 12/13 行（popout 在场）是 138eaaa 基线上唯一已知会翻车的前置状态，rev243（A-01 分键）与 rev244（D-2/D-5/D-6）已处理主体，Round-21 自审又修了同尺寸/尺寸 miss 身份、递归与死条目，仍以真机矩阵复核为最终判据。
 
 *设计人：Z.ai（GLM）· 2026-12-13 · 基于 138eaaa（rev 242）工作树与三方官方资料成稿；全部行号与引用可复核*
 
@@ -632,11 +636,11 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
 | D-2 引擎桥降为请求（F10） | **已落地**（rev 244） | AppWindowAdapter.setUseNativeFrame 只调 WindowShapeMachine.requestUseNativeFrame，不写 WMS；单一入口轮询处理请求；装饰纪元握手退役 |
 | D-3 R-11 空操作 | 已落地（rev 243） | 注释与 WINDOW-BEHAVIOR §8.1 改为「当前恒为 true」 |
 | D-4 FormSettleTimer 销毁清理 | 已落地（rev 243） | onWindowStageDestroy |
-| D-5 布局切换 2~4 秒（I2-9） | **已落地**（rev 244） | 渲染层合并窗改为 300ms 稳定触发 + 2000ms 硬上限轮询；手动路径仍立即。决策表由 `scripts/verify-window-machine.cjs` 从 `OH-WINDOW` 块切出同一份字节做 16 项行为测试 |
-| D-6 pushKey 因果信号 | **已落地**（rev 244） | ohsidian-push-<id>.json 推送信号；viewport 回显 pushSeq；校准要求与最新推送一致（ts 门保留为旧渲染层兜底） |
+| D-5 布局切换 2~4 秒（I2-9） | **已落地**（rev 244；Round-21 修正） | 渲染层合并窗改为 300ms 稳定触发 + 2000ms 硬上限轮询；手动路径仍立即；Round-21 把几何稳定时钟改为从 arm 起算（先前实际最早 arm+400ms），并删除无效的 B-04 500ms 回归窗。决策表由 `scripts/verify-window-machine.cjs` 从 `OH-WINDOW` + `OH-WINDOW-ID` 块切出同一份字节做 49 checks（含身份/歧义/递归边界与 null-want 取消 pending） |
+| D-6 pushKey 因果信号 | **已落地**（rev 244；Round-21 收紧） | ohsidian-push-<id>.json 推送信号；viewport 回显 id+nonce+seq；校准只学与本阶段最新推送匹配的上报。Round-21：去掉 ts 兜底（无因果字段一律不学，避免 B-02 歧义上报被任意窗口学习）；seq 只在信号写成功后提交 |
 | D-7 视口文件 BOM | 已落地（rev 243） | 读取容忍 BOM + 失败 10s 节流 warn |
-| D-8 frameStyle 生效 6s | **已落地**（rev 244） | 渲染层重发布 5s→1s（渲染层轮询 200ms + 值比对 1s） |
-| D-9 popout forceCaption | **不采纳（评估结论）** | Obsidian `frame` 是全局配置，popout 与主窗同一档；自由窗族强制系统标题栏是 F2 规则，按设计保留。谓词已只在主入口一处 |
+| D-8 frameStyle 生效 6s | **已落地**（rev 244；Round-21 补全） | 渲染层重发布 5s→1s；Round-21 增加独立 1s ui-prefs watcher（空闲不回退），最坏约 2s（rev244 时空闲轮询仍 5s，实测最坏约 6s） |
+| D-9 popout forceCaption | **不采纳（评估结论）** | Obsidian `frame` 是全局配置，popout 与主窗同一档；自由窗族强制系统标题栏是 F2 规则，按设计保留。主窗路径的谓词已只在主入口一处（其他适配器窗口另论） |
 | D-10 文档一致性 | 已落地（rev 242~243） | A-02/A-09 修复 + 双门禁断言 |
 
 补注：
@@ -644,3 +648,46 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
 - D-9 的措辞（「若用户为 popout 选了隐藏边框」）与 Obsidian 的全局 `frame` 事实不符，落地按全局样式处理；
   若未来要支持「popout 独立边框」，需先引入按窗口样式配置，属新需求。
 - 真机验收按 §10 18 行矩阵；rev 244 触及 #1/#2/#6/#12/#13/#18 六行。
+
+### 落地记录补充：Round-21 自审（2026-12-14，rev 246）
+
+自审对象：`0bc6e11`（rev244）+ `93980a2`（rev245）。设备只读证据（已安装 rev245；WMS 仅一个活窗
+`obsidian0`，mode 文件的 `windows[]` 却有 `browser1/browser4/browser6` 三条；WMS 日志约 5s 一次
+印证空闲轮询；`probe`/旧 `dbg*` 字段自 2026-10-18 残留）直接支持了死条目与 D-8 两条结论。
+
+修正（详见 `docs/archive/ELECTRON-UPGRADE-PHASE0.md` §52）：
+
+- **撤销 B-01 非主窗新鲜读**：ArkTS 写者都在同一 UI 线程同步执行，A 窗读→B 窗写→A 窗写回的
+  交错不可达（与归档 round-31 同一结论）；该补丁还会把本 pass 刚清掉的 `focusedWindow` 复活。
+  真实的跨进程 RMW 债务（渲染层 `patchModeFile` vs ArkTS 整文件写）改在 `WINDOW-BEHAVIOR §7` 如实披露。
+- **B-02 身份信任**：条目只有在「本窗有焦点 / 唯一窗口 / 唯一尺寸匹配」时才被信任；否则
+  `resolveSystemMode` 返回 `ambiguous`、`resolveWant` 返回 `null`（保持当前布局），不再退回主窗共享模式。
+  同时修掉 `resolveGeometry ↔ focusedEntry ↔ resolveWant ↔ resolveSystemMode` 递归
+  （尺寸 miss 时 1.6k~2.9k 层、每次 10~64ms、结果取决于栈溢出落点）。
+  残留（待真机矩阵 #12/#13）：焦点标记滞后或本窗条目缺失时，focus/单条目捷径仍可能信任兄弟条目；
+  `resolveGeometry` 的 insets/decor/keyboard/native 身份消费者未走 trust 表（见 `WINDOW-BEHAVIOR §7`）。
+- **撤销 B-04 500ms 回归窗**：`prevRendered/appliedAt` 随 reload 丢失，新页 `lastWant=null` 立即应用，
+  无法减少 A→B→A 的 reload 次数；原门禁只测了 helper 传参。A→B→A 双 reload 作为已知权衡明示。
+- **D-6 收紧**：push 信号加 per-stage `nonce`；校准要求 `id+nonce+seq` 全匹配，删除 ts 兜底；
+  `seq` 只在信号写成功后提交；渲染层 dedupe 比较 `pushId/pushKey/pushNonce`。
+- **B-05 补全**：`ohsidianReadJsonFile` 对「存在但解析失败」抛错（RMW 调用方中止写入，不再用 `{}` 覆写）；
+  补 renderer 的 `readMode/pollTick/readFonts`、`BackPressBridge`、main-process 的 mode 读取 BOM 容忍；
+  `BackPressBridge` 对不可读文件不再覆写整文件；`ohsidianPublishSystemMode` 对损坏 mode 文件先移存
+  `.corrupt`（失败则跳过发布）再重建；`ohsidianRecordCaptionCapability` 与 renderer `ohsidianWriteUiPrefs`
+  拒绝从 `{}` 覆写损坏 prefs；`pandoc-wasm` 的 mode 读取补 BOM。
+- **B-06 + 死条目**：销毁时删自身 push 信号与 `windows[id]`/`focusedWindow`；主窗每进程首次 pre-load
+  清扫一次信号（含 `.tmp`，跳过 live proxies）、清理死 `windows[]` 条目与旧调试字段；pre-load 删自身信号
+  （覆盖主窗崩溃残留）。
+- **D-8 补全**：新增独立 1s `ui-prefs` watcher（仅可见时），空闲也 1s 内比对；最坏约 2s。
+- **Round-21b 评审补修**：`resolveWant` 返回 `null`（歧义/未知 override）时取消已 arm 的 pending flip；
+  sweep 按 live proxies 过滤；移除死方法 `ohsidianKeepSystemTitleButtons`。
+- **文档**：§3.3/§4.1 F9/§5/§6/§7/§8.2–8.4/§9.1/§10 #6/§11.1/§11.3/§12 全部对齐；
+  D-2 的「单一写者」限定为主窗路径（SubWindow/SystemFloating 适配器与 2in1/PC 标题按钮桥仍在写各自窗口）。
+- **门禁**：`verify-window-machine.cjs` 49 checks（新增 `OH-WINDOW-ID` 行为与递归边界、生产常量取值、
+  null-want 取消 pending 的静态断言）；`verify-asar` rev 246；`verify-release` 新断言（坏文件保留、
+  sweep live-proxy、死方法移除）。
+
+未做/残留：A→B→A 双 reload 未根治（需局部重排或延迟 reload）；共享 viewport 报告仍可能让
+无身份窗口暂停校准（安全方向，不会学错）；D-2 请求仍是进程级广播、可重放、apply 失败不重试；
+2in1/PC 的其他装饰写入者未收编；G1/G2 的 focus/单条目信任捷径与 `resolveGeometry` 非 identity
+消费者回退未在无真机下改语义；真机复测待做。

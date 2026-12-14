@@ -21,8 +21,9 @@
 - [ ] `node scripts/verify-safety.cjs` 通过：文件安全行为门禁（回收站符号链接越界、
       迁移保存屏障、迁移失败清理、同步异常传播）。它跑的是 `touch-mode.js` 里
       `OH-SAFETY` 标记块的**同一份字节**，不是另写一套逻辑。
-- [ ] `node scripts/verify-window-machine.cjs` 通过：窗口决策门禁（布局模式 override 表 +
-      布局翻转稳定触发 / 2000ms 上限），跑的是 `OH-WINDOW` 标记块的同一份字节（规格 v2.0 M1/D-5）。
+- [ ] `node scripts/verify-window-machine.cjs` 通过：窗口决策与身份门禁（布局模式 override 表 +
+      布局翻转稳定触发 / 2000ms 上限 + 同尺寸/尺寸 miss 身份信任表与递归边界），跑的是
+      `OH-WINDOW` 与 `OH-WINDOW-ID` 标记块的同一份字节（规格 v2.0 M1/D-5/D-6）。
 - [ ] 门禁结论必须抄当次实际输出（`verify-*` / `check-*` 的末行与失败项），
       不要凭印象写"全绿"——2026-11-22 审计发现 28 个提交都声称 check-docs 全绿，
       实际存在 1 条存量断链，已在本轮修掉并把这条写进模板。
@@ -56,7 +57,7 @@ node scripts/verify-native-libs.cjs
 # 文件安全行为门禁（回收站符号链接 / 迁移保存屏障与失败清理）
 node scripts/verify-safety.cjs
 
-# 窗口决策门禁（布局 override 表 / 翻转稳定触发，规格 v2.0）
+# 窗口决策/身份门禁（override 表 / 翻转稳定触发 / 身份信任与递归边界，规格 v2.0）
 node scripts/verify-window-machine.cjs
 
 # release asar 必须干净

@@ -204,8 +204,12 @@ try {
       abilitySrc.includes('(per-window entry only)'),
     'A-04 window-form settle timer cleared on destroy':
       abilitySrc.includes('clearTimeout(this.ohsidianFormSettleTimer);'),
-    'A-06 calibration learns only from reports newer than the last push':
-      abilitySrc.includes('reportAt <= this.ohsidianLastPushedAt'),
+    'A-06/D-6 causal calibration gate (id+nonce+seq, no ts fallback; Round-21)':
+      abilitySrc.includes("'nonce': this.ohsidianPushNonce") &&
+      abilitySrc.includes('reportId !== this.xcomponentId') &&
+      abilitySrc.includes('reportNonce !== this.ohsidianPushNonce') &&
+      abilitySrc.includes('reportSeq !== this.ohsidianPushSeq') &&
+      !abilitySrc.includes('reportAt <= this.ohsidianLastPushedAt'),
     'A-08 viewport report read is BOM-tolerant and logs failures':
       abilitySrc.includes('viewport calibration skipped (viewport report unreadable)'),
     'A-10 bar properties written by the primary window only':
@@ -219,23 +223,49 @@ try {
         .indexOf('setWindowDecorVisible') < 0 &&
       abilitySrc.includes('getFrameRequestEpoch()') &&
       abilitySrc.includes('describeFrameRequest'),
-    'D-6 calibration requires the report to have seen the latest push':
+    'D-6 push signal committed only after a successful write (Round-21)':
       abilitySrc.includes('ohsidianPushSignalPath') &&
-      abilitySrc.includes('reportSeq !== this.ohsidianPushSeq'),
+      abilitySrc.includes('const nextSeq: number = this.ohsidianPushSeq + 1;') &&
+      abilitySrc.indexOf('this.ohsidianWriteModeFile(this.ohsidianPushSignalPath(), pushSignal);') >= 0 &&
+      abilitySrc.indexOf('this.ohsidianWriteModeFile(this.ohsidianPushSignalPath(), pushSignal);') <
+        abilitySrc.indexOf('this.ohsidianPushSeq = nextSeq;'),
+    'D-8 frameStyle pick-up within 1s even while the status poll idles (Round-21)':
+      abilitySrc.includes('private ohsidianStartPrefsWatch()') &&
+      abilitySrc.includes('this.ohsidianStartPrefsWatch();') &&
+      abilitySrc.includes('clearInterval(this.ohsidianPrefsTimer);'),
     // New-commit audit rev244 (B series). Static assertions only.
-    'B-01 non-primary publish re-reads the shared fields before writing':
-      abilitySrc.includes('const freshCfg: Record<string, Object> | undefined = this.ohsidianReadJsonFile(filePath)') &&
-      abilitySrc.includes("const sharedKeys: Array<string> = ['systemMode', 'fontScale', 'colorScheme',") &&
-      (abilitySrc.match(/if \(!isPrimaryWindow\) \{/g) || []).length >= 1,
-    'B-02 push signal carries the window id and calibration checks it':
+    'B-01 false-premise fresh-read workaround removed (Round-21)':
+      abilitySrc.indexOf('freshCfg') < 0 &&
+      abilitySrc.includes('B-01 "non-primary re-read"'),
+    'B-02 push signal carries id+nonce; calibration checks id/nonce/seq':
       abilitySrc.includes("'id': this.xcomponentId") &&
-      abilitySrc.includes('reportId !== this.xcomponentId'),
-    'B-05 one BOM-tolerant JSON reader used by the read-modify-write paths':
+      abilitySrc.includes("'nonce': this.ohsidianPushNonce") &&
+      abilitySrc.includes('reportId !== this.xcomponentId') &&
+      abilitySrc.includes('reportNonce !== this.ohsidianPushNonce'),
+    'B-05/Round-21 BOM-tolerant reads; malformed JSON does not get overwritten':
       abilitySrc.includes('private ohsidianReadJsonFile(filePath: string)') &&
-      (abilitySrc.match(/this\.ohsidianReadJsonFile\(filePath\)/g) || []).length >= 3,
-    'B-06 push-signal files are removed and swept':
+      abilitySrc.includes('JSON root is null: ') &&
+      readSrc('web_engine/src/main/ets/utils/BackPressBridge.ets')
+        .includes(".replace(/^\\uFEFF/, '')") &&
+      readSrc('scripts/patches/main-process.js')
+        .includes('ohsidian-mode.json"),"utf8").replace(/^\\uFEFF/,"")'),
+    'F10/Round-21 corrupt mode/prefs are preserved, not rewritten from {}':
+      abilitySrc.includes('mode file unreadable; preserved as .corrupt and rebuilding') &&
+      abilitySrc.includes('ui-prefs unreadable; caption capability not persisted') &&
+      readSrc('scripts/patches/touch-mode.js').includes('__ohsidianUiPrefsCorrupt') &&
+      readSrc('scripts/patches/pandoc-wasm.js')
+        .includes('readFileSync(f, "utf8").replace(/^\\uFEFF/,"")'),
+    'B-06/Round-21 signals and stale window entries are removed/swept/pruned':
       abilitySrc.includes('ohsidianSweepStalePushSignals') &&
-      abilitySrc.includes(' stale push-signal file(s)'),
+      abilitySrc.includes('ohsidianRemovePushSignal') &&
+      abilitySrc.includes('ohsidianRemoveWindowEntry') &&
+      abilitySrc.includes('ohsidianPruneStaleWindowEntries') &&
+      abilitySrc.includes('ohsidianPushSwept') &&
+      abilitySrc.includes('ohsidianWindowEntriesPruned') &&
+      abilitySrc.includes(' stale window entr'),
+    'Round-21 sweep respects live proxies; dead title-button helper removed':
+      abilitySrc.includes('live.indexOf(idPart)') &&
+      !abilitySrc.includes('ohsidianKeepSystemTitleButtons'),
   };
   const auditFail = Object.entries(auditChecks).filter(([, v]) => !v).map(([k]) => k);
   if (auditFail.length) {

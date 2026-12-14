@@ -1598,3 +1598,124 @@ P3/P4（B-01~B-06）。本轮逐条修完，**未连接设备**：证据到 `BUI
 - **B-04**：不是消除双 reload，而是降低概率；reload 本身（1~3s）仍未动，规格中的
   「局部重排免 reload」仍属未来工程。
 - **B-06** 清扫只在主窗口启动时执行；若主窗口崩溃而 popout 残留，下次启动会被清扫。
+> **§51 更正（Round-21 自审，2026-12-14）**：§51.1 的 B-01「属实」与 §51.4 的
+> 「新渲染层在歧义时不上报身份，实际已关闭该路径」不成立（ArkTS 写者都在单一 UI 线程
+> 同步执行，读→写→写回交错不可达；新渲染层在歧义时同样不报身份，仍会落回 ts 门）。
+> B-04 的 500ms 回归窗无效且已撤销。B-02/B-05/B-06 的残留范围见 §52。§51 保留为当轮
+> 原始记录，事实以 §52 为准。
+
+---
+
+## 52. 自审 0bc6e11 + 93980a2（Round-21，rev 246）
+
+自审对象：`0bc6e11`（rev244，窗口总状态机规格 v2.0 落地）与 `93980a2`（rev245，B 系列）。
+未连接设备即开始的纯静态审计，随后在用户授权下补做了**只读**设备取证（未安装新包、
+未改设置；探索性安装/交互测试被用户停止，故功能矩阵仍未做）。本轮发现 **无 P0**，
+2 项 P2 回归（均由 rev245 引入）、1 项 P2 递归（既有、rev244 放大）、若干 P3/P4；
+全部已在 rev246 修正或明确列为残留。
+
+### 52.1 方法与证据
+
+- 全量 diff 通读 + 独立只读评审（ArkTS / 渲染层+门禁 / B 系列三个视角）；用 Node vm 从
+  `touch-mode.js` 原样切出 `resolveGeometry..resolveSystemMode` 复现递归与身份解析；
+  运行全部门禁；对 0bc6e11/93980a2 的每条提交声称逐条对照。
+- **设备只读取证**（已安装 rev245；`obsidian.asar` 含 rev245 标记，`files/ohsidian-push-browser1.json`
+  含 `id`、viewport 含 `pushId/pushSeq`）：
+  - WMS 仅一个活窗 `obsidian0`（pid 9629），但 `ohsidian-mode.json` 的 `windows[]` 有
+    `browser1`、`browser4`（同尺寸）、`browser6`（浮窗）**三条**；后两者无 push 文件/端口文件，
+    是死条目。
+  - 旧 `probe`/`dbgBoot`/`dbgSync`/`dbgApply`/`dbgDom`/`dbgGeo` 字段自 2026-10-18 残留，
+    当前源码已无写入者（mode 文件 RMW 从不清理未知键）。
+  - WMS 日志约每 5s 一次（`WMSImms OnIsInFreeWindowMode`），印证空闲轮询 5s。
+- 证据状态：`STATIC_CONFIRMED`、`UNIT_TESTED`（verify-window-machine 49 checks）、
+  `BUILD_VERIFIED`（rev246 构建，见 §52.4）；`DEVICE_VERIFIED` 仅限上述只读观察，
+  功能矩阵未做。未入库真机截图/日志/设备标识。
+
+### 52.2 发现与处置
+
+| # | 级别 | 发现 | 验证 | 处置 |
+|---|---|---|---|---|
+| F-01 | P2 | `resolveGeometry → focusedEntry → resolveWant → resolveSystemMode → resolveGeometry` 互递归：尺寸门 miss 时递归 1.6k~2.9k 层，每次 10~64ms，结果取决于栈溢出落点；rev244 让显式 override 也先求值几何，rev244/245 又新增 `ohsidianOwnWindowId` 调用点 | 属实（Node vm 计数 1888~2856 次 `focusedEntry`；设备旧 probe 记录过 1140×724/1467×929 的尺寸 miss） | `focusedEntry` 改用不解析几何的 `ohsidianTouchHint`；`resolveWant` 对显式 override 短路；渲染层门禁加递归/确定性边界（读次数 ≤50） |
+| F-02 | P2 | B-01 的「非主窗写入前再读共享字段」前提不可达（ArkTS 单 UI 线程同步；归档 round-31 与 `BackPressBridge` 注释同结论），且会把本 pass 刚清掉的 `focusedWindow` 又写回（popout 失焦后仍指向自己） | 属实 | 撤销该块；B-01 原结论改判误报；WINDOW-BEHAVIOR §7 如实披露真正的渲染层↔ArkTS 整文件 RMW 债务 |
+| F-03 | P2 | B-02 歧义时退回顶层 `systemMode`（主窗的），同尺寸后台 popout（desktop）会被翻成主窗的 touch 布局并 reload | 属实（VM 复现：primary touch + 两个同尺寸 popout，后台 popout 得到 `ambiguous→touch`） | 歧义时 `resolveSystemMode` 返回 `ambiguous`、`resolveWant` 返回 `null`（保持当前布局）；`ohsidianOwnWindowId` 返回空；不再跟随主窗/焦点窗 |
+| F-04 | P3 | B-02 守卫只判「同尺寸候选 >1」；尺寸门 miss 走 `focusedEntry` 时计数可能为 0，后台窗仍会回显焦点兄弟的 `pushId/seq`（可复活 A-01 翻转与校准串窗） | 属实（VM：1140×724 后台得到焦点窗 id；设备确有尺寸 miss 记录） | 身份信任表：有焦点 / 唯一窗口 / 唯一尺寸匹配且尺寸相符；`ohsidianOwnWindowId` 与 `resolveSystemMode` 共用；门禁覆盖 8 组场景 |
+| F-05 | P2 | B-04 500ms 回归窗跨 `location.reload()` 丢失；新页面 `lastWant=null` 启动即 apply；旧门禁只把 500 当参数传入 helper，未测 `returnFlip` | 属实 | 撤销 500ms 回归窗与状态变量；A→B→A 双 reload 作为已知权衡写入 WINDOW-BEHAVIOR §11；门禁改断言其已移除 |
+| F-06 | P2 | D-8 声称「最长约 2s」，但 ArkTS 空闲轮询退到 5s，rev244 后最坏仍约 6s | 属实（设备 WMS 日志约 5s 一次） | 新增独立 1s `ui-prefs` watcher（仅可见时；状态/尺寸轮询仍 5s 空闲退避）；文档改为约 2s，并记录 rev244 的 6s 事实 |
+| F-07 | P3 | D-6 共享 viewport 报告 + 各窗 seq 从 1 计数：同 seq 碰撞可跨窗学习；歧义匿名报告走 ts 门；dedupe 不比较 id/nonce；`pushSeq` 先自增后写信号，写失败会拒绝到下次成功推送；重启后旧报告 seq 可与新 seq 重合 | 属实（静态 + 设设备代码路径） | 推送信号加每舞台 `nonce`，渲染层回显 `pushId+pushNonce+pushSeq`；ArkTS 要求三元组全匹配，删除 ts 兜底；seq 写成功后提交；dedupe 比较 id/key/nonce |
+| F-08 | P3 | `windows[id]` 从不在关闭时删除：设备 1 活窗却有 3 条；同尺寸计数被死条目污染，单活窗失焦时也被判歧义 | 属实（设备取证） | 关闭/舞台销毁删自身条目与 `focusedWindow`；主窗每进程首次 pre-load 清理死条目与旧调试字段（一次性，避免主窗重建误删活 popout） |
+| F-09 | P3 | B-05 只修了 WebAbility 的 BOM；renderer `readMode/pollTick/readFonts`、`BackPressBridge`、main-process 仍 BOM 敏感且坏文件会整文件覆写；`ohsidianReadJsonFile` 把「缺失」与「解析失败」都当 undefined，坏文件仍触发 `{}` 覆写 | 属实 | 上述读取统一 strip BOM；helper 对「存在但解析失败」抛错（RMW 调用方中止写入）；`BackPressBridge` 对不可读文件不再覆写 |
+| F-10 | P3 | B-06 的清扫每次主窗 pre-load 都跑（可删活 popout 信号）、跳过主窗自己的崩溃残留、不清 `.tmp` | 属实 | 每个窗口 pre-load 删自身信号（覆盖主窗残留）；清扫仅每进程首次且含 `.tmp`；销毁路径保留 |
+| F-11 | P3 | B-03 的规格自洽只修了 3 处，仍有多处与 rev244/245 代码矛盾（F9 5s、§3.3/剧本 A/B/G 的 2000ms 合并窗、§8.4 frameStyle 5s、§9.1 R-04 镜像、§12、16→21 项等） | 属实 | 规格/行为表/CHANGELOG/ENGINE-NOTES 全面对齐；D-2「单一写者」限定为主窗路径 |
+| F-12 | P3 | `verify-window-machine` 用硬编码 300/2000、只测两个纯函数；B-04 测试空洞；tick/arm/身份均无行为覆盖；`source.indexOf` 断言可命中注释；`verify-asar`/`verify-release` 多为存在性断言 | 属实（评审做 7/9 变异漏过） | 门禁改为读取生产常量、加载 `OH-WINDOW-ID` 真实切片、覆盖 8 组身份/歧义/递归场景与 override 短路；新增 49 checks |
+| F-13 | P4 | D-2「装饰写入只剩主入口」过强：SubWindowAdapter / SystemFloatingWindowAdapter / 2in1·PC 标题按钮桥仍在写各自窗口；请求是进程级广播、可重放、apply 失败不重试；请求负载只进日志 | 属实 | 文档限定作用域；请求广播/重放/不重试列为残留（未改行为，避免无真机验证的 2in1 改动） |
+| F-14 | P4 | D-5 几何稳定时钟从 arm 后首个 tick 起算，实际最早 arm+400ms 而非文档 300ms；`pushKey` 只写不校验；`ohsidianPrefsMtime`/`ohsidianUserDrawsFrame` 死代码；旧 5s/「external writer」注释 | 属实 | arm 时即记几何时间戳；`pushKey` 保留为未来 bound 校验的资料（D-6 现在靠 nonce/id/seq）；死字段/注释删除或修正 |
+
+### 52.3 处置后的已知残留（如实记录）
+
+1. **A→B→A 双 reload 未根治**：稳定窗 300ms 下 B 若稳定超过 300ms 被应用并 reload，回翻 A
+   仍会再 reload；有效缓解需延迟 reload 或局部重排，属未来工程。
+2. **共享 viewport 报告**：仍可能让「无身份」窗口暂停校准（安全方向，不会学错）；同尺寸
+   窗口的校准学习机会取决于谁最后写报告。
+3. **D-2 请求模型**：进程级广播 + 可重放 + apply 失败不重试；请求负载未消费。
+4. **其他装饰写入者**：2in1/PC 标题按钮桥与 SubWindow/SystemFloating 适配器未收编进单一入口。
+5. **`pushKey` 未消费**：D-6 不证明「上报几何对应本次推送」，只证明「上报看到了本阶段最新
+   推送信号」。
+6. **真机功能矩阵未做**：本轮只做只读观察；§10 的 18 行矩阵与 B-02/B-04/D-8 的复测待做。
+   删除旧 `probe`/`dbg*` 与死 `windows[]` 只在下次冷启动/正常关闭后生效。
+
+### 52.4 门禁与构建（本工作树，rev 246）
+
+| 门禁 | 结果 |
+|---|---|
+| `verify-window-machine.cjs` | OK (49 checks)（新切片 + 身份/歧义/递归 + 生产常量 + null-want 取消 pending） |
+| `verify-safety.cjs` | OK (35 checks) |
+| `check-version-drift.cjs` | OK (40 checks：2.3.0 / rev 246 / 3 native libs) |
+| `check-docs.cjs` | OK（链接 0 broken） |
+| `verify-native-libs.cjs` | OK (3 libraries) |
+| `verify-release.cjs` | OK（+2 条已声明 WARN） |
+| `verify-asar.cjs` | SYNTAX OK | all markers present（rev 246 已 repatch） |
+| hvigor | BUILD SUCCESSFUL（见提交记录） |
+
+（构建与门禁的当次实际输出抄在本轮提交信息与回执中；本文件不复制真机截图/日志。）
+
+## 52.5 评审补修（Round-21b，2026-12-14）
+
+人类在评审后要求「总结审计并修复问题」；lead 交接写权后，本轮只补可静态验证的评审缺口，未改设备状态、未安装新包。
+
+### 52.5.1 评审发现与处置（G 系列）
+
+| # | 级别 | 发现 | 处置 |
+|---|---|---|---|
+| G1 | P2 | `ohsidianOwnEntryTrusted` 的「本窗有焦点」「唯一条目」捷径只证明解析到的条目被选中，不证明它属于本窗：焦点标记滞后或本窗条目尚未写入/被清时，size 门 miss 可信任兄弟条目（焦点窗翻布局、校准因 id 不匹配暂停） | **未改语义**（无真机验证，按 lead 决策保留）；写入 `WINDOW-BEHAVIOR §7` 残留，列为设备矩阵 #12/#13 验证项 |
+| G2 | P2 | trust 表只覆盖 `resolveSystemMode`/`ohsidianOwnWindowId`；`resolveGeometry` 的 size-miss 回退仍经 `focusedEntry`（共享 `systemMode` 作 touch hint）供 insets/decor/keyboard/native 身份使用 | **未改语义**；写入 `WINDOW-BEHAVIOR §7` 残留；待真机混合形态验证后再决定是否加位置匹配或严格信任 |
+| G3 | P3 | `syncFromSystem` 对 `resolveWant()===null`（歧义/未知 override）直接 return，未取消已 arm 的 pending flip，旧目标仍会在 300ms 后应用 | **已修**：`if(want===null){ ohsidianFlipSettleCancel(); return curWant; }`；`verify-window-machine` 新增静态断言（49 checks） |
+| G4 | P3 | `ohsidianPublishSystemMode` 解析失败回退 `{}` 后重写整个 mode 文件，会丢其它窗口条目与 renderer 字段 | **已修**：损坏文件先尽力移存 `ohsidian-mode.json.corrupt`（再失败用 `.corrupt-<ts>`；都失败则跳过发布），随后用新文件重建；不静默覆盖 |
+| G5 | P3 | `ohsidianRecordCaptionCapability` 在 ui-prefs 存在但不可解析时从 `{}` 写回；renderer `ohsidianPublishFrameStyle`/设置写也会在坏 prefs 上覆写 | **已修**：ArkTS 区分缺失/不可读，不可读时仅 warn 并跳过落盘（内存 capability/latch 仍更新）；renderer 新增 `__ohsidianUiPrefsCorrupt`，读失败后所有 `ohsidianWriteUiPrefs` 拒绝写入并只 warn 一次；文件修复/成功读后自动恢复 |
+| G6 | P4 | `pandoc-wasm` 读 mode 仍对 BOM 敏感；`ohsidianPublishFonts` 对坏 fonts 文件会重写（派生缓存） | **已修** pandoc BOM；fonts 缓存保持（派生数据，低风险） |
+| G7 | P4 | `ohsidianSweepStalePushSignals` 不查 live proxies，restore 顺序下可能删活 popout 信号 | **已修**：清扫前按 `getProxyList()` 构造 live 集（`getWindowId()`=xcomponentId），跳过活窗的 `ohsidian-push-<id>.json(.tmp)` |
+| G8 | P4 | 死方法 `ohsidianKeepSystemTitleButtons`（HEAD 已无调用者） | **已删**；tmp 同名债务保留（未改） |
+| G9 | P4 | CHANGELOG/规格中「B-02 不再退回主窗共享」「读改写全部中止写入」等表述过于绝对 | **已改**：CHANGELOG/规格/WINDOW-BEHAVIOR 补充焦点无条目边界、`.corrupt` 与 prefs 守卫例外、G1/G2 残留 |
+
+### 52.5.2 最终门禁与构建（本工作树，rev 246）
+
+| 检查 | 结果 |
+|---|---|
+| `node --check`（touch-mode / pandoc-wasm / main-process / verify-window-machine / verify-release / verify-asar） | 全部通过 |
+| `verify-window-machine.cjs` | OK (49 checks) |
+| `verify-safety.cjs` | OK (35 checks) |
+| `check-version-drift.cjs` | OK (40 checks：2.3.0 / rev 246 / 3 native libs) |
+| `check-docs.cjs` | 108 links, 0 broken, 22 files |
+| `verify-release.cjs` | OK（+2 条已声明 WARN） |
+| `verify-asar.cjs` | OK（FRESH-PROCESS VERIFY: SYNTAX OK | all markers present） |
+| `verify-native-libs.cjs` | OK（3 libraries） |
+| `update-obsidian.mjs --repatch` | 无 WARNING；asar repatch rev 246（含 Round-21b 改动） |
+| hvigor assembleHap | BUILD SUCCESSFUL；signed HAP 269,979,636 B，SHA256 `ED5EEF6416206BED5196A1E00166517C87895B07E61D60831E46CF4DDD8589C1`，2026-12-14 22:09:05（Lead 最终复跑；Round-21b 后再补一处：ui-prefs 损坏时 frameStyle 变更只在写成功后记日志，不每秒刷屏） |
+| HAP 内容抽查 | `obsidian.asar` 含 `__ohsidianUiPrefsCorrupt`、`if(want===null){`、`OHSIDIAN_PATCH_REV="246"`；`ets/modules.abc` 含 `preserved as .corrupt`、`ui-prefs unreadable; caption capability not persisted`、`mode file unreadable; preserved as .corrupt and rebuilding` |
+
+证据状态：`STATIC_CONFIRMED` + `UNIT_TESTED`（49 checks）+ `BUILD_VERIFIED`；`DEVICE_VERIFIED` 仍只有 2026-12-14 的只读观察（已安装 rev245，见 §52.1），未安装本轮新 HAP、未做功能矩阵、未做 G1/G2 真机验证；`USER_ACCEPTED` 未做。
+
+### 52.5.3 未做/残留（不变项另见 §52.3）
+
+1. **G1/G2 信任与几何回退**：未改 focus/单条目捷径与 `resolveGeometry` 的消费者回退顺序；需真机 popout/焦点时序（矩阵 #12/#13）后再决定位置匹配或严格信任。
+2. **A→B→A 双 reload、共享 viewport 报告暂停校准、D-2 请求广播/重放/不重试、2in1/PC 其他装饰写者、`pushKey` 未消费**：同 §52.3，未变。
+3. **Kernel 升级/其他功能**：不在本轮范围。
