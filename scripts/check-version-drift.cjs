@@ -194,7 +194,8 @@ const workflow = P('.github/workflows/build-release.yml');
 if (fs.existsSync(workflow)) {
   const wf = fs.readFileSync(workflow, 'utf8');
   for (const gate of ['verify-native-libs.cjs', 'verify-safety.cjs',
-    'verify-window-machine.cjs', 'check-version-drift.cjs', 'check-docs.cjs']) {
+    'verify-window-machine.cjs', 'verify-mode-file.cjs', 'verify-workflows.cjs',
+    'check-version-drift.cjs', 'check-docs.cjs']) {
     check('CI runs ' + gate, wf.indexOf(gate) >= 0, 'step missing in build-release.yml');
   }
 } else {

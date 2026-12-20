@@ -100,7 +100,7 @@ try {
     'app settings engine diagnostics':
       app.includes('Obsidian 内核') && app.includes('Chromium 内核') &&
       app.includes('Electron 版本') && app.includes('Node 版本'),
-    'app touch patch rev 246': app.includes('var OHSIDIAN_PATCH_REV="246";'),
+    'app touch patch rev 248': app.includes('var OHSIDIAN_PATCH_REV="248";'),
     // rev245/246 identity guards (audit B-02 + Round-21): the resolved entry
     // must pass the trust table (focus / single entry / unique size match), a
     // size-gate miss must not echo a sibling's identity, and the push report
@@ -109,7 +109,9 @@ try {
       app.includes('function ohsidianSameSizeWindowCount(') &&
       app.includes('function ohsidianOwnEntryTrusted(') &&
       app.includes('function ohsidianTouchHint(') &&
-      app.includes('ohsidianOwnEntryTrusted(cfg,g,documentHasFocusSafe(),') &&
+      app.includes('function ohsidianOwnGeometry(') &&
+      app.includes('ohsidianOwnEntryTrusted(cfg,g,window.outerWidth||0,window.outerHeight||0)') &&
+      !app.includes('if(hasFocus)return true;') &&
       app.includes('next.pushId=ps.id'),
     'app B-04 return-flip window removed (Round-21)':
       !app.includes('ohsidianFlipReturnStableMs') &&
@@ -153,7 +155,7 @@ try {
     'app per-window layout mode resolver (A-01)':
       app.includes('function resolveSystemMode(') &&
       app.includes('ohsidianWantFrom("auto",m)') &&
-      app.includes('ohsidianOwnEntryTrusted(cfg,g,documentHasFocusSafe(),'),
+      app.includes('ohsidianOwnGeometry(cfg)'),
     'app migration timeout escape hatch (A-07)':
       app.includes('仍然迁移') && app.includes('编辑器保存超时。'),
     // rev242 (source audit 2026-12-13): the file-safety helpers must be in the
@@ -233,7 +235,11 @@ try {
       app.includes('patchModeFile({backAck:{seq:seq,handled:!!handled') && app.includes('.lightbox'),
     'app back-press ladder fn (round 105)': app.includes('handled=backLadder(touch)===true'),
     'app media codec guidance (round 95 bug 1)': app.includes('ohsidianOfferSystemPlayer'),
-    'app atomic mode-file write (H1)': app.includes('writeModeFileSync'),
+    'app atomically writes its sidecar state, not the ArkTS mode file (WIN-02)':
+      app.includes('RENDERER_FILE="/ohsidian-renderer.json"') &&
+      app.includes('function writeRendererStateSync(') &&
+      !app.includes('writeModeFileSync') &&
+      app.includes('fsMod.renameSync(tmp,p);'),
     'app trash meta sidecar (F2)': app.includes('.ohsidian-trash-meta.json'),
     'main trash purge will-quit pass (F-N16)': main.includes('__ohTrashPurgeOnce'),
     'main frame default unset=native (round 93e)': main.includes('k.frame==null'),

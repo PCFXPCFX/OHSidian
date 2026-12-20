@@ -22,6 +22,7 @@
 | 文档 | 用途 |
 |---|---|
 | [RELEASE](RELEASE.md) | 发布前检查清单、签名、哈希、tag 流程 |
+| [PRE-RELEASE](pre-release/README.md) | 预发布（RC）版本号、tag、CI 与验收规则 |
 | [CHANGELOG](CHANGELOG.md) | 对外版本记录 |
 | [STYLUS](STYLUS.md) | 手写笔方案、18 个评测场景、发版验收 |
 | [PERFORMANCE](PERFORMANCE.md) | 真机性能结论与已修复项 |

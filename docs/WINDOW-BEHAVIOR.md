@@ -109,7 +109,8 @@
 
 | 文件 | 写入方 | 字段 |
 |---|---|---|
-| `ohsidian-mode.json` | **多写者、按字段归属**：共享字段仅主窗口写（`browser1`）；每个窗口只写自己的 `windows[id]` 条目；`keyboard` 由触发 IME 的窗口写；渲染层写 `override`/`fontScaleOverride`/`systemFontOverride`/`backAck`；`BackPressBridge` 写 `backPress`/`backAck` | 共享：`systemMode`、`insets`、`colorScheme`、`fontScale`、`windowDecor`、`sandbox*`；逐窗口：`l/t/w/h`、`insetsTop/Bottom`、`decor`、`keyboard`、`systemMode`、`xcomponentId` |
+| `ohsidian-mode.json` | **ArkTS 单写**：共享字段仅主窗口写（`browser1`；`windowCount` 是所有 ArkTS 窗口写入的同一派生值）；每个窗口只写自己的 `windows[id]` 条目；`keyboard` 由触发 IME 的窗口写；`BackPressBridge` 只写 `backPress`（同一进程 UI 线程） | 共享：`systemMode`、`insets`、`colorScheme`、`fontScale`、`windowDecor`、`windowCount`、`sandbox*`；逐窗口：`l/t/w/h`、`insetsTop/Bottom`、`decor`、`keyboard`、`systemMode`、`xcomponentId` |
+| `ohsidian-renderer.json` | 渲染层写（2026-12-19 起；ArkTS 只读） | `override`、`fontScaleOverride`、`systemFontOverride`、`backAck`；首次写入时从旧 mode 文件迁移。损坏/数组内容先移存为 `ohsidian-renderer.json.corrupt-<time>-<rand>` 再重建，普通写入仍用私有临时名 + JSON 回读 + rename |
 | `ohsidian-viewport.json` | 各窗口渲染层共同写（共享文件） | `w`、`h`、`dpr`、`ts`、`padTop/padLeft`、`hdrY/hdrH`、`tbY/tbH`、`mobile`、`insetTop`；命中自身推送信号时另带 `pushId`、`pushNonce`、`pushSeq`、`pushKey` |
 | `ohsidian-ui-prefs.json` | 渲染层写偏好，ArkTS 补写 `systemCaptionAvailable` | 边框样式、按钮偏好、隐藏状态栏 |
 | `ohsidian-push-<id>.json` | ArkTS 单写（每窗口一个文件） | 最近一次视口推送的 `id`/`nonce`/`seq`/`key`/`ts`；`nonce` 每舞台生成。渲染层回显 `pushId`/`pushNonce`/`pushSeq` 用于校准因果门（规格 v2.0 D-6 / Round-21）。舞台预加载与销毁时删除自身文件；主窗每进程首次 pre-load 清扫残留（含 `.tmp`，B-06） |
@@ -120,9 +121,14 @@
   （`ohsidianPublishSystemMode` 内无 await；`BackPressBridge` 注释同述；归档 round-31 同一结论）。
   rev245 的 B-01「非主窗写入前再读共享字段」基于不可达前提，已撤销；它还会把本 pass 刚清掉的
   `focusedWindow` 复活（自审 P2）。
-- **真正的并发方是渲染层**：`patchModeFile`/`writeModeFileSync` 读整文件后写回；若与 ArkTS
-  整文件写交错，仍可能短暂回滚 ArkTS 字段（NF-010 已知债务）。`tmp+rename` 只保证单次写不撕裂。
-  当前缓解：渲染层写前重读、ArkTS 字段由事件自愈；彻底方案（sidecar + 主窗合并）仍是中期项。
+- **渲染层不再改写 ArkTS 的 mode 文件（2026-12-19 WIN-02）**：渲染层字段拆到
+  `ohsidian-renderer.json`，`patchModeFile` 只写这个 sidecar；每次写入使用私有临时名
+  （pid/时间/随机数）、读回校验 JSON 后原子 rename，失败不回退为直接截断覆盖。旧 mode 文件里
+  的渲染层字段在首次写入时迁移；`BackPressBridge` 用 sidecar 的 `override`/`backAck`（sidecar
+  缺失时才回退旧 mode 字段）。损坏或数组 JSON 不会被当作有效 state；先移存为
+  `ohsidian-renderer.json.corrupt-<time>-<rand>` 再重建。**残留**：多个渲染层进程仍可能对同一 sidecar 的
+  `override`/`fontScaleOverride`/`backAck` 做读改写，但 ArkTS 的 geometry/insets/keyboard/
+  focusedWindow 已不在该文件中，不会再被渲染层快照回滚。
 - **死条目（真机 2026-12-14）**：rev245 及之前 `windows[id]` 从不在关闭时删除；设备上 1 个活窗
   （WMS 仅 `obsidian0`）却有 `browser1/browser4/browser6` 三条，旧 `probe`/`dbg*` 字段自
   2026-10-18 残留。Round-21：关闭/舞台销毁删自身条目与 `focusedWindow`；主窗每进程首次
@@ -136,28 +142,26 @@
 - **清扫与活窗（Round-21b）**：`ohsidianSweepStalePushSignals` 跳过 `getProxyList()` 中存活
   代理的 `ohsidian-push-<id>.json(.tmp)`，避免 restore 顺序下误删活 popout 的信号。
 
-**身份歧义（B-02 / Round-21）**：`resolveGeometry` 返回的条目只在「本窗有焦点 / 唯一窗口 /
-唯一尺寸匹配且条目尺寸确实等于本窗外接尺寸」时被信任。同尺寸候选 >1、或尺寸门 miss 后经
-`focusedEntry` 回退到别的窗口时：`resolveSystemMode` 返回 `ambiguous`，`resolveWant` 返回
-`null`（**保持当前布局，不跟随焦点窗或主窗的共享模式**）；`ohsidianOwnWindowId` 返回空，
-不回显 `pushId/pushNonce/pushSeq`。ArkTS 校准要求 `pushId=本窗 + nonce=本阶段 + seq=最新`，
-否则不学习（不再回退时间戳门）。歧义窗口最坏是**暂停校准**（安全方向），不会拿别的窗口几何学习。
+**身份歧义（B-02 / Round-21 / 2026-12-19 WIN-01）**：`resolveGeometry` 返回的条目只在
+「单窗会话（`windowCount<=1`）」或「唯一尺寸匹配且条目尺寸确实等于本窗外接尺寸」时被信任；
+旧 mode 文件没有 `windowCount` 时按有效条目数降级。
+`document.hasFocus()`/`cfg.focusedWindow` 不再是身份证明：同尺寸候选 >1、或尺寸门 miss 后经
+`focusedEntry` 回退到别的窗口时，`resolveSystemMode` 返回 `ambiguous`，`resolveWant` 返回
+`null`（保持当前布局）；`ohsidianOwnWindowId` 返回空，不回显 `pushId/pushNonce/pushSeq`。
+`readInsets`、`applyWindowDecor`、`ohsidianNativeWindowKey`、`ohsidianNativeXComponentId` 都统一
+走 `ohsidianOwnGeometry`；歧义时这些消费者取 0/空，不借用兄弟窗口字段。**键盘是表现层例外**：
+渲染层没有可验证窗口 ID，聚焦窗口可能仍是唯一 IME 持有者（Round-99），因此
+`resolveKeyboardEntry` 只在 `document.hasFocus()` 为真时，允许取唯一非零 keyboard 的候选；
+后台窗口保持 0。单窗口（`windowCount<=1`）/无条目保留旧的顶层共享字段回退。ArkTS 校准要求
+`pushId=本窗 + nonce=本阶段 + seq=最新`，否则不学习。
 
-**Round-21b 评审残留（未在无真机下改语义，待矩阵第 12/13 行验证）**：
-
-- `ohsidianOwnEntryTrusted` 的「本窗有焦点」与「唯一条目」捷径仍可能信任兄弟条目：焦点标记
-  （`focusedWindow`）滞后，或本窗条目尚未写入/已被清时，size 门 miss 下 `resolveGeometry`
-  可返回聚焦窗/旧窗条目，而 trust 表只看 focus/单条目，不验证该条目确实属于本窗；焦点窗会
-  采用别的窗口的布局（可能翻成触摸并 reload），校准则因 id 不匹配暂停。
-- trust 表只覆盖 `resolveSystemMode` 与 `ohsidianOwnWindowId`；`resolveGeometry` 仍把
-  `focusedEntry`（以顶层共享 `systemMode` 作 touch hint）作为 size miss 回退，safe area
-  （`readInsets`）、`applyWindowDecor`、`resolveKeyboardEntry`、`ohsidianNativeWindowKey`/
-  `ohsidianNativeXComponentId` 等消费者未过 trust 表。混合形态（主窗 touch + 桌面 popout）下
-  后台 popout 在 size miss 时可能拿到焦点窗的 insets/decor/keyboard/xcomponentId。
+**真机待验证（2026-12-19 审计后）**：上述 identity/insets 收紧与键盘聚焦回退尚未上真机；
+重点观察多窗口同尺寸、size miss、快速 A→B→A 下的窗口布局、键盘工具栏（Round-99）和
+安全区/decor 是否出现瞬时回退。
 
 `systemMode` 由实时形态决定：窗口形态发布 `desktop`，触摸形态发布 `touch`。
 渲染层先按 `windows[id]` 条目（尺寸 + `focusedWindow` 匹配）取自己的 `systemMode`；
-单窗口/无条目时退回顶层共享值，多窗后台窗口无法确认自身条目时保持当前布局（Round-21）——
+单窗（`windowCount<=1`）/无条目时退回顶层共享值，多窗后台窗口无法确认自身条目时保持当前布局（Round-21）——
 因此弹 out 窗口发布 `desktop` 不会再把触摸全屏主窗口翻成桌面布局（A-01）。
 
 同一「单所有者」原则适用于系统栏与状态栏配色：`ohsidianApplySystemBars` 与

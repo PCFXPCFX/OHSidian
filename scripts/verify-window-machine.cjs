@@ -89,15 +89,18 @@ vm.createContext(sandbox);
 vm.runInContext(
   winBlock + '\n' + idBlock + '\n' +
   'module.exports={ohsidianFlipShouldApply,ohsidianWantFrom,ohsidianSameSizeWindowCount,' +
+  'ohsidianWindowCount,' +
   'ohsidianOwnEntryTrusted,ohsidianTouchHint,resolveGeometry,resolveSystemMode,resolveWant,' +
-  'ohsidianOwnWindowId};',
+  'ohsidianOwnWindowId,ohsidianOwnGeometry,resolveKeyboardEntry,readInsets};',
   sandbox,
   { filename: 'OH-WINDOW+OH-WINDOW-ID(from touch-mode.js)' }
 );
 const api = sandbox.module.exports;
 for (const n of ['ohsidianFlipShouldApply', 'ohsidianWantFrom', 'ohsidianSameSizeWindowCount',
+  'ohsidianWindowCount',
   'ohsidianOwnEntryTrusted', 'ohsidianTouchHint', 'resolveGeometry', 'resolveSystemMode',
-  'resolveWant', 'ohsidianOwnWindowId']) {
+  'resolveWant', 'ohsidianOwnWindowId', 'ohsidianOwnGeometry', 'resolveKeyboardEntry',
+  'readInsets']) {
   if (typeof api[n] !== 'function') throw new Error('sliced block does not define ' + n);
 }
 
@@ -134,19 +137,21 @@ check('M1 unknown override -> null (caller keeps current)',
   want('weird', 'touch') === null);
 
 /* ---- B-02 / Round-21: identity trust tables ---- */
-function makeCfg(entries, focused, override) {
+function makeCfg(entries, focused, override, windowCount) {
   const wins = {};
   for (const e of entries) {
     wins[e.id] = {
       w: e.w, h: e.h, l: e.l || 0, t: e.t || 0,
-      systemMode: e.mode, keyboard: 0, xcomponentId: e.id
+      insetsTop: e.insetsTop || 0, insetsBottom: e.insetsBottom || 0,
+      systemMode: e.mode, keyboard: e.keyboard || 0, xcomponentId: e.id
     };
   }
   return {
     systemMode: entries.length ? entries[0].mode : 'touch',
     windows: wins,
     focusedWindow: focused || '',
-    override: override || 'auto'
+    override: override || 'auto',
+    windowCount: windowCount !== undefined ? windowCount : entries.length
   };
 }
 function env(cfg, ow, oh, focus) {
@@ -170,16 +175,40 @@ check('B-02 unique-size count sees 1 candidate', sameSize(makeCfg([mainTouch, po
 check('B-02 size-miss count sees 0 candidates', sameSize(cfg, 1140, 724) === 0);
 
 check('B-02 same-size background entry is NOT trusted',
-  trusted(cfg, cfg.windows.browser2, false, 1244, 818) === false);
-check('B-02 same-size FOCUSED entry is trusted',
-  trusted(cfg, cfg.windows.browser2, true, 1244, 818) === true);
+  trusted(cfg, cfg.windows.browser2, 1244, 818) === false);
+env(cfg, 1244, 818, true);
+check('B-02 same-size entry is NOT trusted even with document focus',
+  api.ohsidianOwnGeometry(cfg) === null);
 cfg = makeCfg([mainTouch, popoutBig], 'browser2');
 check('B-02 unique-size background entry is trusted',
-  trusted(cfg, cfg.windows.browser2, false, 1400, 1000) === true);
+  trusted(cfg, cfg.windows.browser2, 1400, 1000) === true);
 check('B-02 size-miss focus fallback entry is NOT trusted',
-  trusted(cfg, cfg.windows.browser2, false, 1140, 724) === false);
+  trusted(cfg, cfg.windows.browser2, 1140, 724) === false);
 check('B-02 single-entry session entry is trusted even on a size miss',
-  trusted(makeCfg([mainTouch], ''), mainTouch, false, 1140, 724) === true);
+  trusted(makeCfg([mainTouch], ''), mainTouch, 1140, 724) === true);
+check('WIN-01 live-window count uses the published field',
+  api.ohsidianWindowCount(makeCfg([mainTouch, popoutBig], 'browser2')) === 2);
+{
+  const legacy = makeCfg([mainTouch, popoutBig], 'browser2');
+  delete legacy.windowCount;
+  check('WIN-01 live-window count falls back to valid entries for legacy files',
+    api.ohsidianWindowCount(legacy) === 2);
+}
+{
+  /* A session can still have a stale lone entry while another window is
+     alive. windowCount says "not a single-window layout", so no consumer may
+     trust that entry. */
+  const c = makeCfg([mainTouch], '', 'auto', 2);
+  check('WIN-01 lone stale entry in a multi-window session is not trusted',
+    trusted(c, mainTouch, 1244, 818) === false);
+  env(c, 1244, 818, false);
+  check('WIN-01 multi-window lone entry -> no own geometry',
+    calls(() => api.ohsidianOwnGeometry(c)).value === null);
+  check('WIN-01 multi-window lone entry -> mode is ambiguous',
+    calls(() => api.resolveSystemMode(c)).value === 'ambiguous');
+  check('WIN-01 multi-window lone entry -> no top-level insets fallback',
+    api.readInsets().top === 0 && api.readInsets().bottom === 0);
+}
 
 /* ---- B-02 / Round-21: background must keep its layout on ambiguity ---- */
 env(makeCfg([mainTouch, popoutSame], 'browser2'), 1244, 818, false);
@@ -189,8 +218,8 @@ env(makeCfg([mainTouch, popoutSame], 'browser2'), 1244, 818, false);
 check('B-02 same-size background -> want is null (keep current layout, no reload)',
   calls(() => api.resolveWant(state.cfg)).value === null);
 env(makeCfg([mainTouch, popoutSame], 'browser2'), 1244, 818, true);
-check('B-02 same-size FOCUSED -> resolves its own desktop mode',
-  calls(() => api.resolveSystemMode(state.cfg)).value === 'desktop');
+check('WIN-01 hasFocus=true with same-size sibling -> mode is ambiguous',
+  calls(() => api.resolveSystemMode(state.cfg)).value === 'ambiguous');
 env(makeCfg([mainTouch, popoutBig], 'browser2'), 1400, 1000, false);
 check('B-02 unique-size background -> resolves its own desktop mode',
   calls(() => api.resolveSystemMode(state.cfg)).value === 'desktop');
@@ -198,8 +227,8 @@ env(makeCfg([mainTouch, popoutBig], 'browser2'), 1140, 724, false);
 check('B-02 size-miss background -> ambiguous (would otherwise adopt the focused sibling)',
   calls(() => api.resolveSystemMode(state.cfg)).value === 'ambiguous');
 env(makeCfg([mainTouch, popoutBig], 'browser2'), 1140, 724, true);
-check('B-02 size-miss FOCUSED -> follows the focused entry',
-  calls(() => api.resolveSystemMode(state.cfg)).value === 'desktop');
+check('WIN-01 hasFocus=true with size-miss focus fallback -> mode is ambiguous',
+  calls(() => api.resolveSystemMode(state.cfg)).value === 'ambiguous');
 env(makeCfg([mainTouch], ''), 1140, 724, false);
 check('B-02 single-window background keeps the shared fallback',
   calls(() => api.resolveSystemMode(state.cfg)).value === 'touch');
@@ -222,6 +251,74 @@ check('B-02 focused window -> echoes its own id',
 env(makeCfg([mainTouch], ''), 1140, 724, false);
 check('B-02 single-window session -> echoes its id even on a size miss',
   calls(() => api.ohsidianOwnWindowId()).value === 'browser1');
+
+/* ---- WIN-01: focus is never an identity proof; every consumer is gated ---- */
+env(makeCfg([mainTouch, popoutSame], 'browser2'), 1244, 818, true);
+check('WIN-01 hasFocus=true same-size focused marker does not echo a sibling id',
+  calls(() => api.ohsidianOwnWindowId()).value === '');
+env(makeCfg([mainTouch, popoutBig], 'browser2'), 1140, 724, true);
+check('WIN-01 hasFocus=true size-miss focus fallback -> no own geometry',
+  calls(() => api.ohsidianOwnGeometry(state.cfg)).value === null);
+env(makeCfg([mainTouch, popoutBig], 'browser2'), 1400, 1000, false);
+check('WIN-01 unique-size geometry is trusted without focus',
+  calls(() => api.ohsidianOwnGeometry(state.cfg)).value === state.cfg.windows.browser2);
+
+const insetsMain = { id: 'browser1', w: 1244, h: 818, mode: 'touch',
+  insetsTop: 38, insetsBottom: 20 };
+const insetsPopout = { id: 'browser2', w: 1244, h: 818, mode: 'desktop',
+  insetsTop: 0, insetsBottom: 0 };
+const insetsBig = { id: 'browser2', w: 1400, h: 1000, mode: 'desktop',
+  insetsTop: 7, insetsBottom: 9 };
+{
+  const c = makeCfg([insetsMain, insetsPopout], 'browser2');
+  c.insets = { top: 99, bottom: 99 };
+  env(c, 1244, 818, true);
+  const ins = api.readInsets();
+  check('WIN-01 same-size focus conflict -> insets are not borrowed (0,0)',
+    ins.top === 0 && ins.bottom === 0, JSON.stringify(ins));
+}
+env(makeCfg([insetsMain, insetsBig], 'browser2'), 1400, 1000, false);
+{
+  const ins = api.readInsets();
+  check('WIN-01 unique-size window -> its own insets',
+    ins.top === 7 && ins.bottom === 9, JSON.stringify(ins));
+}
+env(makeCfg([insetsMain], ''), 1140, 724, false);
+{
+  const ins = api.readInsets();
+  check('WIN-01 single-window size miss -> its own insets',
+    ins.top === 38 && ins.bottom === 20, JSON.stringify(ins));
+}
+{
+  const c = makeCfg([insetsMain, insetsPopout], 'browser2', 'touch');
+  c.insets = { top: 99, bottom: 99 };
+  env(c, 1140, 724, false);
+  const ins = api.readInsets();
+  check('WIN-01 override=touch background size miss -> insets are 0',
+    ins.top === 0 && ins.bottom === 0, JSON.stringify(ins));
+}
+env({ systemMode: 'touch', windows: {}, insets: { top: 12, bottom: 34 } }, 1140, 724, false);
+{
+  const ins = api.readInsets();
+  check('WIN-01 no window entries keeps the legacy top-level insets fallback',
+    ins.top === 12 && ins.bottom === 34, JSON.stringify(ins));
+}
+
+const kbMain = { id: 'browser1', w: 1244, h: 818, mode: 'touch', keyboard: 0 };
+const kbPopout = { id: 'browser2', w: 1244, h: 818, mode: 'desktop', keyboard: 344 };
+const kbBig = { id: 'browser2', w: 1400, h: 1000, mode: 'desktop', keyboard: 344 };
+env(makeCfg([kbMain, kbPopout], 'browser2'), 1244, 818, true);
+check('WIN-01 focused renderer keeps the sole IME keyboard (focus-gated fallback)',
+  api.resolveKeyboardEntry(state.cfg) === state.cfg.windows.browser2);
+env(makeCfg([kbMain, kbPopout], 'browser2'), 1244, 818, false);
+check('WIN-01 background same-size siblings -> keyboard entry is null',
+  api.resolveKeyboardEntry(state.cfg) === null);
+env(makeCfg([kbMain, kbBig], 'browser2', 'touch'), 1140, 724, false);
+check('WIN-01 override=touch background size miss -> keyboard entry is null',
+  api.resolveKeyboardEntry(state.cfg) === null);
+env(makeCfg([kbMain, kbBig], 'browser2'), 1400, 1000, false);
+check('WIN-01 unique-size window -> its own keyboard entry',
+  api.resolveKeyboardEntry(state.cfg) === state.cfg.windows.browser2);
 
 /* Explicit override must not touch the geometry at all. */
 env(makeCfg([mainTouch, popoutBig], 'browser2'), 1140, 724, false);
@@ -268,8 +365,14 @@ check('renderer still resolves the per-window system mode',
   SRC.indexOf("return \"ambiguous\"") >= 0);
 check('renderer focusedEntry uses the geometry-free touch hint',
   SRC.indexOf('var touch=ohsidianTouchHint(cfg);') >= 0);
-check('renderer guards own identity with the trust table',
-  SRC.indexOf('ohsidianOwnEntryTrusted(cfg,g,documentHasFocusSafe(),') >= 0);
+check('renderer trust table has no document-focus bypass',
+  SRC.indexOf('function ohsidianOwnEntryTrusted(cfg,g,ow,oh)') >= 0 &&
+  SRC.indexOf('if(hasFocus)return true;') < 0 &&
+  SRC.indexOf('documentHasFocusSafe') < 0);
+check('renderer identity consumers go through ohsidianOwnGeometry',
+  (SRC.match(/ohsidianOwnGeometry\(/g) || []).length >= 7);
+check('renderer only resolves raw geometry inside the trusted wrapper',
+  (SRC.match(/=\s*resolveGeometry\(cfg\)/g) || []).length === 1);
 check('renderer echoes the push id and nonce with the seq',
   SRC.indexOf('next.pushId=ps.id') >= 0 && SRC.indexOf('next.pushNonce=ps.nonce') >= 0);
 check('renderer dedupe compares identity/nonce too',
@@ -280,7 +383,10 @@ check('B-04 500ms return window is removed (Round-21)',
   SRC.indexOf('ohsidianFlipPrevRendered') < 0 &&
   SRC.indexOf('var stableMs=returnFlip?') < 0);
 check('renderer mode/fonts reads tolerate a UTF-8 BOM (Round-21)',
-  (SRC.match(/JSON\.parse\(txt\.replace\(\/\^\\uFEFF\/,""\)\)/g) || []).length >= 3);
+  SRC.includes('JSON.parse(fsMod.readFileSync(p,"utf8").replace(/^\\uFEFF/,""))') &&
+  SRC.includes('JSON.parse(modeText.replace(/^\\uFEFF/,""))') &&
+  SRC.includes('JSON.parse(rendererText.replace(/^\\uFEFF/,""))') &&
+  SRC.includes('JSON.parse(txt.replace(/^\\uFEFF/,""))'));
 /* Round-21 self-audit: an ambiguous resolveWant() (null) must also disarm a
    pending flip, otherwise a target resolved before the ambiguity still fires
    after the settle timer and contradicts "ambiguous => keep current layout". */

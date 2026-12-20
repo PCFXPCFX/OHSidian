@@ -1,7 +1,9 @@
 # 发布流程：构建、门禁、签名与 Release
 
-> 适用版本：**v2.3.0（弹窗接管与启动/窗口审计）**。发布前按第 1 节逐项打勾；构建细节与
+> 适用版本：**v2.4.0-rc.1（Electron 40 基座 + 窗口状态机与审计修复）**。发布前按第 1 节逐项打勾；构建细节与
 > CI 实现见第 2–5 节。安装包体积分析已归档到 [archive/HAP-SIZE](archive/HAP-SIZE.md)。
+>
+> 预发布（RC）流程见 [PRE-RELEASE](pre-release/README.md)。
 
 ## 1. 发布前检查清单
 
@@ -10,8 +12,9 @@
 ### 1.1 版本与文档
 
 - [ ] `AppScope/app.json5`：`versionName` 与本次 tag 一致，`versionCode` 单调递增
-      （当前 `2.3.0` = `2030055`，即 主*1e6+次*1e4+修订*100+构建号；**不要**改回
-      `2030000`，那会让新包低于已发布版本而无法升级）。
+      并按 [PRE-RELEASE](pre-release/README.md) 的规则取值（RC 用 `base+N`，正式版用
+      `base+99`）；tag 构建会校验提交值，不一致直接失败。新规则只适用于新 tag，
+      历史已发布 tag 不重打、不按新规则补发。
 - [ ] `README.md` / `README_EN.md` 的版本号、系统要求、构建命令与当前实现一致。
 - [ ] `node scripts/check-docs.cjs` 通过（相对链接无失效）。
 - [ ] `node scripts/check-version-drift.cjs` 通过：`app.json5` 版本 / 补丁 rev /
@@ -51,6 +54,9 @@
 node scripts/check-docs.cjs
 node scripts/check-version-drift.cjs
 
+# workflow 的 shell run 正文不得内联 GitHub 表达式（CI-01/02 注入门禁）
+node scripts/verify-workflows.cjs
+
 # 引擎原生库（LFS 指针防混入；清单 scripts/native-libs-manifest.json）
 node scripts/verify-native-libs.cjs
 
@@ -59,6 +65,9 @@ node scripts/verify-safety.cjs
 
 # 窗口决策/身份门禁（override 表 / 翻转稳定触发 / 身份信任与递归边界，规格 v2.0）
 node scripts/verify-window-machine.cjs
+
+# 渲染层 mode 文件拆分 / 写者隔离（WIN-02）
+node scripts/verify-mode-file.cjs
 
 # release asar 必须干净
 node scripts/verify-release.cjs
@@ -77,7 +86,8 @@ node scripts/stylus-eval/run.mjs --mode gate
 手写改动（`ohsidian-ink.js`、Pen Kit、PDF 写回）必须跑 gate；文件删除/回收站/仓库迁移
 改动必须跑 `verify-safety`；窗口模式/边框/状态栏改动必须同时跑 `verify-window-machine`
 并对照 [WINDOW-STATE-MACHINE-v2](WINDOW-STATE-MACHINE-v2.md) §10 矩阵做真机回归；
-纯文档/构建改动可只跑 `check-docs` + `check-version-drift`。
+改发布 workflow 必须跑 `verify-workflows`；改 mode 文件读写必须跑 `verify-mode-file`；
+纯文档改动可只跑 `check-docs` + `check-version-drift`。
 需要宣传素材时用 `--mode capture`，详见 [STYLUS](STYLUS.md) 第 9 节。
 
 ### 1.3 本地构建与真机冒烟
@@ -92,9 +102,9 @@ hvigorw assembleHap --mode module -p product=default -p buildMode=debug --no-dae
       （`verify-asar` 的 PluginManager 工厂门禁已覆盖"压缩类被补丁截断"这类回归）；
 - [ ] 设置 → 手写笔可打开，笔能出墨，关闭后 PDF 叠层为 0；
 - [ ] 打开 PDF 写一笔，离开后注释位置正确（不整体左下偏移）；
-- [ ] 关于页显示 `2.3.0`、内核 `1.15.1`；弹窗/深浅色跟随/PDF 打开/删除文案/换仓/字体列表冒烟正常。
+- [ ] 关于页显示与 `AppScope/app.json5` 一致的版本、内核 `1.15.1`；弹窗/深浅色跟随/PDF 打开/删除文案/换仓/字体列表冒烟正常。
 - [ ] 微信输入法：前缀 + 手写候选 + 退格一次，正文不被吞（清单见 [IME-BRIDGE](IME-BRIDGE.md) §4）。
-- [ ] 出货 HAP 归档：记录构建提交（须含 `ink rev 63`、touch rev 220）、HAP sha256、`asar-fingerprint` 的
+- [ ] 出货 HAP 归档：记录构建提交（须含 `ink rev 63`、touch rev 248）、HAP sha256、`asar-fingerprint` 的
       app.js / main.js 内容指纹，写入 Release 说明；tag 指向该构建提交，避免"tag ≠ 实际出货"。
 
 本地 HAP 只用于冒烟；对外发布包由 CI 以 tag 重新构建。
@@ -109,19 +119,26 @@ agent 探针只通过 `node scripts/build-agent.mjs` 临时注入，产物在
 
 `.github/workflows/build-release.yml` 在**推送 `v*` 标签**或**手动触发**时运行：
 
-1. Checkout（含 LFS：`libelectron.so` 等大文件）；
-2. 下载官方 **HarmonyOS command-line-tools**（含 hvigor、ohpm、SDK）；
-3. 从 `build-profile.example.json5` 生成 CI 专用 `build-profile.json5`：
-   **compatible `6.0.2(22)` / target `6.1.1(24)`**（与真机验证组合一致）；
-4. `update-obsidian.mjs --repatch` 下载、校验并注入补丁；
-5. `build-pandoc-wasm.mjs` 下载官方 pandoc-wasm（pinned + sha256），生成
+1. 单个构建作业 Checkout（含 LFS：`libelectron.so` 等大文件），并运行文档 / 版本 /
+   安全 / 窗口 / 原生库门禁；
+2. `build-pandoc-wasm.mjs` 下载官方 pandoc-wasm（pinned + sha256），生成
    `resources/resfile/pandoc/`（`pandoc.wasm.gz` ≈ 15.5 MB + 打包后的 service）；
-6. `verify-pandoc-wasm.cjs` 行为门禁（markdown→html/docx、Lua filter、PDF 拒绝）；
-7. `verify-asar.cjs` + `verify-release.cjs`；
-8. `hvigorw assembleHap`；
-9. 按桌面图标矩阵（`ohsidian` / `obsidian`）各产出一个 HAP，附
-   `SHA256SUMS.txt`、`MD5SUMS.txt` 与图标预览；
-10. tag 推送时合并矩阵产物，创建 GitHub Release；手动触发时作为 workflow artifact。
+3. `verify-pandoc-wasm.cjs` 行为门禁（markdown→html/docx、Lua filter、PDF 拒绝）；
+4. `update-obsidian.mjs --repatch` 下载、校验并注入补丁；`verify-asar.cjs` 与
+   `verify-release.cjs` 校验补丁；
+5. 下载并校验官方 **HarmonyOS command-line-tools**（含 hvigor、ohpm、SDK）一次，
+   两个图标变体在同一作业内复用，不再重复下载/解压工具链；
+6. 从 `build-profile.example.json5` 生成 CI 专用 `build-profile.json5`：
+   **compatible `6.0.2(22)` / target `6.1.1(24)`**（与真机验证组合一致），按需签名并安装
+   ohpm 依赖；
+7. `scripts/ci/release-version.cjs` 解析并校验 tag 版本（tag 必须与 `app.json5` 一致）；
+8. 在同一作业内依次构建 `ohsidian` / `obsidian` 两种桌面图标变体（每种各出 signed/unsigned
+   HAP），并校验 HAP 内 `startIcon` 与图标源文件一致；
+9. 合并两种图标的产物（HAP、`SHA256SUMS.txt`、`MD5SUMS.txt` 与图标预览）上传为 workflow
+    artifact；
+10. tag 推送时创建 GitHub Release（RC tag 为 pre-release）；手动触发时保留 workflow artifact。
+
+工具链只在单个构建作业中下载并解压一次，两种图标顺序构建。
 
 ### 2.1 必须配置一次的变量
 
@@ -129,15 +146,16 @@ agent 探针只通过 `node scripts/build-agent.mjs` 临时注入，产物在
 
 | 变量 | 作用 |
 |---|---|
-| `HARMONYOS_CLI_URL` | **Linux x64** Command Line Tools 的下载直链（`.tar.gz` 或 `.zip`） |
-| `HARMONYOS_CLI_SHA256` | 可选但强烈建议：该压缩包的 SHA-256；设置后 CI 校验失败即中止 |
+| `HARMONYOS_CLI_URL` | **Linux x64** Command Line Tools 的下载直链（`.tar.gz` / `.tgz` / `.zip`）；必须为 HTTPS 且主机为华为/dbank 域名 |
+| `HARMONYOS_CLI_SHA256` | **必填**：该压缩包的 64 位十六进制 SHA-256；缺失或格式错误时在解压前失败 |
 
 获取直链：<https://developer.huawei.com/consumer/cn/download/command-line-tools-for-hmos>
 → 选 **Linux X64** → 复制下载链接。华为 CDN 直链有时效，403/404 时回下载页换新链接。
 若官网需要登录，可用社区镜像
 <https://huggingface.co/csukuangfj/harmonyos-commandline-tools> 的对应 linux 包。
 
-不配置 `HARMONYOS_CLI_URL` 时工作流会告警并跳过构建；手动触发时可在输入框临时填 URL。
+不配置 `HARMONYOS_CLI_URL`、或缺少/写错 `HARMONYOS_CLI_SHA256` 时构建作业直接失败；
+没有未验证回退。`workflow_dispatch` 输入和 tag 都经 env 传入并校验，不允许直接拼接进 shell。
 
 ### 2.2 SDK 版本不要改错
 
@@ -187,7 +205,7 @@ Release 附件的 `SHA256SUMS.txt` / `MD5SUMS.txt` 与 HAP 同时生成。产物
 
 ```text
 OHSidian-v<版本>-<图标>-icon-<signed|unsigned>.hap
-# 例：OHSidian-v2.3.0-obsidian-icon-unsigned.hap
+# 例：OHSidian-v2.4.0-rc.1-obsidian-icon-unsigned.hap
 ```
 
 图标段 `ohsidian` / `obsidian` 对应两种桌面图标变体。校验：
@@ -200,28 +218,29 @@ md5sum -c MD5SUMS.txt
 
 ```powershell
 # Windows PowerShell
-Get-FileHash .\OHSidian-v2.3.0-*-icon-unsigned.hap -Algorithm SHA256
-Get-FileHash .\OHSidian-v2.3.0-*-icon-unsigned.hap -Algorithm MD5
+Get-FileHash .\OHSidian-v2.4.0-rc.1-*-icon-unsigned.hap -Algorithm SHA256
+Get-FileHash .\OHSidian-v2.4.0-rc.1-*-icon-unsigned.hap -Algorithm MD5
 ```
 
 ## 5. 发布操作顺序
 
-1. 完成第 1 节清单，提交并推送 `main`；
+1. 完成第 1 节清单，提交并推送目标分支；
 2. 确认 `build-release` 的 `workflow_dispatch` 能跑通（不创建 Release，只产 artifact）；
 3. 打 tag 并推送：
 
    ```bash
-   git tag -a v2.3.0 -m "OHSidian 2.3.0（弹窗接管与启动/窗口审计）"
-   git push origin v2.3.0
+   git tag -a v2.4.0-rc.1 -m "OHSidian 2.4.0-rc.1（Electron 40 基座 + 窗口/审计修复）"
+   git push origin v2.4.0-rc.1
    ```
 
-   **tag 就是版本号**：CI 以 tag 为准，自动把 `versionName`/`versionCode` 写入
-   `app.json5` 再构建；`app.json5` 的值只是无 tag 手动构建时的回退。
+   **tag 决定版本**：CI 解析 tag 并校验 `app.json5` 的 `versionName`/`versionCode` 与规则
+   一致，不一致直接失败；无 tag 手动构建使用 `app.json5` 的值。
 4. Actions 构建完成后检查 Release 附件：两个图标各一个 HAP + 两个哈希文件 + 图标预览；
 5. 下载其中一个 HAP，核对 `SHA256SUMS.txt`，安装并做一次冷启动冒烟；
 6. Release 正文由 `scripts/ci/release-notes-template.md` 渲染（`{{HAP_TABLE}}` /
-   `{{SHA256}}` / `{{MD5}}` / `{{VERSION}}` 自动填充）；单次发布的已知问题可在页面上
-   手动补充。
+   `{{SHA256}}` / `{{MD5}}` / `{{VERSION}}` / `{{TAG}}` / `{{COMMIT}}` 与预发布风险块
+   自动填充）；预发布风险块保持简洁，说明当前引擎基座的未知风险，并附 GitHub
+   Issues 与 QQ 反馈入口；单次发布的已知问题可在页面上手动补充。
 
 ## 6. 常见问题
 
@@ -256,8 +275,9 @@ Get-FileHash .\OHSidian-v2.3.0-*-icon-unsigned.hap -Algorithm MD5
 ## 7. 国内镜像（OSCA 联盟云，可选）
 
 Release 发布后，`build-release` 的 `mirror` 作业会调用 `.github/workflows/mirror-release.yml`，
-把附件上传到 OSCA 联盟云，并在 Release 正文**末尾（校验值之后）**插入「⚡ 国内加速下载」区块
-（只放 OSCA 分享页、新标签页打开，不放直链）；未配置或不可用时不阻断发布。
+把 HAP 与校验文件上传到 OSCA 联盟云；图标预览图不上传。正式版在 Release 正文**末尾（校验值
+之后）**插入「⚡ 国内加速下载」区块（只放 OSCA 分享页、新标签页打开，不放直链）；预发布（RC）
+只上传保存，不在正文插入任何 OSCA 链接。未配置或不可用时不阻断发布。
 
 ### 7.1 OSCA 网关参数（已内置默认值）
 
@@ -311,12 +331,13 @@ WebDAV：OSCA 官方文档以 S3 为主；若控制台"文件网关"另给 WebDA
 
 ### 7.4 发布与验收
 
-1. tag 推送 → `build-release` 创建 Release → 同一次运行的 `mirror` 作业自动上传并写正文
+1. tag 推送 → `build-release` 创建 Release（RC 为 pre-release）→ 同一次运行的 `mirror`
+   作业自动上传；正式版还会写正文区块，RC 只上传不写链接
    （不用等 `release: published`：`GITHUB_TOKEN` 创建的 Release 不会触发新工作流）。
-2. 手动回填：Actions → `mirror-release` → Run workflow → 填 tag（如 `v2.3.0`）。
+2. 手动回填：Actions → `mirror-release` → Run workflow → 填 tag。
 3. 上传前先 `rclone lsd` 预检凭据：报 `InvalidAccessKeyId` 时按 7.2 重新填 Secrets。
-4. 成功日志：`mirror: s3 uploaded N file(s) under releases/<tag>/`，Release 顶部出现 TIP 区块
-   （分享页 + 提取码 + `v<tag>/` 提示）。
+4. 成功日志：`mirror: s3 uploaded N file(s) under releases/<tag>/`，正式版 Release 末尾出现
+   TIP 区块（分享页 + 提取码 + `v<tag>/` 提示）；预发布只上传，正文不出现 OSCA 链接。
 5. 失败不影响 GitHub Release；修好配置后手动重跑即可（区块幂等替换）。
    重跑时 OSCA 上**已存在的同名对象会跳过**（write-once；不再用 `--immutable`，因为 S3 的 mtime 是上传时间，
    必然与本地不一致），所以只补传新增/失败的文件。

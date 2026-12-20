@@ -45,12 +45,11 @@ const TAG: string = 'BackPressBridge';
 //
 // Channel notes: NativeContext cannot carry it (7 commands, no back, closed
 // source) and JSBind points the wrong way (engine -> ArkTS), so this rides
-// the mode-file channel - the same one the geometry writers use. RMW with a
-// DISTINCT temp suffix + rename publish (atomicity standard from round 94;
-// a private suffix keeps this writer's temp file from ever colliding with
-// another window's geometry publish if abilities ever run multi-process).
-// All ArkTS writers are on one UI thread per process, so intra-process RMW
-// windows are already serialized.
+// the mode-file channel. Audit 2026-12-19 (WIN-02): the renderer now writes
+// override/fontScaleOverride/backAck into ohsidian-renderer.json; this bridge
+// only writes backPress into the ArkTS-owned mode file and reads the renderer
+// state for the verdict/override. Temp names include the window id, time and
+// random nonce so two writers can never share a temp file.
 export class BackPressBridge {
   // Verdict codes for ackOf(). UNKNOWN means "the renderer has not answered
   // for this seq yet" - it must never be treated as "consumed", or the
@@ -60,15 +59,16 @@ export class BackPressBridge {
   static readonly ACK_UNKNOWN: number = -1;
 
   private static readonly MODE_FILE: string = '/ohsidian-mode.json';
+  private static readonly RENDERER_FILE: string = '/ohsidian-renderer.json';
   private static lastSeq: number = 0;
 
   private static modePath(filesDir: string): string {
     return filesDir + BackPressBridge.MODE_FILE;
   }
 
-  // One read path for all three users (publish, verdict, mode query): the
-  // mode file is written by ArkTS and the renderer, so a malformed or
-  // half-written file must degrade to "no answer" instead of throwing.
+  // ArkTS-owned mode file. A malformed or half-written file must degrade to
+  // "no answer" instead of throwing; renderer-owned fields live in
+  // RENDERER_FILE (see readRendererState).
   private static readMode(filesDir: string): Record<string, Object> | null {
     try {
       const filePath: string = BackPressBridge.modePath(filesDir);
@@ -79,7 +79,23 @@ export class BackPressBridge {
       // reader. Without this, a BOM made notify() start from {} and overwrite
       // every other field of the shared mode file.
       const parsed = JSON.parse(fileIo.readTextSync(filePath).replace(/^\uFEFF/, '')) as Record<string, Object>;
-      if (parsed === null) {
+      if (parsed === null || Array.isArray(parsed)) {
+        return null;
+      }
+      return parsed;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  private static readRendererState(filesDir: string): Record<string, Object> | null {
+    try {
+      const filePath: string = filesDir + BackPressBridge.RENDERER_FILE;
+      if (!fileIo.accessSync(filePath)) {
+        return null;
+      }
+      const parsed = JSON.parse(fileIo.readTextSync(filePath).replace(/^\uFEFF/, '')) as Record<string, Object>;
+      if (parsed === null || Array.isArray(parsed)) {
         return null;
       }
       return parsed;
@@ -92,6 +108,7 @@ export class BackPressBridge {
   // can wait for the renderer's verdict on exactly this gesture.
   static notify(filesDir: string, windowId: string): number {
     let published: number = 0;
+    let tmpPath: string = '';
     try {
       let cfg: Record<string, Object> = {};
       // Round-21: distinguish "file missing" (safe to seed) from "file present
@@ -125,15 +142,10 @@ export class BackPressBridge {
         'windowId': windowId,
       };
       cfg['backPress'] = payload;
-      // A new gesture invalidates the previous verdict; the seq check in
-      // ackOf() already guarantees that, this keeps the file honest for logs.
-      const cleared: Record<string, Object> = {
-        'seq': 0,
-        'handled': false,
-        'ts': Date.now(),
-      };
-      cfg['backAck'] = cleared;
-      const tmpPath: string = BackPressBridge.modePath(filesDir) + '.bp.tmp';
+      // A new gesture invalidates the previous verdict through the seq check
+      // in ackOf(); backAck is renderer-owned and lives in RENDERER_FILE.
+      tmpPath = BackPressBridge.modePath(filesDir) + '.bp.' + windowId +
+        '.' + Date.now() + '.' + Math.floor(Math.random() * 1000000000) + '.tmp';
       const tmp = fileIo.openSync(tmpPath,
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
       try {
@@ -141,10 +153,17 @@ export class BackPressBridge {
       } finally {
         fileIo.closeSync(tmp);
       }
+      JSON.parse(fileIo.readTextSync(tmpPath));
       fileIo.renameSync(tmpPath, BackPressBridge.modePath(filesDir));
       published = seq;
       LogUtil.info(TAG, 'back press published: seq=' + seq + ', win=' + windowId);
     } catch (e) {
+      if (tmpPath !== '') {
+        try {
+          fileIo.unlinkSync(tmpPath);
+        } catch (unlinkException) {
+        }
+      }
       // onBackPress is a synchronous system path - failures must never
       // propagate; the gesture is consumed either way.
       LogUtil.warn(TAG, 'back press publish failed: ' + JSON.stringify(e));
@@ -154,7 +173,8 @@ export class BackPressBridge {
 
   // Verdict of the renderer for one gesture: HANDLED / UNHANDLED / UNKNOWN.
   static ackOf(filesDir: string, seq: number): number {
-    const cfg = BackPressBridge.readMode(filesDir);
+    const state = BackPressBridge.readRendererState(filesDir);
+    const cfg = state !== null ? state : BackPressBridge.readMode(filesDir);
     if (cfg === null) {
       return BackPressBridge.ACK_UNKNOWN;
     }
@@ -190,19 +210,30 @@ export class BackPressBridge {
   // the same source of truth the renderer's resolveWant() reads: override
   // wins, then the system window mode.
   static isTouchMode(filesDir: string): boolean {
-    const cfg = BackPressBridge.readMode(filesDir);
-    if (cfg === null) {
-      return false;
-    }
-    const rawOverride = cfg['override'];
     let mode: string = 'auto';
-    if (typeof rawOverride === 'string') {
-      mode = rawOverride as string;
+    const state = BackPressBridge.readRendererState(filesDir);
+    if (state !== null) {
+      const rawOverride = state['override'];
+      if (typeof rawOverride === 'string') {
+        mode = rawOverride as string;
+      }
+    } else {
+      const legacy = BackPressBridge.readMode(filesDir);
+      if (legacy !== null) {
+        const rawOverride = legacy['override'];
+        if (typeof rawOverride === 'string') {
+          mode = rawOverride as string;
+        }
+      }
     }
     if (mode === 'touch') {
       return true;
     }
     if (mode === 'desktop') {
+      return false;
+    }
+    const cfg = BackPressBridge.readMode(filesDir);
+    if (cfg === null) {
       return false;
     }
     const rawSystem = cfg['systemMode'];

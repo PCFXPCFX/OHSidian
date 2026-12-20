@@ -6,10 +6,13 @@
 #     every release, so the URL is resolved in this order:
 #       1. workflow_dispatch input `cli_tools_url`
 #       2. repository variable  vars.HARMONYOS_CLI_URL   (Settings > Variables)
-#       3. the fallback default below (update it when Huawei ships a new build)
-#     Get the current "Command Line Tools" linux-x64 zip URL from
-#     https://developer.huawei.com/consumer/cn/download/ and put it into the
-#     repository variable for reproducible builds.
+#     The URL must be HTTPS on an allowed Huawei/dbank host and end in
+#     .zip/.tar.gz/.tgz. `HARMONYOS_CLI_SHA256` is mandatory and is verified
+#     before extraction; there is no unverified fallback.
+#   - The single build job downloads that archive once, verifies it against the
+#     mandatory vars.HARMONYOS_CLI_SHA256, and builds both launcher icon
+#     variants sequentially in that same job. There is no icon matrix and no
+#     second command-line-tools download/extraction.
 #   - obsidian.asar is NOT stored in the repository. Every build downloads
 #     the official obsidian-<version>.asar.gz pinned by the app package.json,
 #     verifies its SHA-256 hash and RSA-SHA256 signature against the pinned
@@ -24,13 +27,20 @@
 #     workflow writes them to .ci-sign/ and injects a real signingConfig, so
 #     the released HAP is installable out of the box. Without the secrets the
 #     unsigned HAP is published and users sign it themselves (see docs).
+#   - Tag builds resolve vX.Y.Z-rc.N as a GitHub pre-release (versionCode
+#     base + N) and vX.Y.Z as stable (base + 99) through
+#     scripts/ci/release-version.cjs, which validates AppScope/app.json5 and
+#     fails on drift. Pre-releases carry a concise warning about the large
+#     Electron upgrade plus GitHub Issues / QQ feedback links; they are marked
+#     pre-release (not Latest) and are upload-only for OSCA, without a public
+#     OSCA share link.
 #
-# Outputs (build matrix): one .hap per launcher icon (ohsidian / obsidian),
+# Outputs (single build job): one .hap per launcher icon (ohsidian / obsidian),
 # named OHSidian-v<version>-<icon>-icon-<signed|unsigned>.hap, each with
 # SHA256SUMS.txt + MD5SUMS.txt plus a preview PNG of its launcher icon
-# (docs/images/icon-<icon>.png). A follow-up "release" job merges both
-# builds, renders release notes whose download table shows each HAP's icon
-# inline, and attaches everything to a GitHub Release on a v* tag push.
+# (docs/images/icon-<icon>.png). A follow-up "release" job merges the outputs,
+# renders release notes whose download table shows each HAP's icon inline, and
+# attaches everything to a GitHub Release on a v* tag push.
 
 name: build-release
 
@@ -61,20 +71,12 @@ on:
     tags:
       - 'v*'
 
-# Fallback only - prefer vars.HARMONYOS_CLI_URL in repository settings.
-env:
-  CLI_URL_FALLBACK: 'https://developer.huawei.com/consumer/cn/download/'
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write # required to create the GitHub Release
-    strategy:
-      fail-fast: false
-      matrix:
-        # One build per launcher icon; both HAPs attach to the same Release.
-        icon: [ohsidian, obsidian]
     steps:
       - name: Checkout (with LFS for native libs)
         uses: actions/checkout@v5
@@ -129,6 +131,9 @@ jobs:
           node scripts/check-docs.cjs
           node scripts/check-version-drift.cjs
 
+      - name: Verify workflow shell inputs (no expression interpolation in run)
+        run: node scripts/verify-workflows.cjs
+
       # Behavioural gate for the file-safety helpers (trash symlink confinement,
       # migration save barrier, migration staging/cleanup). It runs the exact
       # OH-SAFETY block out of scripts/patches/touch-mode.js in Node with a real
@@ -141,6 +146,9 @@ jobs:
       # the real renderer patch exactly like verify-safety does.
       - name: Verify window state-machine decisions
         run: node scripts/verify-window-machine.cjs
+
+      - name: Verify renderer mode-file state split
+        run: node scripts/verify-mode-file.cjs
 
       # Native engine libraries are git-LFS objects. A checkout that skipped
       # `git lfs pull` leaves 132-byte pointer files behind and hvigor packs them
@@ -168,7 +176,9 @@ jobs:
       # exit "already up to date" without producing an asar, because the
       # asar itself is no longer committed to the repository.
       - name: Fetch, verify and patch obsidian.asar (official source)
-        run: node scripts/update-obsidian.mjs "${{ steps.obsidian.outputs.version }}" --repatch
+        env:
+          OBSIDIAN_VERSION: ${{ steps.obsidian.outputs.version }}
+        run: node scripts/update-obsidian.mjs "$OBSIDIAN_VERSION" --repatch
 
       - name: Verify patched asar (syntax + patch markers)
         run: node scripts/verify-asar.cjs
@@ -183,52 +193,92 @@ jobs:
       - name: Verify release has no device-agent probe
         run: node scripts/verify-release.cjs
 
-      - name: Resolve command-line-tools URL
+      - name: Resolve and validate command-line-tools URL
         id: cli
+        env:
+          CLI_TOOLS_URL_INPUT: ${{ inputs.cli_tools_url }}
+          CLI_TOOLS_URL_CONFIG: ${{ vars.HARMONYOS_CLI_URL }}
         run: |
-          URL="${{ inputs.cli_tools_url || vars.HARMONYOS_CLI_URL }}"
+          set -euo pipefail
+          URL="${CLI_TOOLS_URL_INPUT:-${CLI_TOOLS_URL_CONFIG:-}}"
           if [ -z "$URL" ]; then
-            echo "::warning::No HARMONYOS_CLI_URL configured - the fallback is a download PAGE, not a zip. Set the repository variable for CI to work."
-            URL="${{ env.CLI_URL_FALLBACK }}"
+            echo "::error::No HARMONYOS_CLI_URL configured (repository variable or workflow_dispatch input)."
+            exit 1
           fi
+          case "$URL" in
+            *$'\n'*|*$'\r'*|*' '*|*$'\t'*|*"'"*|*'"'*|*'`'*|*\\*)
+              echo "::error::HARMONYOS_CLI_URL contains forbidden whitespace/quote/backslash characters"
+              exit 1
+              ;;
+            https://*) ;;
+            *)
+              echo "::error::HARMONYOS_CLI_URL must be an HTTPS URL"
+              exit 1
+              ;;
+          esac
+          URL_PATH="${URL%%\?*}"
+          case "$URL_PATH" in
+            *.tar.gz|*.tgz|*.zip) ;;
+            *)
+              echo "::error::HARMONYOS_CLI_URL must point to a .zip/.tar.gz/.tgz archive"
+              exit 1
+              ;;
+          esac
+          HOST="${URL#https://}"
+          HOST="${HOST%%/*}"
+          HOST="${HOST%%:*}"
+          case "$HOST" in
+            *@*)
+              echo "::error::HARMONYOS_CLI_URL must not contain userinfo"
+              exit 1
+              ;;
+            developer.huawei.com|*.huawei.com|*.dbankcdn.cn|*.dbankcdn.com|*.dbankcloud.cn|*.dbankcloud.com) ;;
+            *)
+              echo "::error::HARMONYOS_CLI_URL host is not an allowed Huawei/dbank domain: $HOST"
+              exit 1
+              ;;
+          esac
           echo "url=$URL" >> "$GITHUB_OUTPUT"
 
-      - name: Install HarmonyOS command-line-tools
+      - name: Install HarmonyOS command-line-tools (download once)
+        env:
+          CLI_URL: ${{ steps.cli.outputs.url }}
+          CLI_SHA256: ${{ vars.HARMONYOS_CLI_SHA256 }}
         run: |
           set -euxo pipefail
+          if [ -z "$CLI_SHA256" ]; then
+            echo "::error::HARMONYOS_CLI_SHA256 is required; configure the 64-hex SHA-256 of the command-line-tools archive"
+            exit 1
+          fi
+          if ! printf '%s' "$CLI_SHA256" | grep -Eq '^[0-9A-Fa-f]{64}$'; then
+            echo "::error::HARMONYOS_CLI_SHA256 must be a 64-character hexadecimal digest"
+            exit 1
+          fi
           mkdir -p "$RUNNER_TEMP/ctl"
-          # Huawei direct links carry a signed query string
-          # (?HW-CC-KV=...&HW-CC-Sign=...) - the download must use the FULL
-          # URL, while the archive type is detected from the PATH part.
-          URL_FULL="${{ steps.cli.outputs.url }}"
+          URL_FULL="$CLI_URL"
           URL_PATH="${URL_FULL%%\?*}"
           case "$URL_PATH" in
             *.tar.gz|*.tgz)
               ARCHIVE="$RUNNER_TEMP/ctl.tar.gz"
-              curl -fL --retry 3 -o "$ARCHIVE" "$URL_FULL"
-              tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP/ctl"
+              ARCHIVE_TYPE="tar.gz"
               ;;
             *.zip)
               ARCHIVE="$RUNNER_TEMP/ctl.zip"
-              curl -fL --retry 3 -o "$ARCHIVE" "$URL_FULL"
-              unzip -q "$ARCHIVE" -d "$RUNNER_TEMP/ctl"
+              ARCHIVE_TYPE="zip"
               ;;
             *)
               echo "::error::Cannot detect archive type from HARMONYOS_CLI_URL path: $URL_PATH (expected .tar.gz or .zip)"
               exit 1
               ;;
           esac
-          # S-N12: the CLI tools execute arbitrary build code, and the URL
-          # is plain HTTPS (a compromised CDN/DNS is enough). Pin the
-          # archive's sha256 once in the repository variable
-          # HARMONYOS_CLI_SHA256 (Settings > Variables); CI then fails on
-          # any mismatch. Unset = warned, not enforced.
-          CLI_SHA256="${{ vars.HARMONYOS_CLI_SHA256 }}"
-          if [ -n "$CLI_SHA256" ]; then
-            echo "$CLI_SHA256  $ARCHIVE" | sha256sum -c -
-          else
-            echo "::warning::HARMONYOS_CLI_SHA256 is not set - the command-line-tools download is UNVERIFIED (DNS/CDN hijack would run arbitrary code in CI). Compute 'sha256sum' of the archive once and set the repository variable to enforce it."
-          fi
+          curl -fL --retry 3 -o "$ARCHIVE" "$URL_FULL"
+          # S-N12: pin the archive's sha256 in vars.HARMONYOS_CLI_SHA256. The
+          # archive is verified once, before extraction.
+          echo "$CLI_SHA256  $ARCHIVE" | sha256sum -c -
+          case "$ARCHIVE_TYPE" in
+            tar.gz) tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP/ctl" ;;
+            zip) unzip -q "$ARCHIVE" -d "$RUNNER_TEMP/ctl" ;;
+          esac
           # Anchor on the SDK itself: hvigor validates DEVECO_SDK_HOME
           # against the real SDK directory, so locate it directly instead
           # of guessing from the hvigorw path (layout differs per version).
@@ -265,33 +315,11 @@ jobs:
             echo "::warning::ohpm binary not found under $CTL_ROOT - the ohpm install step will fail"
           fi
 
-      - name: Select launcher icon
-        run: |
-          set -euxo pipefail
-          # HarmonyOS cannot switch the launcher icon at runtime; the icon is
-          # baked from AppScope/resources/base/media at build time. The icon
-          # variant comes from the build matrix.
-          ICON="${{ matrix.icon }}"
-          case "$ICON" in
-            ohsidian|ohsidian-gem|obsidian) ;;
-            *) echo "::error::Unknown app_icon variant: $ICON"; exit 1 ;;
-          esac
-          SRC="icons/${ICON}.png"
-          if [ ! -f "$SRC" ]; then
-            echo "::warning::Icon variant '$ICON' missing at $SRC - keeping the ohsidian default"
-            ICON="ohsidian"
-            SRC="icons/${ICON}.png"
-          fi
-          # The launcher icon (app.json5) and the startup-window icon
-          # (module.json5 startWindowIcon) both resolve to AppScope media.
-          cp "$SRC" AppScope/resources/base/media/app_icon.png
-          cp "$SRC" AppScope/resources/base/media/startIcon.png
-          echo "launcher icon: $ICON"
-
       - name: Generate build-profile.json5 (unsigned, target API 24)
+        env:
+          COMPATIBLE_SDK: ${{ inputs.compatible_sdk || '6.0.2(22)' }}
+          TARGET_SDK: ${{ inputs.target_sdk || '6.1.1(24)' }}
         run: |
-          export COMPATIBLE_SDK="${{ inputs.compatible_sdk || '6.0.2(22)' }}"
-          export TARGET_SDK="${{ inputs.target_sdk || '6.1.1(24)' }}"
           node scripts/ci/gen-build-profile.js
 
       - name: Optional signing setup (only if secrets are configured)
@@ -334,87 +362,74 @@ jobs:
         run: |
           ohpm install --all
 
-      - name: Resolve release version (tag wins, app.json5 fallback)
+      - name: Self-test release version rules
+        run: node scripts/ci/release-version.cjs --self-test
+
+      - name: Resolve and validate release version
+        id: version
+        run: node scripts/ci/release-version.cjs --github-output "$GITHUB_OUTPUT"
+
+      - name: Export release version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Build both launcher icon variants and collect HAPs
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD_MODE: ${{ inputs.build_mode || 'release' }}
         run: |
           set -euxo pipefail
-          # The TAG is authoritative for a release build: v1.2.3 produces
-          # v1.2.3 artifacts even if app.json5 was forgotten. workflow_
-          # dispatch builds (no tag) fall back to the app.json5 value.
-          # versionCode follows the repo convention major*1e6+minor*1e4+patch
-          # (1.2.1 -> 1020001) so upgrades keep ordering.
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          if [ "${GITHUB_REF_TYPE:-branch}" != "tag" ] || [ "$TAG_VERSION" = "$GITHUB_REF_NAME" ]; then
-            TAG_VERSION=""
-          fi
-          FILE_VERSION="$(sed -nE 's/.*"versionName"\s*:\s*"([^"]+)".*/\1/p' AppScope/app.json5 | head -1)"
-          if [ -n "$TAG_VERSION" ]; then
-            VERSION="$TAG_VERSION"
-          elif [ -n "$FILE_VERSION" ]; then
-            VERSION="$FILE_VERSION"
-          else
-            echo "::error::No tag version and no versionName in AppScope/app.json5"
-            exit 1
-          fi
-          # Inject the release version into app.json5 so the HAP's own
-          # versionName/versionCode match the tag. Values are passed as
-          # EXPANDED shell arguments (single-quoted heredoc-style script
-          # cannot see unexported shell vars - the earlier attempt wrote
-          # the literal string "undefined" into versionCode and hvigor
-          # failed with "JSON5: invalid character 'u'").
-          MAJOR="$(echo "$VERSION" | cut -d. -f1)"
-          MINOR="$(echo "$VERSION" | cut -d. -f2)"
-          PATCH="$(echo "$VERSION" | cut -d. -f3)"
-          MAJOR="${MAJOR:-0}"; MINOR="${MINOR:-0}"; PATCH="${PATCH:-0}"
-          VERSION_CODE=$((MAJOR * 1000000 + MINOR * 10000 + PATCH))
-          node -e '
-            const fs = require("fs");
-            const [code, version] = process.argv.slice(1);
-            const p = "AppScope/app.json5";
-            const s = fs.readFileSync(p, "utf8");
-            const out = s
-              .replace(/"versionCode"\s*:\s*\d+/, "\"versionCode\": " + code)
-              .replace(/"versionName"\s*:\s*"[^"]+"/, "\"versionName\": \"" + version + "\"");
-            fs.writeFileSync(p, out);
-          ' "$VERSION_CODE" "$VERSION"
-          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
-          echo "release version: $VERSION (code $VERSION_CODE; tag='${GITHUB_REF_NAME:-none}', file='$FILE_VERSION')"
-
-      - name: Build HAP
-        run: |
-          hvigorw --mode module -p product=default -p buildMode=${{ inputs.build_mode || 'release' }} assembleHap --no-daemon
-
-      - name: Collect HAP artifacts
-        run: |
-          set -euxo pipefail
-          VERSION="$(sed -nE 's/.*"versionName"\s*:\s*"([^"]+)".*/\1/p' AppScope/app.json5 | head -1)"
-          if [ -z "$VERSION" ]; then
-            echo "::error::Could not read versionName from AppScope/app.json5"
-            exit 1
-          fi
-          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
           mkdir -p dist
-          find . -path ./oh_modules -prune -o -name '*.hap' -print
-          # Rename hvigor's <module>-<product>-<mode>[-unsigned].hap to
-          # OHSidian-v<version>-<icon>-icon-<signed|unsigned>.hap (e.g.
-          # OHSidian-v1.2.0-obsidian-icon-signed.hap) so the icon variant is
-          # readable straight from the file name and both matrix builds can
-          # attach to the same Release without name clashes.
-          find . -path ./oh_modules -prune -o -name '*.hap' -print | while read -r f; do
-            base="$(basename "$f")"
-            case "$base" in
-              *unsigned*) suffix="unsigned" ;;
-              *signed*)   suffix="signed" ;;
-              *)          suffix="build" ;;
+          for ICON in ohsidian obsidian; do
+            case "$ICON" in
+              ohsidian|ohsidian-gem|obsidian) ;;
+              *) echo "::error::Unknown app_icon variant: $ICON"; exit 1 ;;
             esac
-            cp "$f" "dist/OHSidian-v${VERSION}-${{ matrix.icon }}-icon-${suffix}.hap"
+            SRC="icons/${ICON}.png"
+            if [ ! -f "$SRC" ]; then
+              echo "::error::Icon variant '$ICON' missing at $SRC"
+              exit 1
+            fi
+            # The launcher icon (app.json5) and the startup-window icon
+            # (module.json5 startWindowIcon) both resolve to AppScope media.
+            cp "$SRC" AppScope/resources/base/media/app_icon.png
+            cp "$SRC" AppScope/resources/base/media/startIcon.png
+            echo "launcher icon: $ICON"
+
+            hvigorw --mode module -p product=default -p buildMode="$BUILD_MODE" assembleHap --no-daemon
+
+            HAPS="$(find electron/build -name '*.hap' -print)"
+            if [ -z "$HAPS" ]; then
+              echo "::error::No HAP produced for icon '$ICON'"
+              exit 1
+            fi
+            # Collect after each build: the next icon build overwrites the same
+            # hvigor output paths. Verify the packed startup icon so an
+            # incremental build that failed to pick up the new icon cannot pass.
+            while IFS= read -r HAP; do
+              base="$(basename "$HAP")"
+              case "$base" in
+                *unsigned*) suffix="unsigned" ;;
+                *signed*)   suffix="signed" ;;
+                *)          suffix="build" ;;
+              esac
+              expected="$(sha256sum "$SRC" | awk '{print $1}')"
+              actual="$(unzip -p "$HAP" resources/base/media/startIcon.png | sha256sum | awk '{print $1}')"
+              if [ "$actual" != "$expected" ]; then
+                echo "::error::HAP startIcon does not match icons/${ICON}.png in $HAP"
+                exit 1
+              fi
+              cp "$HAP" "dist/OHSidian-v${VERSION}-${ICON}-icon-${suffix}.hap"
+            done <<< "$HAPS"
           done
-          # Ship a small preview PNG of this build's launcher icon so the
-          # Release download table can show what each HAP's icon looks like.
-          if [ -f "docs/images/icon-${{ matrix.icon }}.png" ]; then
-            cp "docs/images/icon-${{ matrix.icon }}.png" "dist/icon-${{ matrix.icon }}.png"
-          else
-            echo "::warning::Icon preview missing: docs/images/icon-${{ matrix.icon }}.png"
-          fi
+          for ICON in ohsidian obsidian; do
+            if [ -f "docs/images/icon-${ICON}.png" ]; then
+              cp "docs/images/icon-${ICON}.png" "dist/icon-${ICON}.png"
+            else
+              echo "::warning::Icon preview missing: docs/images/icon-${ICON}.png"
+            fi
+          done
           cd dist
           sha256sum *.hap > SHA256SUMS.txt
           md5sum *.hap > MD5SUMS.txt
@@ -423,15 +438,14 @@ jobs:
       - name: Upload workflow artifact (every run)
         uses: actions/upload-artifact@v4
         with:
-          name: ohsidian-v${{ env.APP_VERSION }}-${{ matrix.icon }}-icon-hap
+          name: ohsidian-v${{ env.APP_VERSION }}-icons-hap
           path: |
             dist/*.hap
             dist/SHA256SUMS.txt
             dist/MD5SUMS.txt
             dist/icon-*.png
 
-  # Merges the matrix builds' artifacts into ONE GitHub Release (a single
-  # release job avoids two jobs racing on the same tag).
+  # Merges the single build job's artifacts into ONE GitHub Release.
   release:
     runs-on: ubuntu-latest
     needs: build
@@ -442,25 +456,28 @@ jobs:
       - name: Checkout (release notes template + app version)
         uses: actions/checkout@v5
 
+      - name: Resolve release version
+        id: version
+        run: node scripts/ci/release-version.cjs --github-output "$GITHUB_OUTPUT"
+
       - name: Download built HAPs
         uses: actions/download-artifact@v4
         with:
-          pattern: ohsidian-v*-icon-hap
+          pattern: ohsidian-v*-icons-hap
           merge-multiple: true
           path: dist
 
       - name: Merge checksums and render release notes
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          IS_PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           set -euxo pipefail
           cd dist
           rm -f SHA256SUMS.txt MD5SUMS.txt
           sha256sum *.hap > SHA256SUMS.txt
           md5sum *.hap > MD5SUMS.txt
-          VERSION="${GITHUB_REF_NAME#v}"
-          # Fallback: tag without a parseable semver body -> app.json5.
-          case "$VERSION" in
-            *[!0-9.]*|"") VERSION="$(sed -nE 's/.*"versionName"\s*:\s*"([^"]+)".*/\1/p' ../AppScope/app.json5 | head -1)" ;;
-          esac
           # Release body: rendered from scripts/ci/release-notes-template.md
           # (edit THAT file to change the wording). The script has cd'd into
           # dist/, so repo-root paths anchor on GITHUB_WORKSPACE.
@@ -468,6 +485,15 @@ jobs:
           if [ ! -f "$TEMPLATE" ]; then
             echo "::error::Release notes template missing: $TEMPLATE"
             exit 1
+          fi
+          # Pre-releases get the concise warning block; stable releases get an
+          # empty file so the placeholder line is removed.
+          RISK_FILE="$RUNNER_TEMP/prerelease-risks.md"
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            node "$GITHUB_WORKSPACE/scripts/ci/release-risks.cjs" \
+              --repo "$GITHUB_REPOSITORY" > "$RISK_FILE"
+          else
+            : > "$RISK_FILE"
           fi
           HAP_TABLE="$RUNNER_TEMP/hap-table.md"
           {
@@ -489,20 +515,29 @@ jobs:
               echo "| $cell | \`$f\` | $desc |"
             done
           } > "$HAP_TABLE"
-          sed -e "s/{{VERSION}}/$VERSION/g" \
+          sed -e "s/{{VERSION}}/$RELEASE_VERSION/g" \
+              -e "s/{{TAG}}/$GITHUB_REF_NAME/g" \
+              -e "s/{{COMMIT}}/$COMMIT_SHA/g" \
+              -e "/{{PRE_RELEASE_RISKS}}/r $RISK_FILE" \
               -e "/{{HAP_TABLE}}/r $HAP_TABLE" \
               -e "/{{SHA256}}/r SHA256SUMS.txt" \
               -e "/{{MD5}}/r MD5SUMS.txt" \
               "$TEMPLATE" \
-            | sed -e '/{{HAP_TABLE}}/d' -e '/{{SHA256}}/d' -e '/{{MD5}}/d' \
+            | sed -e '/{{PRE_RELEASE_RISKS}}/d' \
+                  -e '/{{HAP_TABLE}}/d' \
+                  -e '/{{SHA256}}/d' \
+                  -e '/{{MD5}}/d' \
             > RELEASE_NOTES.md
           rm -f "$HAP_TABLE"
+          rm -f "$RISK_FILE"
           cat RELEASE_NOTES.md
           ls -la
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
+          make_latest: ${{ steps.version.outputs.prerelease == 'true' && 'false' || 'true' }}
           generate_release_notes: true
           body_path: dist/RELEASE_NOTES.md
           files: |
@@ -511,11 +546,13 @@ jobs:
             dist/MD5SUMS.txt
             dist/icon-*.png
 
-  # Mirror the just-published release to the OSCA cloud (S3 + WebDAV) and add
-  # the prominent 国内加速下载 block to the release body. Kept as a separate
-  # job so a mirror outage never turns the release itself red; it is invoked
-  # through workflow_call because a `release: published` trigger would not fire
-  # for a release created with GITHUB_TOKEN.
+  # Upload release assets to the OSCA cloud (S3 + WebDAV). Stable releases also
+  # get the prominent 国内加速下载 block in the release body; pre-releases are
+  # upload-only and must not expose a public OSCA link. Icon preview images are
+  # deliberately not mirrored. Kept as a separate job so a mirror outage never
+  # turns the release itself red; it is invoked through workflow_call because a
+  # `release: published` trigger would not fire for a release created with
+  # GITHUB_TOKEN.
   mirror:
     needs: release
     if: startsWith(github.ref, 'refs/tags/')

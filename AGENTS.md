@@ -29,6 +29,8 @@ node scripts/check-version-drift.cjs
 node scripts/verify-native-libs.cjs   # 动引擎/构建时
 node scripts/verify-safety.cjs        # 动文件删除/迁移/回收站时
 node scripts/verify-window-machine.cjs # 动窗口模式/边框/状态栏/布局翻转时
+node scripts/verify-mode-file.cjs     # 动 renderer/ArkTS 共享 mode 文件时
+node scripts/verify-workflows.cjs     # 动 .github/workflows 时
 node scripts/verify-release.cjs       # 动 ArkTS / 发布门禁时（按本分支真实代码断言）
 node scripts/verify-asar.cjs          # 动渲染层补丁时（先 --repatch）
 ```

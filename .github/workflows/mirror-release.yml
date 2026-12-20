@@ -1,6 +1,8 @@
 # Mirrors every published GitHub Release to the OSCA cloud (S3, optional WebDAV)
 # and prepends a prominent "国内加速下载" block (OSCA share page only - no direct
 # links: anonymous S3 reads are not supported and shares need a web session).
+# Pre-releases are uploaded for storage but never get the public share block.
+# Icon preview images are intentionally excluded from OSCA.
 #
 # Requires (repo Settings -> Secrets and variables -> Actions):
 #   Secrets (encrypted, never printed):
@@ -59,15 +61,37 @@ jobs:
       - name: Resolve release tag
         id: rel
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG_INPUT: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          TAG="${{ inputs.tag }}"
+          TAG="$RELEASE_TAG_INPUT"
           if [ -z "$TAG" ]; then
             echo "::error::no release tag (workflow_call input or workflow_dispatch input required)"
             exit 1
           fi
+          case "$TAG" in
+            *[!A-Za-z0-9._-]*)
+              echo "::error::release tag contains forbidden characters: $TAG"
+              exit 1
+              ;;
+          esac
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.([1-9]|[1-8][0-9]|9[0-8]))?$ ]]; then
+            echo "::error::release tag must match vX.Y.Z or vX.Y.Z-rc.N (N=1..98): $TAG"
+            exit 1
+          fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "mirroring release: $TAG"
+          PRERELEASE="$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)"
+          case "$PRERELEASE" in
+            true|false) ;;
+            *)
+              echo "::error::Could not determine pre-release state for $TAG"
+              exit 1
+              ;;
+          esac
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "mirroring release: $TAG (prerelease=$PRERELEASE)"
 
       - name: Checkout (mirror script)
         uses: actions/checkout@v5
@@ -89,14 +113,14 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.rel.outputs.tag }}
         run: |
           set -euo pipefail
           mkdir -p assets
-          gh release download "${{ steps.rel.outputs.tag }}" --dir assets --clobber \
+          gh release download "$RELEASE_TAG" --dir assets --clobber \
             --pattern '*.hap' \
             --pattern 'SHA256SUMS.txt' \
-            --pattern 'MD5SUMS.txt' \
-            --pattern 'icon-*.png'
+            --pattern 'MD5SUMS.txt'
           ls -la assets
 
       - name: Mirror to OSCA (S3 + WebDAV) and update release notes
@@ -116,4 +140,6 @@ jobs:
           OSCA_SHARE_ROOT: ${{ vars.OSCA_SHARE_ROOT }}
           OSCA_WEBDAV_URL: ${{ vars.OSCA_WEBDAV_URL }}
           OSCA_PATH_PREFIX: ${{ vars.OSCA_PATH_PREFIX }}
-        run: python3 -u scripts/ci/mirror-release.py "${{ steps.rel.outputs.tag }}"
+          MIRROR_PRERELEASE: ${{ steps.rel.outputs.prerelease }}
+          RELEASE_TAG: ${{ steps.rel.outputs.tag }}
+        run: python3 -u scripts/ci/mirror-release.py "$RELEASE_TAG"

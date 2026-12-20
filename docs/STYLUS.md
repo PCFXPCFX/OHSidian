@@ -176,7 +176,7 @@ PdfInk write/restore
 3. `--mode gate` 全绿（或明确记录 `manual` 项的人工结论）；
 4. release asar 已恢复，`node scripts/verify-release.cjs` 与
    `node scripts/verify-asar.cjs` 都通过；
-5. release HAP 的 `module.json` 为 `versionName=2.3.0`、`versionCode=2030000`、
+5. release HAP 的 `module.json` 为 `versionName=2.4.0-rc.1`、`versionCode=2040001`、
    `minAPIVersion=60002022`，且 asar 内无 `probeHook`。
 
 真机手写（逐项）：

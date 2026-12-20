@@ -15,7 +15,7 @@
 | `libadapter.so` | 7,807,136 B，sha256 `d6ab5617…d687` | 同上 |
 | `libffmpeg.so` | 2,206,464 B，sha256 `9e1d6a49…b1b8` | 同上 |
 | Obsidian | 1.15.1，asar sha256 `42bf7f34…bb2eb` | `scripts/obsidian-artifacts.json` |
-| 渲染补丁 | rev 246 | `scripts/patches/touch-mode.js` |
+| 渲染补丁 | rev 248 | `scripts/patches/touch-mode.js` |
 
 原生库的唯一事实来源是 `scripts/native-libs-manifest.json`：`verify-native-libs.cjs`
 按它校验 ELF 魔数 / 尺寸 / sha256，`check-version-drift.cjs` 再把它与本表、
@@ -42,7 +42,7 @@
 
 ### 2.2 取证
 
-设备日志（MatePad Air，API 26，2030055 构建）：
+设备日志（MatePad Air，API 26，历史 2030055 构建）：
 
 | 时刻 | 场景 | 系统密度 | 渲染层视口 | 换算 |
 |---|---|---|---|---|

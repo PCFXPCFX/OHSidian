@@ -146,7 +146,15 @@ try{
   }
 }catch(eSS){}
 var KEY="EmulateMobile";
+/* OH-MODE-READ-BEGIN: renderer state split helpers. Slice-tested by
+   scripts/verify-mode-file.cjs against a real temporary userData directory. */
 var MODE_FILE="/ohsidian-mode.json";
+/* Audit 2026-12-19 (WIN-02): fields written by the renderer live in their own
+   file. The renderer never read-modify-writes the ArkTS-owned mode file, so an
+   ArkTS geometry/inset/keyboard publish cannot be rolled back by a stale
+   renderer snapshot (and vice versa). */
+var RENDERER_FILE="/ohsidian-renderer.json";
+var RENDERER_KEYS=["override","fontScaleOverride","systemFontOverride","backAck"];
 /* Font payload lives in its own file: the mode file is rewritten by ArkTS on
    every geometry change, and parsing ~30KB of fonts on every poll tick was the
    dominant cost while a window is dragged. */
@@ -166,20 +174,73 @@ function dataDir(){
   }
   return __userDataDir;
 }
-function readMode(){
-  /* Cached: pollTick seeds modeTextCache from the text it already read, so a
-     tick that runs nine consumers performs ONE file read and ONE parse. */
-  if(modeCacheValid)return modeCfgCache;
+function readRendererRaw(){
   try{
     var dir=dataDir();if(!dir)return null;
-    var txt=require("fs").readFileSync(dir+MODE_FILE,"utf8");
-    modeTextCache=txt;
-    try{modeCfgCache=JSON.parse(txt.replace(/^\uFEFF/,""))}catch(eM){modeCfgCache=null}
+    return require("fs").readFileSync(dir+RENDERER_FILE,"utf8");
+  }catch(e){return null}
+}
+/* Distinguish a missing sidecar (safe to seed/migrate) from one that exists
+   but is unreadable or not a plain object. The corrupt file must be preserved
+   before the next write, not silently replaced. */
+function readRendererStateInfo(){
+  var dir=dataDir();
+  if(!dir)return {missing:true,state:null,corrupt:false};
+  var fsMod=require("fs");
+  var p=dir+RENDERER_FILE;
+  try{
+    if(!fsMod.existsSync(p))return {missing:true,state:null,corrupt:false};
+    var st=JSON.parse(fsMod.readFileSync(p,"utf8").replace(/^\uFEFF/,""));
+    if(!st||typeof st!=="object"||Array.isArray(st)){
+      return {missing:false,state:null,corrupt:true};
+    }
+    return {missing:false,state:st,corrupt:false};
+  }catch(e){return {missing:false,state:null,corrupt:true}}
+}
+function readRendererState(){
+  return readRendererStateInfo().state;
+}
+function parseModeAndRenderer(modeText,rendererText){
+  var cfg=null;
+  try{cfg=JSON.parse(modeText.replace(/^\uFEFF/,""))}catch(eM){cfg=null}
+  if(!cfg||typeof cfg!=="object"||Array.isArray(cfg))return null;
+  var st=null;
+  if(rendererText){
+    try{st=JSON.parse(rendererText.replace(/^\uFEFF/,""))}catch(eS){st=null}
+  }
+  if(st&&typeof st==="object"&&!Array.isArray(st)){
+    for(var i=0;i<RENDERER_KEYS.length;i++){
+      if(st[RENDERER_KEYS[i]]===undefined)delete cfg[RENDERER_KEYS[i]];
+    }
+    for(var k in st){
+      if(RENDERER_KEYS.indexOf(k)>=0)cfg[k]=st[k];
+    }
+  }
+  return cfg;
+}
+function readModeRawFiles(){
+  var dir=dataDir();if(!dir)return null;
+  var fsMod=require("fs");
+  var modeText=fsMod.readFileSync(dir+MODE_FILE,"utf8");
+  var rendererText=readRendererRaw()||"";
+  return {modeText:modeText,rendererText:rendererText,
+    key:modeText+"\n\u0000"+rendererText};
+}
+function readMode(){
+  /* Cached: pollTick seeds the combined mode+renderer view from the texts it
+     already read, so a tick that runs nine consumers performs ONE parse. */
+  if(modeCacheValid)return modeCfgCache;
+  try{
+    var raw=readModeRawFiles();
+    if(!raw)return null;
+    modeTextCache=raw.modeText;
+    modeCfgCache=parseModeAndRenderer(raw.modeText,raw.rendererText);
     modeCacheValid=true;
     return modeCfgCache;
   }catch(e){return null}
 }
 function invalidateModeCache(){modeCacheValid=false;modeTextCache=null;modeCfgCache=null}
+/* OH-MODE-READ-END */
 function readFonts(){
   try{
     var dir=dataDir();if(!dir)return null;
@@ -327,46 +388,67 @@ function ohsidianPandocShowFailure(err){
     }else{show()}
   }catch(eH){show()}
 }
-/* Atomic mode-file publish (H1): writeFileSync truncates first, so a crash
-   (or a concurrent ArkTS reader) could observe an empty/partial file between
-   truncate and write. Write the temp file first, then rename over the
-   target - rename is atomic on the same filesystem, matching the ArkTS
-   side's publishModeFileAtomic. */
-function writeModeFileSync(cfg){
+/* OH-MODE-WRITE-BEGIN: renderer-owned state writer. */
+/* Audit 2026-12-19 (WIN-02): one private temp name per write (pid + time +
+   random), verify the written JSON, then rename. Never fall back to a direct
+   truncate/write: a partial target is worse than a failed user action. */
+function rendererTempSuffix(){
+  var pid="0";
+  try{pid=(typeof process!=="undefined"&&process&&process.pid)?(""+process.pid):"0"}catch(e){}
+  return pid+"-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+}
+function backupCorruptRendererState(){
   var fsMod=require("fs");
   var dir=dataDir();if(!dir)return false;
-  var p=dir+MODE_FILE,tmp=p+".tmp";
-  try{
-    fsMod.writeFileSync(tmp,JSON.stringify(cfg,null,2),"utf8");
-    try{fsMod.renameSync(tmp,p)}catch(eR){
-      fsMod.writeFileSync(p,JSON.stringify(cfg,null,2),"utf8");
-      try{fsMod.unlinkSync(tmp)}catch(eU){}
-    }
-    return true;
-  }catch(e){return false}
+  var p=dir+RENDERER_FILE;
+  var backup=p+".corrupt-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+  try{fsMod.renameSync(p,backup);return true}catch(e){return false}
 }
-/* Field-owned mode-file write (audit NF-010). Both sides do
-   read-modify-write on the SAME json, and tmp+rename only keeps a single write
-   from tearing - it does NOT keep a stale snapshot from rolling back somebody
-   else's fields. The renderer owns override / fontScaleOverride /
-   systemFontOverride / backAck; ArkTS owns windows / insets / keyboard /
-   focusedWindow / geometry (12 publishModeFileAtomic sites, some firing per
-   IME animation frame). Re-read the file here and apply only the caller's keys,
-   so a back gesture can no longer restore a stale keyboard height/geometry
-   (the toolbar then positioned itself from the old insets until the next native
-   event). */
+function writeRendererStateSync(state){
+  if(!state||typeof state!=="object"||Array.isArray(state))return false;
+  var fsMod=require("fs");
+  var dir=dataDir();if(!dir)return false;
+  var p=dir+RENDERER_FILE,tmp=p+".tmp-"+rendererTempSuffix();
+  var json=JSON.stringify(state);
+  try{
+    fsMod.writeFileSync(tmp,json,"utf8");
+    JSON.parse(fsMod.readFileSync(tmp,"utf8"));
+    fsMod.renameSync(tmp,p);
+    return true;
+  }catch(e){
+    try{fsMod.unlinkSync(tmp)}catch(eU){}
+    return false;
+  }
+}
+/* Field-owned renderer state (audit NF-010 + 2026-12-19 WIN-02). The renderer
+   ONLY writes override / fontScaleOverride / systemFontOverride / backAck in
+   its own file; the ArkTS mode file is read-only here. Existing mode-file
+   renderer fields are migrated into the state file on the first write. */
 function patchModeFile(patch,removeKeys){
   try{
     var dir=dataDir();if(!dir)return false;
-    var cur=readMode()||{};
-    var next={};
+    var info=readRendererStateInfo();
+    var state=info.state;
+    if(info.corrupt){
+      if(!backupCorruptRendererState())return false;
+      invalidateModeCache();
+      state=null;
+    }
     var k;
-    for(k in cur)next[k]=cur[k];
-    if(patch)for(k in patch)next[k]=patch[k];
-    if(removeKeys)for(var i=0;i<removeKeys.length;i++)delete next[removeKeys[i]];
-    return writeModeFileSync(next);
+    if(!state){
+      state={};
+      var cur=readMode()||{};
+      for(var i=0;i<RENDERER_KEYS.length;i++){
+        var rk=RENDERER_KEYS[i];
+        if(cur[rk]!==undefined)state[rk]=cur[rk];
+      }
+    }
+    if(patch)for(k in patch)state[k]=patch[k];
+    if(removeKeys)for(var j=0;j<removeKeys.length;j++)delete state[removeKeys[j]];
+    return writeRendererStateSync(state);
   }catch(e){return false}
 }
+/* OH-MODE-WRITE-END */
 /* Resolve the user-visible Documents root ONLY when the permission is really
    granted. ArkTS publishes documentsDirGranted alongside documentsDir (Sprint
    2, 2026-10-19); older mode files (field absent) keep the previous rule so an
@@ -455,10 +537,9 @@ function resolveGeometry(cfg){
            fullscreen touch-mode window: 1140x724 right after boot, 1245x818
            once laid out, 1468x966 in a window whose dpr settled at 2.25 -
            against a published 1244x818 vp rect. With two windows open a miss
-           means EVERY consumer falls back to the main window's mirrored
-           top-level fields (keyboard 0, stale insets). Fall back to the
-           focus-published entry instead: focusedEntry decides by mode whether
-           the marker may be trusted without document.hasFocus(). */
+           would otherwise fall back to the primary window's mirrored top-level
+           fields. Return the focus-published entry as a CANDIDATE only;
+           ohsidianOwnGeometry() still rejects it when identity is unproven. */
         var fe=focusedEntry(cfg);
         if(fe)return fe;
         return null;
@@ -467,25 +548,28 @@ function resolveGeometry(cfg){
   }catch(e){}
   return null;
 }
-/* Round 100: the only window that can own the IME is the focused one, and
-   ArkTS publishes that window's OHOS id as cfg.focusedWindow - so "the entry
-   named by cfg.focusedWindow" is this renderer's entry. Deliberately NOT
-   routed through resolveGeometry: the size gate needs window.outerWidth/
-   outerHeight to equal the published vp rect, which on device only holds once
-   the layout settles (1140x724 at boot, 1245x818 laid out, 1468x966 with a
-   2.25 dpr), so a miss sends the consumer to the main window's mirrored
-   cfg.keyboard (0). That is the reported "切换仓库后新窗口的工具栏不生效,杀掉
-   旧窗口就生效" (kill the old window -> a single entry -> resolveGeometry's
-   early return feeds it). Fallbacks in resolveKeyboardEntry still land on the
-   IME owner for a renderer that has no focus marker: unique non-zero
-   keyboard, then the largest keyboard. */
+/* Return the geometry entry only when it is provably this renderer's own
+   entry. Focus (document.hasFocus / cfg.focusedWindow) is not proof: both can
+   lag a WMS transition, so every consumer goes through the size/single-entry
+   trust rule below instead of adopting a sibling's identity. */
+function ohsidianOwnGeometry(cfg){
+  try{
+    var g=resolveGeometry(cfg);
+    if(!g)return null;
+    if(!ohsidianOwnEntryTrusted(cfg,g,window.outerWidth||0,window.outerHeight||0))return null;
+    return g;
+  }catch(e){return null}
+}
+/* Round 100: focusedEntry is only a CANDIDATE selector for the size-gate-miss
+   path, using cfg.focusedWindow (and document.hasFocus in desktop mode). It is
+   NOT proof of this renderer's identity: focus and the ArkTS marker can lag
+   each other during WMS transitions. Every consumer must pass candidates
+   through ohsidianOwnEntryTrusted()/ohsidianOwnGeometry(). The touch hint keeps
+   candidate selection independent of geometry to avoid the Round-21 recursion. */
 function focusedEntry(cfg){
   try{
-    /* Touch mode: exactly one window is on screen at a time and it is the
-       focused one, so cfg.focusedWindow can be trusted unconditionally.
-       Desktop/PC mode keeps the document.hasFocus() guard because several
-       windows are visible at once and a background window must not adopt the
-       focused window's geometry. */
+    /* Candidate selection only; see the identity gate in
+       ohsidianOwnEntryTrusted(). */
     /* Round-21: do NOT call resolveWant here. resolveWant -> resolveSystemMode
        -> resolveGeometry -> focusedEntry recursed ~1.6k-2.9k frames on a size
        miss (RangeError swallowed by the catches below, 10-64ms per call and a
@@ -504,27 +588,31 @@ function focusedEntry(cfg){
 }
 function resolveKeyboardEntry(cfg){
   try{
+    var own=ohsidianOwnGeometry(cfg);
+    if(own)return own;
+    /* Keyboard is presentational, not identity. The renderer still has no
+       verifiable window id, so a focused window may be the only legitimate IME
+       owner while a stale sibling entry keeps the geometry gate ambiguous
+       (device Round-99). Only a renderer that reports focus may use this
+       fallback; background windows stay at 0. Mode, native identity, insets
+       and decor remain strict. */
+    if(!(document.hasFocus&&document.hasFocus()))return null;
     var wins=cfg&&cfg.windows;
-    if(wins&&typeof wins==="object"){
+    if(!wins||typeof wins!=="object")return null;
+    var keys=Object.keys(wins),kb=[];
+    for(var i=0;i<keys.length;i++){
+      var e=wins[keys[i]];
+      if(e&&typeof e==="object"&&e.w>0&&e.h>0&&(+e.keyboard||0)>0)kb.push(e);
+    }
+    if(kb.length===1)return kb[0];
+    if(kb.length>1){
       var fe=focusedEntry(cfg);
-      if(fe)return fe;
-      var keys=Object.keys(wins),entries=[];
-      for(var i=0;i<keys.length;i++){
-        var e=wins[keys[i]];
-        if(e&&typeof e==="object"&&e.w>0&&e.h>0)entries.push(e);
+      if(fe&&typeof fe==="object"&&(+fe.keyboard||0)>0)return fe;
+      var best=kb[0];
+      for(var j=1;j<kb.length;j++){
+        if((+kb[j].keyboard||0)>(+best.keyboard||0))best=kb[j];
       }
-      if(entries.length===1)return entries[0];
-      var kb=entries.filter(function(q){return (+q.keyboard||0)>0});
-      if(kb.length===1)return kb[0];
-      if(kb.length>1){
-        /* Both windows report an IME (a stale >0 left by the window that
-           lost focus before its IME closed). The height is the same IME, so
-           the largest value is the safe answer for the window that is
-           typing. */
-        var best=kb[0];
-        for(var j=1;j<kb.length;j++){if((+kb[j].keyboard||0)>(+best.keyboard||0))best=kb[j]}
-        return best;
-      }
+      return best;
     }
   }catch(e){}
   return null;
@@ -555,11 +643,8 @@ function resolveWant(cfg){
    and ArkTS refuses the anonymous report (safe degradation, no wrong learning). */
 function ohsidianOwnWindowId(){
   try{
-    var cfg=readMode();
-    var g=resolveGeometry(cfg);
+    var g=ohsidianOwnGeometry(readMode());
     if(!g||typeof g.xcomponentId!=="string"||!g.xcomponentId)return "";
-    if(!ohsidianOwnEntryTrusted(cfg,g,documentHasFocusSafe(),
-      window.outerWidth||0,window.outerHeight||0))return "";
     return g.xcomponentId;
   }catch(e){
   }
@@ -577,22 +662,16 @@ function ohsidianOwnWindowId(){
    never flipped into the primary's layout. */
 function resolveSystemMode(cfg){
   try{
-    var g=resolveGeometry(cfg);
-    var hasFocus=documentHasFocusSafe();
-    var ow=window.outerWidth||0,oh=window.outerHeight||0;
+    var g=ohsidianOwnGeometry(cfg);
     if(g&&(g.systemMode==="touch"||g.systemMode==="desktop")){
-      if(!ohsidianOwnEntryTrusted(cfg,g,hasFocus,ow,oh))return "ambiguous";
       return g.systemMode;
     }
-    /* No usable entry: an unfocused window in a multi-window session has no
-       trustworthy source - keep its current layout. A single window keeps the
-       legacy shared-field fallback. */
-    if(cfg&&cfg.windows&&Object.keys(cfg.windows).length>1&&!hasFocus)return "ambiguous";
+    /* No usable entry: any multi-window session has no trustworthy shared
+       source - keep its current layout. A single window keeps the legacy
+       shared-field fallback. */
+    if(ohsidianWindowCount(cfg)>1)return "ambiguous";
   }catch(eSM){}
   return cfg?cfg.systemMode:undefined;
-}
-function documentHasFocusSafe(){
-  try{return !!document.hasFocus()}catch(e){return true}
 }
 /* Round-21: the "touch regime" hint focusedEntry needs, WITHOUT resolving
    geometry. It mirrors the pre-A-01 auto rule: explicit override first, then
@@ -603,7 +682,6 @@ function ohsidianTouchHint(cfg){
   if(o==="desktop")return false;
   return !!(cfg&&cfg.systemMode==="touch");
 }
-/* OH-WINDOW-ID-END */
 /* The window runs layout fullscreen (official immersive pattern): the app
    background extends under the visible status bar / navigation indicator and
    the WEB CONTENT must avoid them. Obsidian hardcodes a simulated iPhone
@@ -617,16 +695,19 @@ function ohsidianTouchHint(cfg){
 function readInsets(){
   try{
     var cfg=readMode();
-    var g=resolveGeometry(cfg);
+    var g=ohsidianOwnGeometry(cfg);
     if(g){
       return {top:+g.insetsTop||0,bottom:+g.insetsBottom||0};
     }
-    if(cfg&&cfg.insets){
+    /* The top-level fields belong to the primary window; only reuse them
+       when there is no multi-window identity ambiguity. */
+    if(ohsidianWindowCount(cfg)<=1&&cfg&&cfg.insets){
       return {top:+cfg.insets.top||0,bottom:+cfg.insets.bottom||0};
     }
   }catch(e){}
   return {top:0,bottom:0};
 }
+/* OH-WINDOW-ID-END */
 function applySafeArea(){
   try{
     var b=document.body;
@@ -745,8 +826,9 @@ var DECOR_STYLE_ID="ohsidian-window-decor";
 function applyWindowDecor(){
   try{
     var cfg=readMode();
-    var g=resolveGeometry(cfg);
-    var system=!!(g?(g.decor==="system"):(cfg&&cfg.windowDecor==="system"));
+    var g=ohsidianOwnGeometry(cfg);
+    var system=!!(g?g.decor==="system":
+      (ohsidianWindowCount(cfg)<=1&&cfg&&cfg.windowDecor==="system"));
     /* Round 180: the MOBILE layout has no desktop title bar - Obsidian's own
        mobile chrome (drawer + floating nav) is the top of the UI. But with
        窗口边框样式 = 隐藏/custom the bootstrap still builds frameDom, body gets
@@ -946,7 +1028,9 @@ function applyKeyboard(){
     var g=resolveKeyboardEntry(cfg);
     var kb=0;
     if(g){kb=+g.keyboard||0}
-    else{kb=(cfg&&+cfg.keyboard)||0}
+    else if(ohsidianWindowCount(cfg)<=1){
+      kb=(cfg&&+cfg.keyboard)||0;
+    }
     if(kb===lastKeyboard)return;
     lastKeyboard=kb;
     var de=document.documentElement;
@@ -1089,17 +1173,16 @@ function pollTick(){
        mode-file consumer in it - the toolbar never reacted until the old
        window died and its visibility event kicked the loop. Throttle instead
        of skip: one small read per second while hidden. */
-    var dir=dataDir();
-    if(dir){
-      var txt=require("fs").readFileSync(dir+MODE_FILE,"utf8");
-      if(txt!==lastModeRaw){
-        lastModeRaw=txt;
+    var raw=readModeRawFiles();
+    if(raw){
+      if(raw.key!==lastModeRaw){
+        lastModeRaw=raw.key;
         /* Hand the freshly read text to every consumer below. */
         /* rev233: parse immediately. Setting modeCacheValid=true with a null
            cfg poisoned readMode() for every consumer until the next focus
            event (round-4 audit §3.1, sandbox-reproduced). */
-        modeTextCache=txt;
-        try{modeCfgCache=JSON.parse(txt.replace(/^\uFEFF/,""))}catch(eM){modeCfgCache=null}
+        modeTextCache=raw.modeText;
+        modeCfgCache=parseModeAndRenderer(raw.modeText,raw.rendererText);
         modeCacheValid=true;
         try{lastWant=syncFromSystem(lastWant)}catch(e){}
         /* Back gesture published by the @Entry pages (round 96). */
@@ -1302,13 +1385,16 @@ function ohsidianNativeWindowKey(){
     var cfg=readMode();
     if(!cfg)return "";
     var wins=cfg.windows;
-    var g=resolveGeometry(cfg);
+    var g=ohsidianOwnGeometry(cfg);
     if(wins&&typeof wins==="object"&&g){
       for(var k in wins){
         if(wins[k]===g)return ""+k;
       }
     }
-    if(cfg.focusedWindow!==undefined&&cfg.focusedWindow!==null)return ""+cfg.focusedWindow;
+    if(ohsidianWindowCount(cfg)<=1&&
+      cfg.focusedWindow!==undefined&&cfg.focusedWindow!==null){
+      return ""+cfg.focusedWindow;
+    }
   }catch(e){}
   return "";
 }
@@ -1316,7 +1402,7 @@ function ohsidianNativeXComponentId(){
   try{
     var cfg=readMode();
     if(!cfg)return "";
-    var g=resolveGeometry(cfg);
+    var g=ohsidianOwnGeometry(cfg);
     if(g&&g.xcomponentId)return ""+g.xcomponentId;
   }catch(e){}
   return "";
@@ -3298,15 +3384,35 @@ function ohsidianSameSizeWindowCount(cfg,ow,oh){
     return n;
   }catch(e){return 0}
 }
-/* Audit B-02 / Round-21: is the entry resolveGeometry returned really OURS?
-   Trusted when this renderer has focus, when it is the only entry, or when it is
-   the unique size match AND its size really matches ours. A focus tiebreak on
-   same-size siblings, or a focusedEntry fallback after a size-gate miss, is NOT
-   ours: the caller must treat the mode/identity as unknown. */
-function ohsidianOwnEntryTrusted(cfg,g,hasFocus,ow,oh){
+/* Number of live windows in the session. ArkTS publishes this derived count as
+   windowCount (live ability proxies); older mode files lack it, so fall back to
+   the valid entries. The count is global (not per-window) and lets a single
+   stale entry be rejected when another window is still alive. */
+function ohsidianWindowCount(cfg){
+  try{
+    if(cfg&&typeof cfg.windowCount==="number"&&isFinite(cfg.windowCount)&&cfg.windowCount>0){
+      return Math.floor(cfg.windowCount);
+    }
+    var wins=cfg&&cfg.windows;
+    if(!wins||typeof wins!=="object")return 0;
+    var keys=Object.keys(wins),n=0;
+    for(var i=0;i<keys.length;i++){
+      var e=wins[keys[i]];
+      if(e&&typeof e==="object"&&e.w>0&&e.h>0)n++;
+    }
+    return n;
+  }catch(e){return 0}
+}
+/* Audit 2026-12-19 (WIN-01): is the entry resolveGeometry returned really OURS?
+   Trusted when the session really has one window, or when this is the unique
+   size match and its size really matches this renderer. A live window count
+   prevents a lone stale entry from being trusted in a multi-window session.
+   document.hasFocus() and cfg.focusedWindow can disagree with each other while
+   focus/WMS events are in flight, so focus is NEVER an identity proof for
+   geometry, layout mode or native identity. */
+function ohsidianOwnEntryTrusted(cfg,g,ow,oh){
   try{
     if(!g)return false;
-    if(hasFocus)return true;
     var wins=cfg&&cfg.windows;
     if(!wins||typeof wins!=="object")return false;
     var keys=Object.keys(wins),valid=0;
@@ -3314,7 +3420,9 @@ function ohsidianOwnEntryTrusted(cfg,g,hasFocus,ow,oh){
       var e=wins[keys[i]];
       if(e&&typeof e==="object"&&e.w>0&&e.h>0)valid++;
     }
-    if(valid<=1)return true;
+    var live=ohsidianWindowCount(cfg);
+    if(live<=1)return true;
+    if(valid<=1)return false;
     if(ohsidianSameSizeWindowCount(cfg,ow,oh)>1)return false;
     if(!(ow>0&&oh>0))return false;
     return Math.abs((+g.w)-ow)<=2&&Math.abs((+g.h)-oh)<=2;
@@ -6886,7 +6994,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="246";
+var OHSIDIAN_PATCH_REV="248";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

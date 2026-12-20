@@ -666,6 +666,8 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
   （尺寸 miss 时 1.6k~2.9k 层、每次 10~64ms、结果取决于栈溢出落点）。
   残留（待真机矩阵 #12/#13）：焦点标记滞后或本窗条目缺失时，focus/单条目捷径仍可能信任兄弟条目；
   `resolveGeometry` 的 insets/decor/keyboard/native 身份消费者未走 trust 表（见 `WINDOW-BEHAVIOR §7`）。
+  **2026-12-19 rev247 已收紧**：focus 不再作为身份信任依据，所有消费者统一走 trusted wrapper；
+  真机矩阵仍待复测（见文末）。
 - **撤销 B-04 500ms 回归窗**：`prevRendered/appliedAt` 随 reload 丢失，新页 `lastWant=null` 立即应用，
   无法减少 A→B→A 的 reload 次数；原门禁只测了 helper 传参。A→B→A 双 reload 作为已知权衡明示。
 - **D-6 收紧**：push 信号加 per-stage `nonce`；校准要求 `id+nonce+seq` 全匹配，删除 ts 兜底；
@@ -690,4 +692,27 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
 未做/残留：A→B→A 双 reload 未根治（需局部重排或延迟 reload）；共享 viewport 报告仍可能让
 无身份窗口暂停校准（安全方向，不会学错）；D-2 请求仍是进程级广播、可重放、apply 失败不重试；
 2in1/PC 的其他装饰写入者未收编；G1/G2 的 focus/单条目信任捷径与 `resolveGeometry` 非 identity
-消费者回退未在无真机下改语义；真机复测待做。
+消费者回退在当时未改语义（rev247/248 已处理，见文末）；真机复测待做。
+
+### 落地记录补充：2026-12-19/20 审计修复（rev 247/248）
+
+- **WIN-01 身份边界**：ArkTS 发布 live `windowCount`；`ohsidianOwnEntryTrusted` 只在
+  `windowCount<=1` 或唯一尺寸匹配时信任条目，多窗口会话中的一个陈旧条目不再可信。
+  `resolveSystemMode`、`ohsidianOwnWindowId`、`readInsets`、`applyWindowDecor`、
+  `ohsidianNativeWindowKey`、`ohsidianNativeXComponentId` 继续走 `ohsidianOwnGeometry`；
+  多窗口歧义时 mode=`ambiguous`、want=`null`、identity 回显空、insets/decor 取 0。
+  键盘是表现层例外：仅当本渲染层有焦点时，允许取唯一非零 keyboard 的候选（Round-99），
+  后台窗口保持 0。真机重点：矩阵 #12/#13、Round-99 键盘工具栏、同尺寸候选、size miss 与
+  A→B→A 时序（待验证）。
+- **WIN-02 mode 文件单写者**：ArkTS 的 mode 文件只由 ArkTS 写；渲染层把 `override`/
+  `fontScaleOverride`/`systemFontOverride`/`backAck` 写入独立 `ohsidian-renderer.json`。
+  双端临时名唯一，JSON 回读校验后原子 rename，取消直接截断回退；旧 mode 字段首次写入迁移。
+  损坏/数组 sidecar 先移存为 `.corrupt-<time>-<rand>` 再重建；`BackPressBridge` 也拒绝数组
+  JSON。`verify-mode-file.cjs` 覆盖迁移、字段保留、删除、损坏、数组和 mode 文件不变性。
+  渲染层↔渲染层 RMW 仍是已知残留。
+- **WIN-03 异步代际**：`ohsidianApplyWindowMode`、`ohsidianApplySystemBars`、
+  `ohsidianLeaveImmersive` 及更新避免区路径对 layout/bars 请求捕获 epoch；bars epoch 只在
+  派发请求或期望状态变化时递增，普通 poll 不作废正常完成回调。
+- 证据状态：`STATIC_CONFIRMED` + 部分 `UNIT_TESTED`（`verify-window-machine` 69 checks、
+  `verify-mode-file` 19 checks、`verify-release` 静态断言）；ArkTS/WMS 未编译、无
+  `BUILD_VERIFIED`/`DEVICE_VERIFIED`。

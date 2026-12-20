@@ -1,5 +1,9 @@
 # OHSidian {{VERSION}}
 
+{{PRE_RELEASE_RISKS}}
+
+构建提交：`{{COMMIT}}`
+
 [Obsidian](https://obsidian.md) 的非官方 HarmonyOS 移植版：在 HarmonyOS **平板 / 2in1 电脑**上直接运行原版 Obsidian。
 
 仅支持平板与 2in1 电脑：Electron 应用受平台限制，无法在手机上运行。
@@ -19,14 +23,11 @@ HAP 是否可直接安装取决于文件名：含 `unsigned` 的需要自行签�
 1. **HoKit** —— 一站式 HarmonyOS NEXT 应用开发辅助工具，支持应用解析、重签名与一键安装：<https://github.com/yabi-zzh/HoKit>
 2. **小白调试助手**（原 Auto-Installer）—— 基于 OpenHarmony HDC 工具链的图形化安装器：<https://github.com/likuai2010/auto-installer>
 
-也可以使用 DevEco Studio 手动签名后安装，详细步骤见 [docs/RELEASE.md](https://github.com/PCFXPCFX/OHSidian/blob/main/docs/RELEASE.md)。
+也可以使用 DevEco Studio 手动签名后安装，详细步骤见 [docs/RELEASE.md](https://github.com/PCFXPCFX/OHSidian/blob/{{TAG}}/docs/RELEASE.md)。
 
 ## 本版更新
 
-- **页面样式弹窗**：下拉 / 日期 / 颜色统一使用 Obsidian 菜单层，跟随主题；默认开启，可在设置中一键「恢复系统默认弹窗控件」。
-- **启动与窗口**：SurfaceReady 事件化、就绪发布后移；补齐窗口监听注销、字体指纹跳过与 last-active 缓存。
-- **手写与稳定性**：受阻提示不再被「减少提示」静音；pandoc 路径/锁、窗口状态机、弹层边界与焦点等审计项修复。
-- 完整清单见 [CHANGELOG](https://github.com/PCFXPCFX/OHSidian/blob/main/docs/CHANGELOG.md)。
+完整变更见 [CHANGELOG](https://github.com/PCFXPCFX/OHSidian/blob/{{TAG}}/docs/CHANGELOG.md)。
 
 ## 校验值
 

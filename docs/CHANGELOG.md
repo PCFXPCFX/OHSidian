@@ -4,11 +4,56 @@
 > 逐轮实现细节与真机取证见 [archive/CHANGES](archive/README.md)。
 > 版本号以 `AppScope/app.json5` 为准，渲染补丁版本以 `OHSIDIAN_PATCH_REV` 为准。
 
-## 2.3.0（弹窗接管 + 窗口/边框/状态栏修复）
+## 2.4.0-rc.1（Electron 40 基座 + 窗口状态机 + 审计修复）
 
-`versionCode 2030055` · Obsidian 1.15.1 · 渲染补丁 `rev 246` · 内核 `ink rev 63` · pandoc rev 213
+`versionCode 2040001` · Obsidian 1.15.1 · 渲染补丁 `rev 248` · 内核 `ink rev 63` · pandoc rev 213
+
+> 目标正式版 2.4.0；本 RC 是 Electron-OH v40.0.1（Chromium 144 / Node 24）基座上的首个预发布。
+> 证据状态见本节末尾；未移植项见“分支差异与未移植”。
 
 ---
+
+### Electron 40 / Chromium 144 基座
+
+- 引擎升级到 Electron-OH v40.0.1（Chromium 144.0.7559.76 / Node 24.11.1），三只原生库与
+  `scripts/native-libs-manifest.json` 对齐；`compatibleSdkVersion` 保持 6.0.2(22)，
+  `targetSdkVersion` 保持 6.1.1(24)。
+- 旧引擎 workaround 按 `ENGINE-NOTES` / `scripts/branch-scope.json` 记录；未移植项不得在
+  发布说明中声称已实现。
+
+### 2026-12-20 二轮审计修复（rev 248）
+
+- **workflow 注入门禁补强**：`verify-workflows` 能识别带注释/缩进/引号键/anchor 的 YAML
+  块标量，并拒绝 alias；CI 每次自动 self-test；`mirror-release` 的 tag 校验与
+  `release-version` 统一为 RC 1..98。
+- **身份残余（WIN-01）**：ArkTS 发布 live `windowCount`，多窗会话中不再信任唯一陈旧条目；
+  `readInsets`/`applyWindowDecor`/native 身份继续严格走可信条目。键盘保留聚焦窗口的唯一
+  非零 IME 回退（Round-99），后台窗口保持 0；该例外已写入 `WINDOW-BEHAVIOR §7`。
+  `verify-window-machine` 扩到 69 checks。
+- **sidecar 坏文件（WIN-02）**：`readRendererStateInfo` 区分缺失/损坏/数组；损坏的
+  `ohsidian-renderer.json` 先移存为 `.corrupt-<time>-<rand>` 再重建；数组 state 写入被拒绝，
+  `BackPressBridge` 也拒绝数组 JSON。`verify-mode-file` 扩到 19 checks。渲染层↔渲染层 RMW
+  仍作为已知残留记录。
+- **WMS 代际（WIN-03）**：bars epoch 只在派发请求或期望状态变化时递增；普通 poll 不再作废
+  正常完成回调。
+- **版本/发布文案**：`release-version` 自测覆盖历史 `v2.3.0` 旧构建号的拒绝路径；RC 风险块
+  从 `native-libs-manifest.json` 读取引擎名，不再写死“Electron 大版本更新”。
+
+### 2026-12-19 审计修复（rev 247）
+
+- **发布 workflow 输入安全（CI-01/02/03）**：`workflow_dispatch` 的 CLI URL 与 tag 改为经 env
+  传入并校验；`HARMONYOS_CLI_SHA256` 改为必填，release tag 不可绕过；新增 `verify-workflows`
+  门禁禁止 `run:` 正文内联 GitHub 表达式。
+- **窗口身份（WIN-01）**：去掉 `document.hasFocus()` 直接信任分支；多窗口同尺寸或 size miss
+  歧义时 mode 为 `ambiguous`、身份不回显；`readInsets`、`applyWindowDecor`、
+  `resolveKeyboardEntry`、native window id 等统一走可信身份入口。`verify-window-machine` 新增窗口身份与歧义回归测试。
+- **mode 文件并发（WIN-02）**：渲染层独占字段拆到 `ohsidian-renderer.json`；临时文件名唯一，
+  写入后回读校验 JSON 再 rename，失败不回退直接覆盖；`BackPressBridge` 读取 sidecar 的
+  `override`/`backAck`。新增 `verify-mode-file` 渲染层 sidecar 测试。
+- **异步 WMS 缓存（WIN-03）**：布局全屏、系统栏与恢复链加入 epoch，过期完成回调不再覆盖
+  新状态缓存。
+- **版本规则边界（REL-01）**：稳定版 `base+99` 规则只适用于新 tag；历史 tag 不重打。
+
 
 ### 自审更正（2026-12-14 · Round-21，rev 246）
 
@@ -16,12 +61,12 @@
   同一 UI 线程同步执行，不存在读→写→写回交错；该补丁还会把本 pass 刚清掉的
   `focusedWindow` 复活。真实跨进程竞态（渲染层整文件读-改写）与中期 sidecar 方案在
   `WINDOW-BEHAVIOR` §7 如实披露。
-- **B-02 身份信任表**：仅当本窗有焦点、唯一窗口、或唯一尺寸匹配且尺寸确实相符时才采用
+- **B-02 身份信任表**（2026-12-19 rev247 收紧为仅单条目/唯一尺寸；见上节）：仅当本窗有焦点、唯一窗口、或唯一尺寸匹配且尺寸确实相符时才采用
   `windows[id]` 条目；同尺寸/尺寸门 miss 歧义时保持当前布局（常规路径不再退回主窗共享模式，
   避免把后台 popout 翻成触摸布局），且不回显推送身份。同时修复
   `resolveGeometry↔focusedEntry↔resolveWant↔resolveSystemMode` 的递归（尺寸 miss 时
   1.6k~2.9k 层、每次 10~64ms、结果取决于栈溢出落点）。
-  已知残留（待真机）：焦点窗口拿不到可信条目时仍回落到共享 `systemMode`；trust 表只覆盖
+  当时残留（rev247 收紧；rev248 补 windowCount）：焦点窗口拿不到可信条目时仍回落到共享 `systemMode`；trust 表只覆盖
   `resolveSystemMode`/`ohsidianOwnWindowId`，`resolveGeometry` 的 insets/decor/keyboard/
   native 身份消费者仍可能经 `focusedEntry` 回退（见 archive §52.5）。
 - **撤销 B-04**：500ms 回归稳定窗随 reload 丢失、新页面立即应用，无法减少 A→B→A 重载；
@@ -43,13 +88,14 @@
 - **评审后补修（Round-21b）**：`resolveWant` 返回 null（歧义/未知 override）时取消已 arm
   的布局翻转，旧目标不再在 300ms 后落地；`ohsidianSweepStalePushSignals` 按 live proxies
   过滤，不再误删活 popout 的信号；移除死方法 `ohsidianKeepSystemTitleButtons`。
-  已知残留（待真机）：`ohsidianOwnEntryTrusted` 的焦点/单条目捷径在焦点标记滞后或自身条目
+  当时残留（rev247 收紧；rev248 补 windowCount）：`ohsidianOwnEntryTrusted` 的焦点/单条目捷径在焦点标记滞后或自身条目
   缺失时仍可能信任兄弟条目；未在无真机证据下改 `resolveGeometry` 的 focus/position 排序与
   trust 语义（详见 archive §52.5 与 `WINDOW-BEHAVIOR` §7）。
 - **文档与门禁**：规格/行为表按 rev244~246 对齐；D-2「单一写者」限定为主窗路径；
   `verify-window-machine` 扩到 49 checks（含身份/歧义/递归边界、生产常量与 null-want
   取消 pending），`verify-asar` rev 246，`verify-release` 断言更新（含坏文件保留、sweep
   live-proxy、死方法移除）。
+
 
 ### 窗口总状态机规格 v2.0 落地（2026-12-13）
 
@@ -66,6 +112,7 @@
 - 设计规格入库：[WINDOW-STATE-MACHINE-v2](WINDOW-STATE-MACHINE-v2.md)，含决策表、
   转换剧本与 18 行回归矩阵；落地记录见文末。
 
+
 ### 新增提交审计修复（2026-12-13 · A 系列）
 
 - 多窗口模式文件改为**单所有者**：只有主窗口写共享的布局模式/主题/insets，弹 out 窗口只写
@@ -78,6 +125,7 @@
 - 窗口形态迟滞计时器在舞台销毁时清理，避免重建后的新窗口被旧回调多 apply 一次。
 - 门禁：`verify-release` 新增"分支范围条目不得被 CHANGELOG 声称已实现"断言，
   `verify-native-libs` 的 LFS 指针失败文案修正。
+
 
 ### 源码审计修复（2026-12-13）
 
@@ -97,24 +145,6 @@
   记账、S-04 表面就绪门）登记在 `scripts/branch-scope.json`，`verify-release` 输出明确
   WARN 并禁止发布说明声称已包含；删除声明或文档说明即恢复为失败。
 
-### 页面样式弹窗（默认开启）
-
-- `<select>`、`input[type=date|datetime-local]`、`input[type=color]` 统一改用 Obsidian 菜单层，
-  跟随主题、无白底子窗；默认开启，设置新增「恢复系统默认弹窗控件」开关（默认关闭，开启即退回引擎原生控件）。
-- 取色器：新增 native bypass（逃生项不再被自身 capture 拦截）与可见性门（隐藏/程序化颜色输入交还引擎 picker），
-  修复"系统取色器没反应/桌面模式选色不生效"。
-- 日期：新增月历层 + datetime 时/分步进，提交写 `YYYY-MM-DD` / `YYYY-MM-DDTHH:mm`；分钟显示与提交值一致。
-- 定位：按渲染宽度钳制左右边界（修复颜色板右缘越界）、visualViewport 上下翻转、按侧 max-height；
-  层内滚动独立（touch-action:pan-y），窗口滚动不再误关弹层；层开时吞掉 Enter/Space/方向键避免双弹层。
-
-### 启动与窗口
-
-- **本分支未移植 S-04**（main 分支的 SurfaceReady 表面就绪事件门）：v40 壳的启动就绪由
-  `WebWindowNode.onSurfaceChanged` 上报、引擎自管首帧。状态见 `scripts/branch-scope.json`
-  与 [ARCHITECTURE](ARCHITECTURE.md)「分支差异」，发布说明不得声称已实现。
-- S-01：documentsDir/pandocDir/字体/沙箱发布移到 loadContent 后首个宏任务，离开首帧关键路径。
-- W-01：窗口监听注销补齐 `windowTitleButtonRectChange`（审计 F-1）；S-03 字体指纹跳过；S-05 last-active 缓存；W-02 合并写。
-- F-9：`FLOATING` 从 TOUCH_FULL 保持 TOUCH_FULL（与规格一致，触摸态失守自愈恢复可达）。
 
 ### 自由多窗与边框（回归审计专项）
 
@@ -127,6 +157,47 @@
 - 密度兜底记住自由窗档位：在自由窗内调过显示 DPI 后，下一次进入仍能识别。
 - 偏好文件读取统一容忍 UTF-8 BOM，边框样式/按钮/状态栏开关改动即时生效。
 - 发布目标保持 `targetSdkVersion 6.1.1(24)`；26.0.0 与子窗相对定位两项实验改动已回退。
+
+
+
+### 分支差异与未移植
+
+- **本分支未移植 S-04**（main 分支的 SurfaceReady 表面就绪事件门）：v40 壳的启动就绪由
+  `WebWindowNode.onSurfaceChanged` 上报、引擎自管首帧。状态见 `scripts/branch-scope.json`
+  与 [ARCHITECTURE](ARCHITECTURE.md)「分支差异」，发布说明不得声称已实现。
+- Issue #2 输入法候选段记账在本分支未移植（`scripts/branch-scope.json`）；发布说明不得声称已实现。
+
+### 证据状态（本 RC）
+
+- `STATIC_CONFIRMED`：rev248 的 workflow、ArkTS、renderer、文档改动及 mode/WMS 静态断言。
+- `UNIT_TESTED`：`verify-window-machine` 69 checks、`verify-mode-file` 19 checks、
+  `verify-workflows` self-test、`verify-release`/`verify-asar`、`release-version`/`mirror`
+  self-test（本机结果）。
+- 未完成：`BUILD_VERIFIED`（本机无 HarmonyOS SDK/hvigor，未构建 HAP）；`DEVICE_VERIFIED` /
+  `USER_ACCEPTED`（窗口身份/键盘/insets、多窗口时序与 WMS 异步链需真机矩阵）。ArkTS 代码尚未
+  本地编译，需由 CI/真机验证。
+
+## 2.3.0（弹窗接管 + 启动/窗口审计修复）
+
+`versionCode 2030000` · Obsidian 1.15.1 · 内核 `ink rev 63` / touch `rev 220` · pandoc rev 213
+
+---
+
+### 页面样式弹窗（默认开启）
+
+- `<select>`、`input[type=date|datetime-local]`、`input[type=color]` 统一改用 Obsidian 菜单层，
+  跟随主题、无白底子窗；默认开启，设置新增「恢复系统默认弹窗控件」开关（默认关闭，开启即退回引擎原生控件）。
+- 取色器：新增 native bypass（逃生项不再被自身 capture 拦截）与可见性门（隐藏/程序化颜色输入交还引擎 picker），
+  修复"系统取色器没反应/桌面模式选色不生效"。
+- 日期：新增月历层 + datetime 时/分步进，提交写 `YYYY-MM-DD` / `YYYY-MM-DDTHH:mm`；分钟显示与提交值一致。
+- 定位：按渲染宽度钳制左右边界（修复颜色板右缘越界）、visualViewport 上下翻转、按侧 max-height；
+  层内滚动独立（touch-action:pan-y），窗口滚动不再误关弹层；层开时吞掉 Enter/Space/方向键避免双弹层。
+
+### 启动与窗口
+
+- S-01：documentsDir/pandocDir/字体/沙箱发布移到 loadContent 后首个宏任务，离开首帧关键路径。
+- W-01：窗口监听注销补齐 `windowTitleButtonRectChange`（审计 F-1）；S-03 字体指纹跳过；S-05 last-active 缓存；W-02 合并写。
+- F-9：`FLOATING` 从 TOUCH_FULL 保持 TOUCH_FULL（与规格一致，触摸态失守自愈恢复可达）。
 
 ### 审计修复（增量审计 v2.0）
 

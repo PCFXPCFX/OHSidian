@@ -266,6 +266,42 @@ try {
     'Round-21 sweep respects live proxies; dead title-button helper removed':
       abilitySrc.includes('live.indexOf(idPart)') &&
       !abilitySrc.includes('ohsidianKeepSystemTitleButtons'),
+    // Audit 2026-12-19 (WIN-02 + WIN-03). Static assertions only; the
+    // multi-process/device behaviour still needs the real-device matrix.
+    'WIN-02 renderer state split (renderer never rewrites the ArkTS mode file)':
+      readSrc('scripts/patches/touch-mode.js').includes('var RENDERER_FILE="/ohsidian-renderer.json";') &&
+      readSrc('scripts/patches/touch-mode.js').includes('function writeRendererStateSync(state)') &&
+      readSrc('scripts/patches/touch-mode.js').includes('fsMod.renameSync(tmp,p);') &&
+      !readSrc('scripts/patches/touch-mode.js').includes('writeModeFileSync') &&
+      readSrc('scripts/patches/touch-mode.js').includes('function readRendererStateInfo()') &&
+      readSrc('scripts/patches/touch-mode.js').includes('function backupCorruptRendererState()') &&
+      readSrc('scripts/patches/touch-mode.js').includes('Array.isArray(st)') &&
+      readSrc('web_engine/src/main/ets/utils/BackPressBridge.ets')
+        .includes("private static readonly RENDERER_FILE: string = '/ohsidian-renderer.json';") &&
+      readSrc('web_engine/src/main/ets/utils/BackPressBridge.ets')
+        .includes('private static readRendererState(') &&
+      readSrc('web_engine/src/main/ets/utils/BackPressBridge.ets')
+        .includes('Array.isArray(parsed)'),
+    'WIN-02 ArkTS mode writer uses a unique temp and no direct-overwrite fallback':
+      abilitySrc.includes("const tmpPath: string = filePath + '.tmp-' + this.xcomponentId + '-' +") &&
+      abilitySrc.includes('JSON.parse(fileIo.readTextSync(tmpPath));') &&
+      abilitySrc.includes('fileIo.renameSync(tmpPath, filePath);') &&
+      !abilitySrc.includes('const direct = fileIo.openSync(filePath,'),
+    'WIN-01 live-window count and focused keyboard fallback are explicit':
+      abilitySrc.includes("cfg['windowCount'] = liveWindowCount;") &&
+      abilitySrc.includes('this.abilityManager.getProxyCount()') &&
+      readSrc('scripts/patches/touch-mode.js').includes('function ohsidianWindowCount(cfg)') &&
+      readSrc('scripts/patches/touch-mode.js').includes('Keyboard is presentational, not identity') &&
+      readSrc('scripts/patches/touch-mode.js')
+        .includes('if(!(document.hasFocus&&document.hasFocus()))return null;'),
+    'WIN-03 async WMS completions are epoch-guarded':
+      abilitySrc.includes('private ohsidianLayoutEpoch: number = 0;') &&
+      abilitySrc.includes('private ohsidianBarsEpoch: number = 0;') &&
+      abilitySrc.includes('if (layoutEpoch !== this.ohsidianLayoutEpoch) return;') &&
+      abilitySrc.includes('if (barsEpoch !== this.ohsidianBarsEpoch) return;') &&
+      abilitySrc.includes('const layoutEpoch: number = ++this.ohsidianLayoutEpoch;') &&
+      abilitySrc.includes('const barsEpoch: number = ++this.ohsidianBarsEpoch;') &&
+      abilitySrc.includes('Epochs are bumped only when a request is dispatched'),
   };
   const auditFail = Object.entries(auditChecks).filter(([, v]) => !v).map(([k]) => k);
   if (auditFail.length) {

@@ -100,6 +100,12 @@ export class WebAbility extends WebBaseAbility {
   // machine, so these fields back the equivalent predicates/reconcile here.
   private ohsidianWindow: window.Window | undefined = undefined;
   private ohsidianLayoutFullscreenApplied: boolean | undefined = undefined;
+  // Audit 2026-12-19 (WIN-03): async WMS completions are accepted only if the
+  // epoch of the state they were issued for is still current. The layout and
+  // system-bar chains are invalidated independently; stage rebuild increments
+  // both so a callback from the dead window can never write a cache.
+  private ohsidianLayoutEpoch: number = 0;
+  private ohsidianBarsEpoch: number = 0;
   // Round-4 audit §4.2: the five per-apply window setters are value-latched
   // like layoutFullscreen (keyed by the inputs that change them: shape + keep).
   private ohsidianDecorApplied: string | undefined = undefined;
@@ -256,6 +262,11 @@ export class WebAbility extends WebBaseAbility {
   // apply re-asserts the real shape on its next run instead of trusting a
   // value this bridge call never recorded.
   public override updateAvoidAreaStatus(isFullScreen: boolean) {
+    // Audit 2026-12-19 (WIN-03): this path bypasses applyWindowMode, so bump
+    // the layout epoch to invalidate any in-flight setWindowLayoutFullScreen
+    // completion from the previous state.
+    this.ohsidianLayoutEpoch++;
+    this.ohsidianBarsEpoch++;
     this.ohsidianLayoutFullscreenApplied = undefined;
     this.ohsidianDecorApplied = undefined;
     this.ohsidianBarsReassertAt = 0;
@@ -358,6 +369,8 @@ export class WebAbility extends WebBaseAbility {
     this.ohsidianWindow = mainWindow;
     // A rebuilt stage starts with no applied layout state (main Round 154).
     this.ohsidianLayoutFullscreenApplied = undefined;
+    this.ohsidianLayoutEpoch++;
+    this.ohsidianBarsEpoch++;
     this.ohsidianDecorApplied = undefined;
     this.ohsidianBarsReassertAt = 0;
     if (this.ohsidianReconcileTimer !== -1) {
@@ -1439,6 +1452,10 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianApplyWindowMode(frameWindow: window.Window, eventStatus: number = -1): void {
     try {
       this.ohsidianWindow = frameWindow;
+      // Audit 2026-12-19 (WIN-03): a new apply invalidates every pending
+      // layout completion from the previous form/status.
+      const layoutEpoch: number = ++this.ohsidianLayoutEpoch;
+      this.ohsidianBarsEpoch++;
       this.ohsidianCheckDensity(frameWindow);
       this.ohsidianRefreshAvailArea();
       // Paths without an event (boot / poll / ui-prefs re-apply) advance the
@@ -1483,6 +1500,8 @@ export class WebAbility extends WebBaseAbility {
         try {
           frameWindow.setWindowLayoutFullScreen(wantLayoutFullscreen)
             .then(() => {
+              if (layoutEpoch !== this.ohsidianLayoutEpoch) return;
+              if (wantLayoutFullscreen !== this.ohsidianWantedLayoutFullscreen) return;
               this.ohsidianLayoutFullscreenApplied = wantLayoutFullscreen;
               LogUtil.info(TAG, '[OHSidian] layout fullscreen ' + wantLayoutFullscreen + ' applied');
             })
@@ -1808,14 +1827,25 @@ export class WebAbility extends WebBaseAbility {
     // get the touch layout. Do NOT claim a behaviour change for this in release
     // notes (see docs/WINDOW-BEHAVIOR.md §8.1).
     const restoreLayout: boolean = this.ohsidianWantedLayoutFullscreen;
+    // Audit 2026-12-19 (WIN-03): capture the epochs this restore chain belongs
+    // to. A form/pref change during the three async steps makes the rest stale.
+    const layoutEpoch: number = ++this.ohsidianLayoutEpoch;
+    const barsEpoch: number = ++this.ohsidianBarsEpoch;
     win.setWindowLayoutFullScreen(false)
       .then(() => {
+        if (layoutEpoch !== this.ohsidianLayoutEpoch ||
+          barsEpoch !== this.ohsidianBarsEpoch) return;
         return win.setWindowSystemBarEnable(['status', 'navigation']);
       })
       .then(() => {
+        if (layoutEpoch !== this.ohsidianLayoutEpoch ||
+          barsEpoch !== this.ohsidianBarsEpoch) return;
         return win.setWindowLayoutFullScreen(restoreLayout);
       })
       .then(() => {
+        if (layoutEpoch !== this.ohsidianLayoutEpoch ||
+          barsEpoch !== this.ohsidianBarsEpoch) return;
+        if (restoreLayout !== this.ohsidianWantedLayoutFullscreen) return;
         this.ohsidianLayoutFullscreenApplied = restoreLayout;
         try {
           const p = win.getWindowProperties();
@@ -1828,6 +1858,8 @@ export class WebAbility extends WebBaseAbility {
         this.ohsidianPushWindowSize(win, true);
       })
       .catch((recoverError: BusinessError) => {
+        if (layoutEpoch !== this.ohsidianLayoutEpoch ||
+          barsEpoch !== this.ohsidianBarsEpoch) return;
         LogUtil.warn(TAG, 'restore bars failed: ' + JSON.stringify(recoverError));
         // N-06: one rejected step must not leave the mode file / viewport
         // stale - the poll does not watch the layout flag.
@@ -1846,6 +1878,10 @@ export class WebAbility extends WebBaseAbility {
     if (this.xcomponentId !== ConfigData.DEFAULT_WINDOW_ID) {
       return;
     }
+    // Epochs are bumped only when a request is dispatched (and by
+    // applyWindowMode/updateAvoidAreaStatus for a desired-state change), so a
+    // normal poll observation does not invalidate a legitimate in-flight
+    // completion.
     try {
       const hidePref: boolean = this.ohsidianReadUiPrefs().hideSystemBar;
       const fullscreenLike: boolean = this.ohsidianCoversDisplay(this.ohsidianWindowRect(win));
@@ -1878,8 +1914,10 @@ export class WebAbility extends WebBaseAbility {
         }
         this.ohsidianBarsHidden = true;
         this.ohsidianBarsReassertAt = Date.now() + 2000;
+        const barsEpoch: number = ++this.ohsidianBarsEpoch;
         win.setWindowSystemBarEnable([])
           .then(() => {
+            if (barsEpoch !== this.ohsidianBarsEpoch) return;
             this.ohsidianSchedulePublishMode(win, 120);
           })
           .catch((fullscreenBarError: BusinessError) => {
@@ -1927,11 +1965,18 @@ export class WebAbility extends WebBaseAbility {
         // latch would let the WMS restore them for good), so re-issuing here is
         // always the correction.
         LogUtil.info(TAG, '[OHSidian] maximize: bars hidden through the layout flag');
+        const layoutEpoch: number = ++this.ohsidianLayoutEpoch;
+        const barsEpoch: number = ++this.ohsidianBarsEpoch;
         win.setWindowLayoutFullScreen(true)
           .then(() => {
+            if (layoutEpoch !== this.ohsidianLayoutEpoch ||
+              barsEpoch !== this.ohsidianBarsEpoch) return;
             return win.setWindowSystemBarEnable([]);
           })
           .then(() => {
+            if (layoutEpoch !== this.ohsidianLayoutEpoch ||
+              barsEpoch !== this.ohsidianBarsEpoch) return;
+            this.ohsidianLayoutFullscreenApplied = true;
             this.ohsidianBarsHidden = true;
             this.ohsidianBarsReassertAt = Date.now() + 2000;
             this.ohsidianSchedulePublishMode(win, 120);
@@ -1942,8 +1987,10 @@ export class WebAbility extends WebBaseAbility {
         return;
       }
       const names: Array<'status' | 'navigation'> = wantHidden ? [] : ['status', 'navigation'];
+      const barsEpoch: number = ++this.ohsidianBarsEpoch;
       win.setWindowSystemBarEnable(names)
         .then(() => {
+          if (barsEpoch !== this.ohsidianBarsEpoch) return;
           const changed: boolean = this.ohsidianBarsHidden !== wantHidden;
           this.ohsidianBarsHidden = wantHidden;
           this.ohsidianBarsReassertAt = Date.now() + 2000;
@@ -3666,6 +3713,10 @@ export class WebAbility extends WebBaseAbility {
       try { winObj.off('freeWindowModeChange'); } catch (e10) {}
     }
     this.ohsidianWindow = undefined;
+    // Audit 2026-12-19 (WIN-03): completions from the old window instance are
+    // stale from this point on.
+    this.ohsidianLayoutEpoch++;
+    this.ohsidianBarsEpoch++;
     // A different window instance owns these latches now.
     this.ohsidianDecorApplied = undefined;
     this.ohsidianBarsReassertAt = 0;
@@ -3785,6 +3836,20 @@ export class WebAbility extends WebBaseAbility {
         cfg['sandboxDeclared'] = 'false';
         cfg['sandboxApi'] = '' + deviceInfo.sdkApiVersion;
       }
+      // Renderer identity cannot rely on document focus or a single stale
+      // window entry. Publish the live ability count so a session with more
+      // than one window never trusts a lone entry. Every window writes the
+      // same derived value; it is not a per-window preference.
+      let liveWindowCount: number = 1;
+      try {
+        const proxyCount: number = this.abilityManager === undefined ? 0 :
+          this.abilityManager.getProxyCount();
+        if (proxyCount > 0) {
+          liveWindowCount = proxyCount;
+        }
+      } catch (countException) {
+      }
+      cfg['windowCount'] = liveWindowCount;
       let topInset: number = 0;
       let bottomInset: number = 0;
       let winW: number = 0;
@@ -3994,7 +4059,12 @@ export class WebAbility extends WebBaseAbility {
 
   private ohsidianWriteModeFile(filePath: string, cfg: Record<string, Object>): void {
     const json: string = JSON.stringify(cfg);
-    const tmpPath: string = filePath + ".tmp";
+    // Audit 2026-12-19 (WIN-02): a per-writer/per-write temp name prevents two
+    // processes from truncating each other's file; the JSON is read back and
+    // parsed before the atomic rename. No direct-truncate fallback: a failure
+    // must surface to the caller instead of leaving a partial target.
+    const tmpPath: string = filePath + '.tmp-' + this.xcomponentId + '-' +
+      Date.now() + '-' + Math.floor(Math.random() * 1000000000);
     try {
       const tmp = fileIo.openSync(tmpPath,
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
@@ -4003,19 +4073,15 @@ export class WebAbility extends WebBaseAbility {
       } finally {
         fileIo.closeSync(tmp);
       }
+      JSON.parse(fileIo.readTextSync(tmpPath));
       fileIo.renameSync(tmpPath, filePath);
-    } catch (renameException) {
-      const direct = fileIo.openSync(filePath,
-        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
-      try {
-        fileIo.writeSync(direct.fd, json);
-      } finally {
-        fileIo.closeSync(direct);
-      }
+    } catch (writeException) {
       try {
         fileIo.unlinkSync(tmpPath);
       } catch (unlinkException) {
       }
+      LogUtil.warn(TAG, 'write mode file failed: ' + filePath + ' :: ' + JSON.stringify(writeException));
+      throw writeException;
     }
   }
 

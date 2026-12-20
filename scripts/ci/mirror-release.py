@@ -2,6 +2,10 @@
 """Mirror a GitHub Release to the OSCA cloud (S3 + WebDAV) and add a prominent
 download block to the release body.
 
+Pre-releases (MIRROR_PRERELEASE=true) are uploaded for storage but never get
+the public share block. Launcher icon preview images (icon-*.png) are never
+uploaded to OSCA.
+
 Invoked by .github/workflows/mirror-release.yml after a release is published (or
 by hand via workflow_dispatch with a tag). All credentials come from the
 environment (GitHub Actions secrets); nothing is committed to the repo.
@@ -21,6 +25,7 @@ CLI:
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -40,17 +45,32 @@ REMOTE_DAV = "oscadav"
 DEFAULT_S3_ENDPOINT = "https://fgws3-ocloud.ihep.ac.cn"
 DEFAULT_S3_BUCKET = "20927-ohsidian"
 DEFAULT_S3_REGION = "us-east-1"
+ICON_IMAGE_RE = re.compile(r"^icon-.*\.png$", re.IGNORECASE)
 
 
 def env(name, default=""):
     return (os.environ.get(name) or default).strip()
 
 
+def is_icon_image(name):
+    return bool(ICON_IMAGE_RE.match(name))
+
+
+def select_upload_assets(assets):
+    """Return (uploadable files, skipped icon preview images)."""
+    files = sorted(p for p in assets.iterdir() if p.is_file())
+    kept = [p for p in files if not is_icon_image(p.name)]
+    skipped = [p for p in files if is_icon_image(p.name)]
+    return kept, skipped
+
+
 def upload_assets(assets, prefix, s3_cfg, dav_cfg, dry_run, s3_acl=""):
     """Upload every release asset to each configured remote. Returns the set of
     protocol names that completed successfully."""
     ok = set()
-    files = sorted(p for p in assets.iterdir() if p.is_file())
+    files, icon_images = select_upload_assets(assets)
+    if icon_images:
+        print(f"mirror: excluding {len(icon_images)} icon preview image(s)", flush=True)
     if not files:
         print("mirror: no assets to upload", file=sys.stderr)
         return ok
@@ -121,7 +141,7 @@ def upload_assets(assets, prefix, s3_cfg, dav_cfg, dry_run, s3_acl=""):
                 if probe.returncode != 0:
                     hint = probe.stderr.strip()[-500:]
                     print(f"mirror: PREFLIGHT FAILED for s3 ({remote}:{remote_dir}): {hint}\n"
-                          "  -> OSCA_S3_ACCESS_KEY_ID / OSCA_S3_SECRET_ACCESS_KEY are not accepted "
+                          "  -> OSCA_ACCESS_KEY_ID / OSCA_SECRET_ACCESS_KEY are not accepted "
                           "by the gateway; copy AccessKeyId/SecretKey from the OSCA console "
                           "(密钥管理) and put them in repository Secrets.\n"
                           "  -> Gateway default: https://fgws3-ocloud.ihep.ac.cn, region us-east-1, "
@@ -263,6 +283,10 @@ def self_test():
     assert body2.count(BEGIN) == 1 and body2.count("⚡ 国内加速下载") == 1, "not idempotent"
     assert BEGIN not in with_mirror_block(body1, ""), "empty block must remove the old one"
     assert with_mirror_block("# v9\n", "") == "# v9\n", "empty block must be a no-op"
+    assert is_icon_image("icon-ohsidian.png"), "icon preview must be excluded"
+    assert is_icon_image("icon-obsidian.png"), "icon preview must be excluded"
+    assert not is_icon_image("OHSidian-v9-hap.hap"), "HAP must be mirrored"
+    assert not is_icon_image("SHA256SUMS.txt"), "checksum must be mirrored"
     print("mirror-release self-test: OK")
 
 
@@ -320,6 +344,27 @@ def main(argv):
 
     ok = upload_assets(assets_dir, prefix, s3_cfg, dav_cfg, dry_run, s3_acl) \
         if assets_dir.is_dir() else set()
+
+    # A pre-release is stored in OSCA but must not advertise a public link on
+    # its GitHub Release page. Remove an old block too, in case a release was
+    # previously mirrored as stable.
+    if env("MIRROR_PRERELEASE").lower() == "true":
+        print("mirror: pre-release: stored in OSCA, public share block suppressed",
+              flush=True)
+        if not dry_run:
+            body = gh("release", "view", tag, "--json", "body", "--jq", ".body")
+            if body and BEGIN in body:
+                new_body = with_mirror_block(body, "")
+                with tempfile.NamedTemporaryFile("w", encoding="utf-8",
+                                                 suffix=".md", delete=False) as fh:
+                    fh.write(new_body)
+                    notes = fh.name
+                try:
+                    gh("release", "edit", tag, "--notes-file", notes)
+                finally:
+                    os.unlink(notes)
+                print("mirror: removed stale OSCA link block from pre-release notes")
+        return 0 if ok else 1
 
     # OSCA does not allow anonymous S3 reads and shares cannot be created with
     # AK/SK, so the advertised link is the public share page created once in the
