@@ -4,6 +4,24 @@
 > 逐轮实现细节与真机取证见 [archive/CHANGES](archive/README.md)。
 > 版本号以 `AppScope/app.json5` 为准，渲染补丁版本以 `OHSIDIAN_PATCH_REV` 为准。
 
+## 2.4.0-rc.2（诊断与发布修复）
+
+`versionCode 2040002` · Obsidian 1.15.1 · 渲染补丁 `rev 249` · 内核 `ink rev 63` · pandoc rev 214
+
+---
+
+### 2026-12-20 诊断与发布修复
+
+- **Obsidian 内核显示**：设置 → 诊断与通用诊断共用 `ohsidianObsidianVersion()`；
+  当 `window.app.version` 尚未就绪时回退到 `@electron/remote.app.getVersion()`，
+  不再显示“未知”。
+- **Pandoc 同步调用**：补齐 `execFileSync` 拦截；`execSync`/`execFileSync`/`spawnSync`
+  对 `pandoc --version` 直接返回内置版本，避免插件版本探针落入真实 `execve` 而在强沙箱
+  EPERM；同步转换仍返回明确的“只支持异步”错误。
+- **发布链路**：mirror 在 checkout 前解析 tag 时显式传 `--repo`；恢复
+  `ohos.pack.compressLevel=standard`，并在 `verify-release` 增加回归断言。
+- 证据状态：`STATIC_CONFIRMED` + 部分 `UNIT_TESTED`；本轮不宣称新的 `DEVICE_VERIFIED`。
+
 ## 2.4.0-rc.1（Electron 40 基座 + 窗口状态机 + 审计修复）
 
 `versionCode 2040001` · Obsidian 1.15.1 · 渲染补丁 `rev 248` · 内核 `ink rev 63` · pandoc rev 213

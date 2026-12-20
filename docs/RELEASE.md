@@ -1,6 +1,6 @@
 # 发布流程：构建、门禁、签名与 Release
 
-> 适用版本：**v2.4.0-rc.1（Electron 40 基座 + 窗口状态机与审计修复）**。发布前按第 1 节逐项打勾；构建细节与
+> 适用版本：**v2.4.0-rc.2（诊断与发布修复）**。发布前按第 1 节逐项打勾；构建细节与
 > CI 实现见第 2–5 节。安装包体积分析已归档到 [archive/HAP-SIZE](archive/HAP-SIZE.md)。
 >
 > 预发布（RC）流程见 [PRE-RELEASE](pre-release/README.md)。
@@ -208,7 +208,7 @@ Release 附件的 `SHA256SUMS.txt` / `MD5SUMS.txt` 与 HAP 同时生成。产物
 
 ```text
 OHSidian-v<版本>-<图标>-icon-<signed|unsigned>.hap
-# 例：OHSidian-v2.4.0-rc.1-obsidian-icon-unsigned.hap
+# 例：OHSidian-v2.4.0-rc.2-obsidian-icon-unsigned.hap
 ```
 
 图标段 `ohsidian` / `obsidian` 对应两种桌面图标变体。校验：
@@ -221,8 +221,8 @@ md5sum -c MD5SUMS.txt
 
 ```powershell
 # Windows PowerShell
-Get-FileHash .\OHSidian-v2.4.0-rc.1-*-icon-unsigned.hap -Algorithm SHA256
-Get-FileHash .\OHSidian-v2.4.0-rc.1-*-icon-unsigned.hap -Algorithm MD5
+Get-FileHash .\OHSidian-v2.4.0-rc.2-*-icon-unsigned.hap -Algorithm SHA256
+Get-FileHash .\OHSidian-v2.4.0-rc.2-*-icon-unsigned.hap -Algorithm MD5
 ```
 
 ## 5. 发布操作顺序
@@ -232,8 +232,8 @@ Get-FileHash .\OHSidian-v2.4.0-rc.1-*-icon-unsigned.hap -Algorithm MD5
 3. 打 tag 并推送：
 
    ```bash
-   git tag -a v2.4.0-rc.1 -m "OHSidian 2.4.0-rc.1（Electron 40 基座 + 窗口/审计修复）"
-   git push origin v2.4.0-rc.1
+   git tag -a v2.4.0-rc.2 -m "OHSidian 2.4.0-rc.2（诊断与发布修复）"
+   git push origin v2.4.0-rc.2
    ```
 
    **tag 决定版本**：CI 解析 tag 并校验 `app.json5` 的 `versionName`/`versionCode` 与规则

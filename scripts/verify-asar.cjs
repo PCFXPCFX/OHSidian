@@ -100,7 +100,7 @@ try {
     'app settings engine diagnostics':
       app.includes('Obsidian 内核') && app.includes('Chromium 内核') &&
       app.includes('Electron 版本') && app.includes('Node 版本'),
-    'app touch patch rev 248': app.includes('var OHSIDIAN_PATCH_REV="248";'),
+    'app touch patch rev 249': app.includes('var OHSIDIAN_PATCH_REV="249";'),
     // rev245/246 identity guards (audit B-02 + Round-21): the resolved entry
     // must pass the trust table (focus / single entry / unique size match), a
     // size-gate miss must not echo a sibling's identity, and the push report
@@ -451,7 +451,7 @@ try {
     // rev205: built-in pandoc (WebAssembly) - renderer loader + child_process
     // shim + settings/status/command surface.
     'app built-in pandoc wasm patched in':
-      app.includes('window.__ohsidianPandocPatchRev = 213') &&
+      app.includes('window.__ohsidianPandocPatchRev = 214') &&
       app.includes('pandoc-service.cjs') &&
       app.includes('__ohsidianPandocWrapped'),
     // rev213 / audit NF-019 (F-1): the hook used to fabricate a result for
@@ -459,9 +459,11 @@ try {
     // (direction of the 2574d04 "restore full Node" fix) and the external-path
     // probe reported "能启动，但退出码 127 —— 路径没问题，问题在这个程序内部"
     // about a binary that never ran. Non-pandoc calls must reach the real API;
-    // only a pandoc sync call answers the explicit async-only error.
+    // rev214 also wraps execFileSync and answers a pandoc `--version` probe
+    // from the bundled version; only sync conversions get the async-only error.
     'app pandoc hook passes non-pandoc sync through':
       app.includes('origExecSync.apply(cp, arguments)') &&
+      app.includes('origExecFileSync.apply(cp, arguments)') &&
       app.includes('origSpawnSync.apply(cp, arguments)') &&
       !app.includes('execSync is unavailable in this sandbox'),
     // rev213 / audit NF-019 (F-2): the probes need the unwrapped module, and
@@ -631,6 +633,7 @@ try {
         execFile: function () { calls.push('execFile'); return 'orig-execFile'; },
         spawn: function () { calls.push('spawn'); return 'orig-spawn'; },
         execSync: function (cmd) { calls.push('execSync:' + cmd); return 'orig-execSync:' + cmd; },
+        execFileSync: function (file) { calls.push('execFileSync:' + file); return 'orig-execFileSync:' + file; },
         spawnSync: function (file) {
           calls.push('spawnSync:' + file);
           return { pid: 1, status: 0, signal: null, stdout: 'orig-spawnSync', stderr: '', output: [null, '', ''] };
@@ -663,17 +666,28 @@ try {
         !!fakeWindow.__ohsidianPandoc && fakeWindow.__ohsidianPandoc.realChildProcess === realCp;
       hookChecks['non-pandoc execSync passes through'] =
         wrapped.execSync('git status') === 'orig-execSync:git status';
+      hookChecks['non-pandoc execFileSync passes through'] =
+        wrapped.execFileSync('git', ['status']) === 'orig-execFileSync:git';
       hookChecks['non-pandoc spawnSync passes through'] = (() => {
         const r = wrapped.spawnSync('git', ['status']);
         return !!r && r.stdout === 'orig-spawnSync';
       })();
       hookChecks['non-pandoc exec/spawn still delegate'] =
         wrapped.exec('/bin/ls') === 'orig-exec' && wrapped.spawn('/bin/ls') === 'orig-spawn';
-      const syncErr = (() => { try { wrapped.execSync('pandoc --version'); return ''; } catch (e) { return String((e && e.message) || e); } })();
-      hookChecks['pandoc execSync stays async-only'] = /只支持异步/.test(syncErr);
+      hookChecks['pandoc execSync --version answers synchronously'] =
+        wrapped.execSync('pandoc --version', { encoding: 'utf8' }) === 'pandoc 3.10\n';
+      const syncErr = (() => { try { wrapped.execSync('pandoc --from=markdown --to=html'); return ''; } catch (e) { return String((e && e.message) || e); } })();
+      hookChecks['pandoc execSync conversion stays async-only'] = /只支持异步/.test(syncErr);
       const ps = (() => { try { return wrapped.spawnSync('pandoc', ['--version']); } catch (e) { return null; } })();
-      hookChecks['pandoc spawnSync is a clear async-only result'] =
-        !!ps && ps.status === 127 && /只支持异步/.test(String((ps.error && ps.error.message) || ''));
+      hookChecks['pandoc spawnSync --version answers synchronously'] =
+        !!ps && ps.status === 0 && String(ps.stdout).indexOf('pandoc 3.10') >= 0;
+      const psBad = (() => { try { return wrapped.spawnSync('pandoc', ['--from=markdown']); } catch (e) { return null; } })();
+      hookChecks['pandoc spawnSync conversion stays async-only'] =
+        !!psBad && psBad.status === 127 && /只支持异步/.test(String((psBad.error && psBad.error.message) || ''));
+      hookChecks['pandoc execFileSync --version answers synchronously'] =
+        wrapped.execFileSync('pandoc', ['--version'], { encoding: 'utf8' }) === 'pandoc 3.10\n';
+      const efsErr = (() => { try { wrapped.execFileSync('pandoc', ['--from=markdown']); return ''; } catch (e) { return String((e && e.message) || e); } })();
+      hookChecks['pandoc execFileSync conversion stays async-only'] = /只支持异步/.test(efsErr);
     } catch (e) {
       harnessError = String((e && e.stack) || e);
     }
@@ -682,9 +696,9 @@ try {
       if (!v) ok = false;
       console.log((v ? '  OK  ' : '  FAIL') + ' ' + k);
     }
-    if (Object.keys(hookChecks).length < 7) {
+    if (Object.keys(hookChecks).length < 12) {
       ok = false;
-      console.log('  FAIL pandoc hook harness did not run every assertion (' + Object.keys(hookChecks).length + '/7)');
+      console.log('  FAIL pandoc hook harness did not run every assertion (' + Object.keys(hookChecks).length + '/12)');
     }
   }
   const installGate = spawnSync(process.execPath, [path.join(__dirname, 'verify-plugin-install.cjs')], {

@@ -5854,8 +5854,8 @@ function ohsidianSettingsRows(root){
     var engineVersions=(function(){
       var out={obsidian:"未知",chromium:"未知",electron:"未知",node:"未知"};
       try{
-        var appv=window.app&&(window.app.appVersion||window.app.version);
-        if(appv)out.obsidian=String(appv);
+        var appv=ohsidianObsidianVersion();
+        if(appv)out.obsidian=appv;
       }catch(eO){}
       try{
         var v=(process&&process.versions)?process.versions:{};
@@ -6994,7 +6994,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="248";
+var OHSIDIAN_PATCH_REV="249";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the
@@ -7013,11 +7013,23 @@ function ohsidianFrameStyle(){
    unreadable on a tablet and most of it was only ever needed while chasing one
    specific bug. Anything niche lives in 调试. Values that only matter when
    something is broken are merged into the line they belong to. */
+/* The settings page can be built before window.app.version is populated;
+   the diagnostic header already falls back to the remote app version. Share
+   that lookup so both surfaces report the same Obsidian kernel version. */
+function ohsidianObsidianVersion(){
+  var version="";
+  try{
+    var obsidianApp=window.app;
+    if(obsidianApp)version=obsidianApp.appVersion||obsidianApp.version||"";
+  }catch(eK){}
+  if(!version){
+    try{version=require("@electron/remote").app.getVersion()||""}catch(eK2){}
+  }
+  return version?String(version):"";
+}
 /* rev210: every diagnostic report shares this header (facts only). */
 function ohsidianDiagHead(){
-  var kernel="?";
-  try{kernel=(window.app&&window.app.version)||"?"}catch(eK){}
-  if(kernel==="?"){try{kernel=require("@electron/remote").app.getVersion()||"?"}catch(eK2){}}
+  var kernel=ohsidianObsidianVersion()||"?";
   return ["补丁: "+OHSIDIAN_PATCH_REV,"内核: "+kernel];
 }
 /* rev210: keep facts only. Drops prose/advice lines ("请…", "建议…", "→…",

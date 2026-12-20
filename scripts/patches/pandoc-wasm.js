@@ -13,9 +13,10 @@
  *   - locates and lazily loads pandoc-service.cjs (bundled core.js + WASI shim);
  *   - hooks Module._load so every plugin's require("child_process") gets a
  *     shim that routes pandoc commands to the WASM engine (exec/execFile/spawn
- *     are supported; the sync variants answer only a pandoc command with a
- *     clear "async only" error). Non-pandoc commands always fall through to the
- *     real platform API - sync variants included (audit NF-019) - and the
+ *     are supported; execSync/execFileSync/spawnSync answer a pandoc `--version`
+ *     probe from the bundled version synchronously, while sync conversions get
+ *     a clear "async only" error). Non-pandoc commands always fall through to
+ *     the real platform API - sync variants included (audit NF-019) - and the
  *     original module is exposed as window.__ohsidianPandoc.realChildProcess;
  *   - patches lookpath/which so plugin preflight checks see a pandoc path;
  *   - exposes window.__ohsidianPandoc for the settings diagnostics row and the
@@ -27,8 +28,8 @@
  * ========================================================================== */
 ;(function () {
   try {
-    if (window.__ohsidianPandocPatchRev === 213) return;
-    window.__ohsidianPandocPatchRev = 213;
+    if (window.__ohsidianPandocPatchRev === 214) return;
+    window.__ohsidianPandocPatchRev = 214;
     if (window.__ohsidianPandoc) return;
 
     var fs = require("fs");
@@ -289,6 +290,30 @@
       return out;
     }
 
+    function pandocVersionArgs(args) {
+      return !!(args && args.length === 1 && (args[0] === "--version" || args[0] === "-v"));
+    }
+
+    function encodingOf(options) {
+      if (!options) return null;
+      if (typeof options === "string") return options;
+      if (typeof options.encoding === "string" && options.encoding &&
+        options.encoding !== "buffer") return options.encoding;
+      return null;
+    }
+
+    function syncVersionOutput(options) {
+      var text = "pandoc " + pandocVersion() + "\n";
+      return encodingOf(options) ? text : Buffer.from(text, "utf8");
+    }
+
+    function syncVersionResult(options) {
+      var stdout = syncVersionOutput(options);
+      var stderr = encodingOf(options) ? "" : Buffer.alloc(0);
+      return { pid: 0, status: 0, signal: null, error: null,
+        stdout: stdout, stderr: stderr, output: [null, stdout, stderr] };
+    }
+
     function fakeStream() {
       var s = new EventEmitter();
       s._encoding = null;
@@ -432,6 +457,7 @@
       var origExecFile = cp.execFile;
       var origSpawn = cp.spawn;
       var origExecSync = cp.execSync;
+      var origExecFileSync = cp.execFileSync;
       var origSpawnSync = cp.spawnSync;
 
       wrapped.exec = function (command, options, callback) {
@@ -471,10 +497,30 @@
           if (typeof origExecSync === "function") return origExecSync.apply(cp, arguments);
           throw new Error("OHSidian: this engine has no child_process.execSync");
         }
+        if (pandocVersionArgs((argv || []).slice(1))) return syncVersionOutput(arguments[1]);
         throw new Error("OHSidian 内置 pandoc（WebAssembly）只支持异步调用：请用 execFile/spawn，" +
           "execSync 无法等待 WASM 引擎。");
       };
+      wrapped.execFileSync = function (file, args, options) {
+        if (typeof args === "object" && args !== null && !Array.isArray(args)) {
+          options = args;
+          args = [];
+        }
+        args = args || [];
+        if (!isPandocCommand(file)) {
+          if (typeof origExecFileSync === "function") return origExecFileSync.apply(cp, arguments);
+          throw new Error("OHSidian: this engine has no child_process.execFileSync");
+        }
+        if (pandocVersionArgs(args)) return syncVersionOutput(options);
+        throw new Error("OHSidian 内置 pandoc（WebAssembly）只支持异步调用：请用 execFile/spawn，" +
+          "execFileSync 无法等待 WASM 引擎。");
+      };
       wrapped.spawnSync = function (file, args, options) {
+        if (typeof args === "object" && args !== null && !Array.isArray(args)) {
+          options = args;
+          args = [];
+        }
+        args = args || [];
         if (!isPandocCommand(file)) {
           if (typeof origSpawnSync === "function") return origSpawnSync.apply(cp, arguments);
           return {
@@ -483,6 +529,7 @@
             stdout: Buffer.alloc(0), stderr: Buffer.from(""), output: [null, Buffer.alloc(0), Buffer.from("")]
           };
         }
+        if (pandocVersionArgs(args)) return syncVersionResult(options);
         var msg = "OHSidian 内置 pandoc（WebAssembly）只支持异步调用：请用 execFile/spawn，spawnSync 被平台异步引擎限制。\n";
         return {
           pid: 0, status: 127, signal: null,
