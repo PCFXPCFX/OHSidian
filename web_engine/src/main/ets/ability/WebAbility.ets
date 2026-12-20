@@ -4080,8 +4080,10 @@ export class WebAbility extends WebBaseAbility {
         fileIo.unlinkSync(tmpPath);
       } catch (unlinkException) {
       }
-      LogUtil.warn(TAG, 'write mode file failed: ' + filePath + ' :: ' + JSON.stringify(writeException));
-      throw writeException;
+      const writeError: Error = new Error(
+        'write mode file failed: ' + filePath + ' :: ' + JSON.stringify(writeException));
+      LogUtil.warn(TAG, writeError.message);
+      throw writeError;
     }
   }
 
