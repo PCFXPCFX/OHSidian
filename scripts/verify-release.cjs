@@ -302,6 +302,9 @@ try {
       abilitySrc.includes('const layoutEpoch: number = ++this.ohsidianLayoutEpoch;') &&
       abilitySrc.includes('const barsEpoch: number = ++this.ohsidianBarsEpoch;') &&
       abilitySrc.includes('Epochs are bumped only when a request is dispatched'),
+    'HAP native libraries are compressed (avoid 250 MB STORED bloat)':
+      readSrc('hvigor/hvigor-config.json5')
+        .includes('"ohos.pack.compressLevel": "standard"'),
   };
   const auditFail = Object.entries(auditChecks).filter(([, v]) => !v).map(([k]) => k);
   if (auditFail.length) {
