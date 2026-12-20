@@ -478,10 +478,14 @@ jobs:
           rm -f SHA256SUMS.txt MD5SUMS.txt
           sha256sum *.hap > SHA256SUMS.txt
           md5sum *.hap > MD5SUMS.txt
-          # Release body: rendered from scripts/ci/release-notes-template.md
-          # (edit THAT file to change the wording). The script has cd'd into
-          # dist/, so repo-root paths anchor on GITHUB_WORKSPACE.
+          # Release body: stable uses release-notes-template.md; RC uses the
+          # shorter release-notes-rc-template.md (edit those files to change
+          # the wording). The script has cd'd into dist/, so repo-root paths
+          # anchor on GITHUB_WORKSPACE.
           TEMPLATE="$GITHUB_WORKSPACE/scripts/ci/release-notes-template.md"
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            TEMPLATE="$GITHUB_WORKSPACE/scripts/ci/release-notes-rc-template.md"
+          fi
           if [ ! -f "$TEMPLATE" ]; then
             echo "::error::Release notes template missing: $TEMPLATE"
             exit 1

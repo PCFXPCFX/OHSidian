@@ -237,10 +237,10 @@ Get-FileHash .\OHSidian-v2.4.0-rc.1-*-icon-unsigned.hap -Algorithm MD5
    一致，不一致直接失败；无 tag 手动构建使用 `app.json5` 的值。
 4. Actions 构建完成后检查 Release 附件：两个图标各一个 HAP + 两个哈希文件 + 图标预览；
 5. 下载其中一个 HAP，核对 `SHA256SUMS.txt`，安装并做一次冷启动冒烟；
-6. Release 正文由 `scripts/ci/release-notes-template.md` 渲染（`{{HAP_TABLE}}` /
-   `{{SHA256}}` / `{{MD5}}` / `{{VERSION}}` / `{{TAG}}` / `{{COMMIT}}` 与预发布风险块
-   自动填充）；预发布风险块保持简洁，说明当前引擎基座的未知风险，并附 GitHub
-   Issues 与 QQ 反馈入口；单次发布的已知问题可在页面上手动补充。
+6. Release 正文：正式版由 `scripts/ci/release-notes-template.md` 渲染，RC 使用更短的
+   `scripts/ci/release-notes-rc-template.md`；`{{HAP_TABLE}}` / `{{VERSION}}` / `{{TAG}}` /
+   `{{COMMIT}}` 与预发布风险块自动填充。预发布风险块保持简洁，说明当前引擎基座的未知风险，
+   并附 GitHub Issues 与 QQ 反馈入口；单次发布的已知问题可在页面上手动补充。
 
 ## 6. 常见问题
 
