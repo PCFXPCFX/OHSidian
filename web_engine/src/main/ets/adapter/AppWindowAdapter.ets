@@ -1310,7 +1310,7 @@ export class AppWindowAdapter extends BaseAdapter {
 
   // main inWindowForm() for the adapter side: PC mode OR a live free window.
   private inWindowForm(windowClass: window.Window | undefined): boolean {
-    if (this.isTabletPcMode()) {
+    if (this.isTabletPcMode() || deviceInfo.deviceType === '2in1') {
       return true;
     }
     // Round-12 (audit F1/M2): 自由多窗 is a PROCESS-level fact. Inside it the

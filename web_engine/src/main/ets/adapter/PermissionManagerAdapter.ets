@@ -100,21 +100,25 @@ export class PermissionManagerAdapter extends BaseAdapter {
 
   @LogMethod
   requestPermissions(permissionType: string, callback: (granted: number) => void) {
-    const permissions = this.needPermissions.get(permissionType);
-    if (!permissions) {
-      LogUtil.error(TAG, 'unsupported permission:' + permissionType);
-      callback(REQUEST_PERMISSION_FAIL);
-      return;
-    }
     let activeContext = this.ctxAdapter.getActiveContext();
     if (!activeContext) {
       LogUtil.error(TAG, 'requestPermissions, no active context');
       callback(REQUEST_PERMISSION_FAIL);
       return;
     }
+    this.requestPermissionsWithContext(permissionType, activeContext, callback);
+  }
 
+  private requestPermissionsWithContext(permissionType: string, context: Context,
+    callback: (granted: number) => void) {
+    const permissions = this.needPermissions.get(permissionType);
+    if (!permissions) {
+      LogUtil.error(TAG, 'unsupported permission:' + permissionType);
+      callback(REQUEST_PERMISSION_FAIL);
+      return;
+    }
     try {
-      this.atManager.requestPermissionsFromUser(activeContext, permissions || [])
+      this.atManager.requestPermissionsFromUser(context, permissions || [])
         .then((data) => {
           let grantStatus: Array<number> = data.authResults;
           for (let i = 0; i < grantStatus.length; i++) {
@@ -137,6 +141,48 @@ export class PermissionManagerAdapter extends BaseAdapter {
     }
   }
 
+  // Fresh installs need the Documents directory for the default vault. Ask
+  // once (the answer is remembered); the caller waits before loading content,
+  // so the engine's default-vault lookup can see documentsDir/documentsDirGranted
+  // instead of silently falling back to the sandbox directory.
+  public requestDirectoryDocumentOnce(context: Context, callback: (granted: boolean) => void): void {
+    let prefs: preferences.Preferences | null = null;
+    let alreadyAsked: boolean = false;
+    try {
+      prefs = preferences.getPreferencesSync(this.ctxAdapter.getContext(), options);
+      alreadyAsked = (prefs.getSync('directoryDocumentPrompted', false) as boolean) === true;
+    } catch (preferenceException) {
+      LogUtil.warn(TAG, 'directory permission preference read failed: ' +
+        JSON.stringify(preferenceException));
+    }
+    this.checkPermissions('directory_document', (granted: boolean) => {
+      if (granted) {
+        callback(true);
+        return;
+      }
+      if (alreadyAsked) {
+        callback(false);
+        return;
+      }
+      this.requestPermissionsWithContext('directory_document', context, (code: number) => {
+        if (prefs !== null) {
+          try {
+            prefs.putSync('directoryDocumentPrompted', true);
+            prefs.flush((err: BusinessError) => {
+              if (err) {
+                LogUtil.warn(TAG, `directory permission prompt flag flush failed: ${err.message}`);
+              }
+            });
+          } catch (flushException) {
+            LogUtil.warn(TAG, 'directory permission prompt flag write failed: ' +
+              JSON.stringify(flushException));
+          }
+        }
+        callback(code === REQUEST_PERMISSION_SUCCESS);
+      });
+    });
+  }
+
   @LogMethod
   async checkPermissions(permissionType: string, callback: (granted: boolean) => void): Promise<void> {
     const permissions = this.needPermissions.get(permissionType) as Array<Permissions>;
@@ -147,8 +193,15 @@ export class PermissionManagerAdapter extends BaseAdapter {
     }
     let grantStatus: abilityAccessCtrl.GrantStatus =
       abilityAccessCtrl.GrantStatus.PERMISSION_DENIED;
-    let bundleInfo: bundleManager.BundleInfo =
-      await bundleManager.getBundleInfoForSelf(bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
+    let bundleInfo: bundleManager.BundleInfo;
+    try {
+      bundleInfo =
+        await bundleManager.getBundleInfoForSelf(bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
+    } catch (bundleException) {
+      LogUtil.error(TAG, `checkPermissions bundle info failed: ${JSON.stringify(bundleException)}`);
+      callback(false);
+      return;
+    }
     let appInfo: bundleManager.ApplicationInfo = bundleInfo.appInfo;
     this.tokenId = appInfo.accessTokenId;
     for (let i = 0; i < permissions.length; i++) {
@@ -162,6 +215,7 @@ export class PermissionManagerAdapter extends BaseAdapter {
       } catch (err) {
         LogUtil.error(TAG, `checkAccessToken failed: ${JSON.stringify(err)}`);
         callback(false);
+        return;
       }
     }
     callback(true);

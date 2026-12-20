@@ -582,6 +582,10 @@ export class WebAbility extends WebBaseAbility {
       // here, before the renderer can read anything.
       try {
         this.ohsidianFullscreenRetryCount = 0;
+        // Resolve PC mode before the seed: the seed maps MAXIMIZE/FULL_SCREEN
+        // to window shapes in PC mode, so a detached pcMode would seed the
+        // tablet's touch shape and leave the form predicates inconsistent.
+        this.ohsidianShape.setPcMode(this.ohsidianPcMode());
         this.ohsidianShape.seedStatus(this.ohsidianWindowStatusType(data));
         // Seed the settled form from the boot state so the pre-load publication
         // cannot announce the touch layout to a window that boots in 自由多窗.
@@ -592,7 +596,6 @@ export class WebAbility extends WebBaseAbility {
         // can echo its stale seq (this also covers the primary's own leftover,
         // which the old sweep skipped as "own").
         this.ohsidianRemovePushSignal();
-        this.ohsidianShape.setPcMode(this.ohsidianPcMode());
         if (this.xcomponentId === ConfigData.DEFAULT_WINDOW_ID) {
           WindowShapeMachine.bind(this.ohsidianShape);
           // Audit B-06: a previous run may have crashed before destroying a
@@ -640,7 +643,8 @@ export class WebAbility extends WebBaseAbility {
       }
     };
     let storage: LocalStorage = new LocalStorage(para);
-    windowStage.loadContent(this.getContentPath(), storage, (err, data) => {
+    const beginLoadContent = (): void => {
+      windowStage.loadContent(this.getContentPath(), storage, (err, data) => {
       if (err.code) {
         LogUtil.error(TAG, 'Failed to load the content: ' + JSON.stringify(err));
         return;
@@ -661,8 +665,8 @@ export class WebAbility extends WebBaseAbility {
       // transition, feed the resolved pc mode, and let the main window own the
       // process-wide handle the adapters consult.
       this.ohsidianFullscreenRetryCount = 0;
-      this.ohsidianShape.seedStatus(this.ohsidianWindowStatusType(window));
       this.ohsidianShape.setPcMode(this.ohsidianPcMode());
+      this.ohsidianShape.seedStatus(this.ohsidianWindowStatusType(window));
       if (this.xcomponentId === ConfigData.DEFAULT_WINDOW_ID) {
         WindowShapeMachine.bind(this.ohsidianShape);
       }
@@ -839,7 +843,32 @@ export class WebAbility extends WebBaseAbility {
           user_data: JSON.stringify([])
         });
       }
-    });
+      });
+    };
+
+    let contentStarted: boolean = false;
+    const startContent = (): void => {
+      if (contentStarted) {
+        return;
+      }
+      contentStarted = true;
+      beginLoadContent();
+    };
+    if (this.xcomponentId === ConfigData.DEFAULT_WINDOW_ID) {
+      try {
+        const permissionManager: PermissionManagerAdapter = Inject.get(PermissionManagerAdapter);
+        permissionManager.requestDirectoryDocumentOnce(this.context, (granted: boolean) => {
+          this.ohsidianApplyDocumentsDir(granted);
+          startContent();
+        });
+      } catch (permissionException) {
+        LogUtil.warn(TAG, 'directory permission request failed: ' +
+          JSON.stringify(permissionException));
+        startContent();
+      }
+    } else {
+      startContent();
+    }
 
   }
 
@@ -1580,7 +1609,8 @@ export class WebAbility extends WebBaseAbility {
       }
       const freeWindowNow: boolean = this.ohsidianInFreeWindowMode(win) ||
         this.ohsidianStatusIsFreeWindow(this.ohsidianWindowStatusType(win));
-      const forceCaption: boolean = freeWindowNow && !this.ohsidianPcMode();
+      const forceCaption: boolean = freeWindowNow && !this.ohsidianPcMode() &&
+        deviceInfo.deviceType !== '2in1';
       if (prefs.drawsFrame && !forceCaption) {
         this.ohsidianCaptionApplied = false;
         this.ohsidianHideCaption(win, prefs.keepButtons, layoutFullscreen);
@@ -2929,23 +2959,27 @@ export class WebAbility extends WebBaseAbility {
   // Publish the user-visible Documents directory (and its grant state) so the
   // renderer can default new vaults / the local trash there instead of the
   // app sandbox (which is wiped on uninstall).
+  private ohsidianApplyDocumentsDir(granted: boolean): void {
+    let documentsDir: string = "";
+    if (granted) {
+      try {
+        documentsDir = environment.getUserDocumentDir();
+      } catch (dirException) {
+        LogUtil.warn(TAG, 'getUserDocumentDir failed: ' + JSON.stringify(dirException));
+      }
+    }
+    const patch: Record<string, Object> = {};
+    patch['documentsDir'] = documentsDir;
+    patch['documentsDirGranted'] = granted;
+    this.ohsidianPatchModeField(patch);
+    LogUtil.info(TAG, 'documents dir published: granted=' + granted);
+  }
+
   private ohsidianPublishDocumentsDir(): void {
     try {
       const permissionManager: PermissionManagerAdapter = Inject.get(PermissionManagerAdapter);
       permissionManager.checkPermissions('directory_document', (granted: boolean) => {
-        let documentsDir: string = "";
-        if (granted) {
-          try {
-            documentsDir = environment.getUserDocumentDir();
-          } catch (dirException) {
-            LogUtil.warn(TAG, 'getUserDocumentDir failed: ' + JSON.stringify(dirException));
-          }
-        }
-        const patch: Record<string, Object> = {};
-        patch['documentsDir'] = documentsDir;
-        patch['documentsDirGranted'] = granted;
-        this.ohsidianPatchModeField(patch);
-        LogUtil.info(TAG, 'documents dir published: granted=' + granted);
+        this.ohsidianApplyDocumentsDir(granted);
       });
     } catch (documentsException) {
       LogUtil.warn(TAG, 'publish documents dir failed: ' + JSON.stringify(documentsException));
@@ -3138,7 +3172,7 @@ export class WebAbility extends WebBaseAbility {
   // by the event, not by the animation (main invariant I2).
   // Raw (un-debounced) window-form predicate.
   private ohsidianWindowFormWanted(winObj: window.Window | undefined, status: number): boolean {
-    if (this.ohsidianPcMode()) {
+    if (this.ohsidianPcMode() || deviceInfo.deviceType === '2in1') {
       return true;
     }
     // 自由多窗: stays true while the window inside it is maximized/fullscreen,

@@ -107,6 +107,18 @@
     {
       "name": "file_size_str",
       "value": "File Size:"
+    },
+    {
+      "name": "reason_documents",
+      "value": "Used to save vaults, trash and exports in the Documents folder"
+    },
+    {
+      "name": "reason_download",
+      "value": "Used to save exported files in the Download folder"
+    },
+    {
+      "name": "reason_desktop",
+      "value": "Used to access files in the Desktop folder"
     }
   ]
 }

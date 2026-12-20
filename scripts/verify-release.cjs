@@ -305,6 +305,26 @@ try {
     'HAP native libraries are compressed (avoid 250 MB STORED bloat)':
       readSrc('hvigor/hvigor-config.json5')
         .includes('"ohos.pack.compressLevel": "standard"'),
+    'PC window seed/transitions use window shapes and guards use touch regime':
+      readSrc('web_engine/src/main/ets/common/WindowShapeMachine.ets')
+        .includes('private isWindowMode(): boolean') &&
+      readSrc('web_engine/src/main/ets/common/WindowShapeMachine.ets')
+        .includes('if (this.isWindowMode())') &&
+      readSrc('web_engine/src/main/ets/common/WindowShapeMachine.ets')
+        .includes('!WindowShapeMachine.freeWindowModeFlag') &&
+      readSrc('web_engine/src/main/ets/common/WindowShapeMachine.ets')
+        .includes('if (this.isTouchRegime())') &&
+      abilitySrc.includes("if (this.ohsidianPcMode() || deviceInfo.deviceType === '2in1')"),
+    'first-run Documents permission request is wired':
+      readSrc('web_engine/src/main/ets/adapter/PermissionManagerAdapter.ets')
+        .includes('requestDirectoryDocumentOnce') &&
+      readSrc('web_engine/src/main/ets/adapter/PermissionManagerAdapter.ets')
+        .includes('directoryDocumentPrompted') &&
+      abilitySrc.includes('requestDirectoryDocumentOnce(this.context') &&
+      abilitySrc.includes('this.ohsidianApplyDocumentsDir(granted)') &&
+      readSrc('web_engine/src/main/module.json5').includes('reason_documents'),
+    'default font stack includes HMOS Color Emoji':
+      readSrc('scripts/patches/touch-mode.js').includes('"HMOS Color Emoji"'),
   };
   const auditFail = Object.entries(auditChecks).filter(([, v]) => !v).map(([k]) => k);
   if (auditFail.length) {

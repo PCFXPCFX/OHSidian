@@ -15,25 +15,25 @@
       },
       {
         "name": "ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY",
-        "reason": "$string:reason",
+        "reason": "$string:reason_download",
         "usedScene": {
-          "abilities": ["FormAbility"],
+          "abilities": ["EntryAbility"],
           "when": "always"
         }
       },
       {
         "name": "ohos.permission.READ_WRITE_DOCUMENTS_DIRECTORY",
-        "reason": "$string:reason",
+        "reason": "$string:reason_documents",
         "usedScene": {
-          "abilities": ["FormAbility"],
+          "abilities": ["EntryAbility"],
           "when": "always"
         }
       },
       {
         "name": "ohos.permission.READ_WRITE_DESKTOP_DIRECTORY",
-        "reason": "$string:reason",
+        "reason": "$string:reason_desktop",
         "usedScene": {
-          "abilities": ["FormAbility"],
+          "abilities": ["EntryAbility"],
           "when": "always"
         }
       },

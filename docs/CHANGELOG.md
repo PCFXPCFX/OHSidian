@@ -4,14 +4,20 @@
 > 逐轮实现细节与真机取证见 [archive/CHANGES](archive/README.md)。
 > 版本号以 `AppScope/app.json5` 为准，渲染补丁版本以 `OHSIDIAN_PATCH_REV` 为准。
 
-## 2.4.0-rc.2（诊断与发布修复）
+## 2.4.0-rc.2（PC 窗口、权限与诊断修复）
 
-`versionCode 2040002` · Obsidian 1.15.1 · 渲染补丁 `rev 249` · 内核 `ink rev 63` · pandoc rev 214
+`versionCode 2040002` · Obsidian 1.15.1 · 渲染补丁 `rev 250` · 内核 `ink rev 63` · pandoc rev 214
 
 ---
 
 ### 2026-12-20 诊断与发布修复
 
+- **PC 窗口状态机**：启动种子与状态转移在 PC 模式/2in1 下按窗口形状落态
+  （FREE_FLOAT/SPLIT/MAXIMIZED/FULLSCREEN），不再从 STARTING 被种成 TOUCH_FULL；
+  E9 守卫改用 `isTouchRegime()`，2in1 也返回窗口形态，恢复窗口尺寸记忆与 F11 沉浸式。
+- **首次安装文件夹权限**：首启请求文档目录权限（结果持久化，拒绝后不再重复弹窗），
+  授权后默认仓库落在 Documents；权限理由与 usedScene 同步修正。
+- **Emoji**：默认字体栈加入 `HMOS Color Emoji`，不再依赖系统兜底。
 - **Obsidian 内核显示**：设置 → 诊断与通用诊断共用 `ohsidianObsidianVersion()`；
   当 `window.app.version` 尚未就绪时回退到 `@electron/remote.app.getVersion()`，
   不再显示“未知”。
@@ -20,7 +26,8 @@
   EPERM；同步转换仍返回明确的“只支持异步”错误。
 - **发布链路**：mirror 在 checkout 前解析 tag 时显式传 `--repo`；恢复
   `ohos.pack.compressLevel=standard`，并在 `verify-release` 增加回归断言。
-- 证据状态：`STATIC_CONFIRMED` + 部分 `UNIT_TESTED`；本轮不宣称新的 `DEVICE_VERIFIED`。
+- 证据状态：`STATIC_CONFIRMED` + `UNIT_TESTED` + `BUILD_VERIFIED`（本机 DevEco 编译）；
+  本轮不宣称新的 `DEVICE_VERIFIED`。
 
 ## 2.4.0-rc.1（Electron 40 基座 + 窗口状态机 + 审计修复）
 

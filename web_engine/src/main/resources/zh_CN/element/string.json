@@ -107,6 +107,18 @@
     {
       "name": "screenshot",
       "value": "是否允许屏幕截图"
+    },
+    {
+      "name": "reason_documents",
+      "value": "用于在文档目录中保存仓库、回收站和导出文件"
+    },
+    {
+      "name": "reason_download",
+      "value": "用于在下载目录中保存导出文件"
+    },
+    {
+      "name": "reason_desktop",
+      "value": "用于访问桌面目录中的文件"
     }
   ]
 }

@@ -993,8 +993,10 @@ function applySystemFonts(){
     applyThemeFontFace(cfg);
     var mapped=styleFontFamilyFromCfg(cfg,readFonts()); /* diagnostic only */
     /* OhosThemeFont first: resolves to the user's style font when one is
-       active; silently falls through when it is not. */
-    var stack='"OhosThemeFont","HarmonyOS Sans","HarmonyOS Sans SC","HarmonyOS Sans TC",ui-sans-serif,-apple-system,BlinkMacSystemFont,system-ui,"Segoe UI",Roboto,sans-serif;';
+       active; silently falls through when it is not. HMOS Color Emoji is the
+       explicit emoji fallback after the text families; the symbol/emoji fonts
+       are intentionally not user-selectable in the picker. */
+    var stack='"OhosThemeFont","HarmonyOS Sans","HarmonyOS Sans SC","HarmonyOS Sans TC","HMOS Color Emoji",ui-sans-serif,-apple-system,BlinkMacSystemFont,system-ui,"Segoe UI",Roboto,sans-serif;';
     if(stack===lastAppliedStack&&document.getElementById(FONT_STYLE_ID))return;
     lastAppliedStack=stack;
     var el=document.getElementById(FONT_STYLE_ID);
@@ -6994,7 +6996,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="249";
+var OHSIDIAN_PATCH_REV="250";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

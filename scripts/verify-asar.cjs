@@ -100,7 +100,7 @@ try {
     'app settings engine diagnostics':
       app.includes('Obsidian 内核') && app.includes('Chromium 内核') &&
       app.includes('Electron 版本') && app.includes('Node 版本'),
-    'app touch patch rev 249': app.includes('var OHSIDIAN_PATCH_REV="249";'),
+    'app touch patch rev 250': app.includes('var OHSIDIAN_PATCH_REV="250";'),
     // rev245/246 identity guards (audit B-02 + Round-21): the resolved entry
     // must pass the trust table (focus / single entry / unique size match), a
     // size-gate miss must not echo a sibling's identity, and the push report
@@ -505,7 +505,8 @@ try {
       app.includes('ohs-pandoc-host') &&
       app.includes('工具进程: wasm='),
     'app font scale follower': app.includes('applyFontScale'),
-    'app style-font follower (OhosThemeFont)': app.includes('"OhosThemeFont","HarmonyOS Sans"'),
+    'app style-font follower (OhosThemeFont)': app.includes('"OhosThemeFont","HarmonyOS Sans"') &&
+      app.includes('"HMOS Color Emoji"'),
     'app documents-dir migration': app.includes('pickMigration') && app.includes('当前仓库在应用沙箱内'),
     'app migration self-copy guard': app.includes('目标目录在当前仓库内'),
     'app font family cycle command': app.includes('ohsidian-font-family'),

@@ -28,11 +28,17 @@
 | 场景 | 判定 | 生效时机 |
 |---|---|---|
 | 电脑模式（`window_pcmode_switch_status` 为 `true`） | 窗口模式 | 立即 |
+| 2in1 设备 | 窗口模式 | 立即 |
 | `isInFreeWindowMode()` 为 `true` | 窗口模式 | 立即 |
 | 状态为 FLOATING 或 SPLIT_SCREEN | 窗口模式 | 立即 |
 | 以上都不满足 | 触摸模式 | 延迟 200 毫秒 |
 
 离开窗口模式的延迟用来吸收过渡期多步翻转。进入窗口模式不延迟。
+
+窗口形态下，形状机的启动种子与状态转移按窗口形状落态
+（`FREE_FLOAT`/`SPLIT`/`MAXIMIZED`/`FULLSCREEN`）；E9 守卫统一用
+`isTouchRegime()` 判断，PC 模式/2in1 不会被误判为触摸整屏。窗口尺寸记忆与
+F11 沉浸式由同一组判定放行。
 
 ## 3. 状态与归属
 

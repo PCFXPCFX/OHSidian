@@ -182,6 +182,12 @@ export class WindowShapeMachine {
     return this.pcMode;
   }
 
+  // Window form includes the tablet's PC-mode switch and the 2in1 profile.
+  // Shape transitions for both must use window shapes, never touch shapes.
+  private isWindowMode(): boolean {
+    return this.pcMode || this.profile === LayoutProfile.PC2IN1;
+  }
+
   // Boot: adopt the live status WITHOUT treating it as a transition and without
   // publishing (spec S0 -> S1/S2: the disk value stays authoritative until the
   // first real mode event).
@@ -189,7 +195,7 @@ export class WindowShapeMachine {
     const event: ShapeEvent = WindowShapeMachine.fromWindowStatus(status);
     this.shape = this.shapeOfEvent(event, this.shape);
     if (this.shape === WindowShape.MINIMIZED) {
-      this.returnShape = WindowShape.TOUCH_FULL;
+      this.returnShape = this.isWindowMode() ? WindowShape.FREE_FLOAT : WindowShape.TOUCH_FULL;
     }
   }
 
@@ -272,6 +278,7 @@ export class WindowShapeMachine {
   isTouchRegime(): boolean {
     return this.profile === LayoutProfile.TABLET &&
       !this.pcMode &&
+      !WindowShapeMachine.freeWindowModeFlag &&
       this.shape === WindowShape.TOUCH_FULL;
   }
 
@@ -288,7 +295,7 @@ export class WindowShapeMachine {
     if (this.shape === WindowShape.MAXIMIZED) {
       return false;
     }
-    if (this.profile !== LayoutProfile.PC2IN1 && this.shape === WindowShape.TOUCH_FULL) {
+    if (this.isTouchRegime()) {
       return false;
     }
     return true;
@@ -298,7 +305,7 @@ export class WindowShapeMachine {
     if (this.shape === WindowShape.FULLSCREEN) {
       return false;
     }
-    if (this.profile !== LayoutProfile.PC2IN1 && this.shape === WindowShape.TOUCH_FULL) {
+    if (this.isTouchRegime()) {
       return false;
     }
     return true;
@@ -310,14 +317,11 @@ export class WindowShapeMachine {
     if (fromBridge) {
       return true;
     }
-    return this.shape !== WindowShape.TOUCH_FULL;
+    return !this.isTouchRegime();
   }
 
   allowMinimize(): boolean {
-    if (this.profile === LayoutProfile.PC2IN1) {
-      return true;
-    }
-    return this.shape !== WindowShape.TOUCH_FULL;
+    return !this.isTouchRegime();
   }
 
   allowRestore(isLiveMinimized: boolean): boolean {
@@ -371,6 +375,26 @@ export class WindowShapeMachine {
   // Transition table (spec §6.3), transition-start semantics (I2): the target
   // shape depends on the event AND on where the window came from.
   private shapeOfEvent(event: ShapeEvent, previous: WindowShape): WindowShape {
+    // In a window form (tablet PC mode or 2in1) WMS statuses are window shapes.
+    // The touch-regime "MAXIMIZE/FULL_SCREEN is the display filling itself"
+    // rule must not be applied here: it would seed/move the machine to
+    // TOUCH_FULL and make later touch-regime guards ignore the PC window.
+    if (this.isWindowMode()) {
+      switch (event) {
+        case ShapeEvent.FLOATING:
+          return WindowShape.FREE_FLOAT;
+        case ShapeEvent.SPLIT_SCREEN:
+          return WindowShape.SPLIT;
+        case ShapeEvent.MAXIMIZE:
+          return WindowShape.MAXIMIZED;
+        case ShapeEvent.FULL_SCREEN:
+          return WindowShape.FULLSCREEN;
+        case ShapeEvent.MINIMIZE:
+          return WindowShape.MINIMIZED;
+        default:
+          return previous;
+      }
+    }
     switch (event) {
       case ShapeEvent.FLOATING:
         // Audit F-9 (2026-12): docs/window-state-machine.md §6.3 says a
