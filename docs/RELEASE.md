@@ -40,6 +40,9 @@
       `NATIVE-LIBS VERIFY: OK`（当前基座 3 只 `.so` 的 ELF 魔数 / 尺寸 / sha256，
       清单来自 `scripts/native-libs-manifest.json`；换引擎时 manifest、ENGINE-NOTES、
       本文件三处同提交更新）。
+- [ ] HAP 原生库压缩未被误删：`hvigor/hvigor-config.json5` 必须保留
+      `"ohos.pack.compressLevel": "standard"`；`verify-release` 会断言。丢失后 `.so`
+      会以 STORED 打包，包体积可翻倍（见 [HAP-SIZE](archive/HAP-SIZE.md)）。
 - [ ] Issue #2 改动需真机回归（清单见 [IME-BRIDGE](IME-BRIDGE.md) §4）；未过真机前，
       发布说明只能写"缓解"，不得写"修复"。
 - [ ] [CHANGELOG](CHANGELOG.md) 已写本次发布内容；[STYLUS](STYLUS.md) 的 `ink rev`

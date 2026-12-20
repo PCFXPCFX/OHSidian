@@ -1,12 +1,18 @@
 {
   "modelVersion": "5.0.0",
-  // HAP 体积:让 app_packing_tool 用 DEFLATE 打包 libs/**.so(默认全部 STORED,即完全不压缩)。
-  // hvigor 看到这个属性后会把打包用的 module.json 里 compressNativeLibs 置 true,
-  // 并追加 `--compress-level 1|5|9`;取值 fast=1 / standard=5 / ultimate=9,级别越高越慢越小。
-  // 注意:实测只压缩 libs/**.so,asar/icudtl/pak/PNG 等其余条目仍是 STORED,
-  // 因为打包工具没有“压缩非 so 条目”的开关。实测 222 MB -> 120.5 MB,构建 19 s -> 34 s。
-  // 副作用:.so 改为安装时解压(extractNativeLibs 默认 true),需真机回归安装/启动。
-  // 详见 docs/archive/HAP-SIZE.md。
+  // ============================================================
+  // 重要：不要删除本段 properties。
+  // HAP 默认把 libs/**.so 以 STORED 打包，体积会膨胀到约 265 MB；
+  // 设置 standard 后由 app_packing_tool 用 DEFLATE 压缩原生库。
+  // 2026-12-20 的 v2.4.0-rc.1 曾因 Phase 1 v40 基座 rebase 误删此配置；
+  // scripts/verify-release.cjs 已断言 compressLevel=standard，防止再次丢失。
+  // 新分支/rebase 后请先跑 node scripts/verify-release.cjs。
+  // 取值 fast=1 / standard=5 / ultimate=9，级别越高越慢越小。
+  // 注意：实测只压缩 libs/**.so，asar/icudtl/pak/PNG 等条目仍是 STORED。
+  // v37 实测 222 MB -> 120.5 MB（构建 19 s -> 34 s）；v40 的实际体积以 CI 为准。
+  // 副作用：.so 改为安装时解压（extractNativeLibs 默认 true），需真机回归安装/冷启动/
+  // 视频播放与多窗口启动。详见 docs/archive/HAP-SIZE.md。
+  // ============================================================
   "properties": {
     "ohos.pack.compressLevel": "standard"
   },
