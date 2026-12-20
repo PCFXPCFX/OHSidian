@@ -82,7 +82,10 @@ jobs:
             exit 1
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          PRERELEASE="$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)"
+          # This step runs before checkout, so gh cannot infer the repository
+          # from a local .git directory. Pass it explicitly.
+          PRERELEASE="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isPrerelease --jq .isPrerelease)"
           case "$PRERELEASE" in
             true|false) ;;
             *)
