@@ -174,6 +174,20 @@ export class WebAbility extends WebBaseAbility {
   // touch/desktop alternately (device log 23:10:59: 6 publications in 300ms).
   private ohsidianWindowFormStable: boolean = false;
   private ohsidianFormSettleTimer: number = -1;
+  // 2026-12-21 window-memory restore. A cold launch from the desktop creates
+  // the ability window before the engine's BrowserWindow exists, so the
+  // engine's saved `<vaultId>.json` bounds are never applied to that window.
+  // Capture the vault state before loadContent (the engine's own save can
+  // overwrite it during startup) and apply it once the window is up.
+  private ohsidianRestoreRecord: Record<string, Object> | undefined = undefined;
+  private ohsidianRestoreStatePath: string = '';
+  private ohsidianRestoreTimer: number = -1;
+  // Exact previous windowRect (DIP) from the pre-load mode file. The engine's
+  // <vaultId>.json rounds left/top down and width/height up; restoring only
+  // those integers grows/shifts the window by 1-2 DIP per launch. The mode
+  // entry keeps the actual value, so use it when it agrees with the vault
+  // state and fall back to the vault state otherwise.
+  private ohsidianPreviousModeBounds: WindowBound | undefined = undefined;
   // Whether the system bars are currently hidden by us (main barsHidden).
   private ohsidianBarsHidden: boolean = false;
   // Next moment the bar state may be re-asserted (the WMS re-enables its
@@ -367,6 +381,10 @@ export class WebAbility extends WebBaseAbility {
 
     let mainWindow = windowStage.getMainWindowSync();
     this.ohsidianWindow = mainWindow;
+    // Read the previous session's exact primary-window rect BEFORE the
+    // pre-load publish below overwrites windows[] with the system-restored
+    // geometry. Used only to refine the vault state (captureWindowState).
+    this.ohsidianCapturePreviousModeBounds();
     // A rebuilt stage starts with no applied layout state (main Round 154).
     this.ohsidianLayoutFullscreenApplied = undefined;
     this.ohsidianLayoutEpoch++;
@@ -618,6 +636,19 @@ export class WebAbility extends WebBaseAbility {
       }
     });
 
+    // Window memory: capture the saved vault geometry before the engine starts.
+    // PC/free-window cold launches reuse the system-created ability window;
+    // the engine's BrowserWindow constructor bounds do not move it (device
+    // evidence 2026-12-21: saved 145,119 was ignored and the previous 302,181
+    // was restored). The touch repair below may rewrite the same file, so read
+    // the remembered rect first. Window-form restoration is scheduled after
+    // loadContent, when the live window status can be checked.
+    try {
+      this.ohsidianCaptureWindowState();
+    } catch (captureException) {
+      LogUtil.warn(TAG, 'window state capture failed: ' + JSON.stringify(captureException));
+    }
+
     // Touch form factor: the engine sizes its BrowserWindow from
     // <filesDir>/<vaultId>.json. A remembered free-window rect makes the
     // post-switch / cold-start content fill only that box, which is the
@@ -686,6 +717,7 @@ export class WebAbility extends WebBaseAbility {
       // reconciliation after the WMS transition settles (main Round 88) - a
       // ladder of re-applies only re-asserted the same dead path.
       this.ohsidianScheduleViewportReconcile(window);
+      this.ohsidianScheduleWindowStateRestore(window);
       // Status/size listeners are registered ONCE in the getMainWindow callback
       // above (they forward to native AND re-apply the shape). Registering a
       // second pair here doubled every re-apply and mode-file write.
@@ -914,6 +946,13 @@ export class WebAbility extends WebBaseAbility {
       clearTimeout(this.ohsidianFormSettleTimer);
       this.ohsidianFormSettleTimer = -1;
     }
+    if (this.ohsidianRestoreTimer !== -1) {
+      clearTimeout(this.ohsidianRestoreTimer);
+      this.ohsidianRestoreTimer = -1;
+    }
+    this.ohsidianRestoreRecord = undefined;
+    this.ohsidianRestoreStatePath = '';
+    this.ohsidianPreviousModeBounds = undefined;
     this.ohsidianLayoutFullscreenApplied = undefined;
     this.ohsidianDecorApplied = undefined;
     this.ohsidianBarsReassertAt = 0;
@@ -1239,6 +1278,37 @@ export class WebAbility extends WebBaseAbility {
       const winsRaw = cfg['windows'];
       if (winsRaw !== undefined && winsRaw !== null) {
         const wins = winsRaw as Record<string, Object>;
+        // A graceful close removes this window's entry below. Preserve the
+        // primary window's exact DIP rect in a top-level field first: the
+        // engine's <vaultId>.json rounds left/top down and width/height up,
+        // and restoring those integers moves/grows the window by 1-2 DIP per
+        // launch. The next launch's pre-load capture reads this before the
+        // mode-file entry is regenerated from the system-restored window.
+        if (this.xcomponentId === ConfigData.DEFAULT_WINDOW_ID) {
+          const ownRaw = wins[this.xcomponentId];
+          if (ownRaw !== undefined && ownRaw !== null) {
+            const own = ownRaw as Record<string, Object>;
+            const ownL = own['l'];
+            const ownT = own['t'];
+            const ownW = own['w'];
+            const ownH = own['h'];
+            if (typeof ownL === 'number' && typeof ownT === 'number' &&
+              typeof ownW === 'number' && typeof ownH === 'number') {
+              const l: number = ownL as number;
+              const t: number = ownT as number;
+              const w: number = ownW as number;
+              const h: number = ownH as number;
+              if (Number.isFinite(l) && Number.isFinite(t) &&
+                Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
+                const memory: Record<string, Object> = {
+                  'l': l, 't': t, 'w': w, 'h': h
+                };
+                cfg['lastPrimaryWindow'] = memory;
+                changed = true;
+              }
+            }
+          }
+        }
         const keys: string[] = Object.keys(wins);
         if (keys.indexOf(this.xcomponentId) >= 0) {
           const kept: Record<string, Object> = {};
@@ -3599,6 +3669,256 @@ export class WebAbility extends WebBaseAbility {
       this.ohsidianSchedulePublishMode(win);
     } catch (prefsException) {
       // The file is being renamed: retry on the next tick.
+    }
+  }
+
+  // Resolve the active vault's Electron window-state file next to obsidian.json
+  // (<filesDir>/<vaultId>.json, CSS/DIP bounds). Empty when unavailable.
+  private ohsidianWindowStateForActiveVault(): string {
+    try {
+      const filesDir: string = this.context.getApplicationContext().filesDir;
+      const regPath: string = filesDir + '/obsidian.json';
+      const reg = this.ohsidianReadJsonFile(regPath);
+      if (reg === undefined) {
+        return '';
+      }
+      const vaults = reg['vaults'] as Record<string, OhsidianVaultRecord> | undefined;
+      if (vaults === undefined || vaults === null) {
+        return '';
+      }
+      let active: string = '';
+      const keys: string[] = Object.keys(vaults);
+      for (let i = 0; i < keys.length; i++) {
+        const v = vaults[keys[i]];
+        if (v !== undefined && v !== null && v.open === true) {
+          active = keys[i];
+          break;
+        }
+      }
+      if (active.length === 0) {
+        return '';
+      }
+      const statePath: string = filesDir + '/' + active + '.json';
+      return fileIo.accessSync(statePath) ? statePath : '';
+    } catch (stateException) {
+      return '';
+    }
+  }
+
+  private ohsidianCaptureWindowState(): void {
+    if (this.xcomponentId !== ConfigData.DEFAULT_WINDOW_ID) {
+      return;
+    }
+    const statePath: string = this.ohsidianWindowStateForActiveVault();
+    if (statePath.length === 0) {
+      return;
+    }
+    const state = this.ohsidianReadJsonFile(statePath);
+    if (state === undefined) {
+      return;
+    }
+    const rawX = state['x'];
+    const rawY = state['y'];
+    const rawW = state['width'];
+    const rawH = state['height'];
+    if (typeof rawX !== 'number' || typeof rawY !== 'number' ||
+      typeof rawW !== 'number' || typeof rawH !== 'number') {
+      return;
+    }
+    const x: number = rawX as number;
+    const y: number = rawY as number;
+    const width: number = rawW as number;
+    const height: number = rawH as number;
+    if (!Number.isFinite(x) || !Number.isFinite(y) ||
+      !Number.isFinite(width) || !Number.isFinite(height) ||
+      !(width > 0) || !(height > 0)) {
+      return;
+    }
+    let effectiveX: number = x;
+    let effectiveY: number = y;
+    let effectiveW: number = width;
+    let effectiveH: number = height;
+    const mode = this.ohsidianPreviousModeBounds;
+    if (mode !== undefined &&
+      Math.abs(mode.left - x) <= 6 && Math.abs(mode.top - y) <= 6 &&
+      Math.abs(mode.width - width) <= 6 && Math.abs(mode.height - height) <= 6) {
+      // The engine's DIP save rounds x/y down and w/h up. The mode entry was
+      // derived from the live windowRect/density, so it is the drift-free
+      // version of the same geometry.
+      state['x'] = mode.left;
+      state['y'] = mode.top;
+      state['width'] = mode.width;
+      state['height'] = mode.height;
+      effectiveX = mode.left;
+      effectiveY = mode.top;
+      effectiveW = mode.width;
+      effectiveH = mode.height;
+      LogUtil.info(TAG, '[OHSidian] saved window state refined by mode entry');
+    }
+    this.ohsidianRestoreRecord = state;
+    this.ohsidianRestoreStatePath = statePath;
+    LogUtil.info(TAG, '[OHSidian] saved window state: ' + Math.round(effectiveX) + ',' +
+      Math.round(effectiveY) + ' ' + Math.round(effectiveW) + 'x' + Math.round(effectiveH) +
+      ' dip, maximized=' +
+      (state['isMaximized'] === true));
+  }
+
+  private ohsidianCapturePreviousModeBounds(): void {
+    if (this.xcomponentId !== ConfigData.DEFAULT_WINDOW_ID) {
+      return;
+    }
+    try {
+      const cfg = this.ohsidianReadJsonFile(this.ohsidianModePath());
+      if (cfg === undefined) {
+        return;
+      }
+      const winsRaw = cfg['windows'];
+      if (winsRaw !== undefined && winsRaw !== null) {
+        const wins = winsRaw as Record<string, Object>;
+        // A force-stopped process still has its windows[id] entry; it is the
+        // freshest geometry. A graceful close removed it, so fall through to
+        // the top-level copy taken by ohsidianRemoveWindowEntry().
+        const live = this.ohsidianBoundsFromModeRow(wins[this.xcomponentId]);
+        if (live !== undefined) {
+          this.ohsidianPreviousModeBounds = live;
+          return;
+        }
+      }
+      const saved = this.ohsidianBoundsFromModeRow(cfg['lastPrimaryWindow']);
+      if (saved !== undefined) {
+        this.ohsidianPreviousModeBounds = saved;
+      }
+    } catch (modeException) {
+      this.ohsidianPreviousModeBounds = undefined;
+    }
+  }
+
+  private ohsidianBoundsFromModeRow(rowRaw: Object | undefined): WindowBound | undefined {
+    if (rowRaw === undefined || rowRaw === null) {
+      return undefined;
+    }
+    const row = rowRaw as Record<string, Object>;
+    const rawL = row['l'];
+    const rawT = row['t'];
+    const rawW = row['w'];
+    const rawH = row['h'];
+    if (typeof rawL !== 'number' || typeof rawT !== 'number' ||
+      typeof rawW !== 'number' || typeof rawH !== 'number') {
+      return undefined;
+    }
+    const l: number = rawL as number;
+    const t: number = rawT as number;
+    const w: number = rawW as number;
+    const h: number = rawH as number;
+    if (!Number.isFinite(l) || !Number.isFinite(t) ||
+      !Number.isFinite(w) || !Number.isFinite(h) || !(w > 0) || !(h > 0)) {
+      return undefined;
+    }
+    return { left: l, top: t, width: w, height: h };
+  }
+
+  private ohsidianScheduleWindowStateRestore(winObj: window.Window): void {
+    if (this.ohsidianRestoreRecord === undefined) {
+      return;
+    }
+    if (this.ohsidianRestoreTimer !== -1) {
+      clearTimeout(this.ohsidianRestoreTimer);
+    }
+    this.ohsidianRestoreTimer = setTimeout(() => {
+      this.ohsidianRestoreTimer = -1;
+      this.ohsidianApplySavedWindowState(winObj);
+    }, 500);
+  }
+
+  private ohsidianApplySavedWindowState(winObj: window.Window): void {
+    const state = this.ohsidianRestoreRecord;
+    if (state === undefined) {
+      return;
+    }
+    try {
+      if (state['isMaximized'] === true) {
+        LogUtil.info(TAG, '[OHSidian] window state restore skipped: saved maximized');
+        this.ohsidianRestoreRecord = undefined;
+        return;
+      }
+      const status: number = this.ohsidianWindowStatusType(winObj);
+      if (!this.ohsidianInWindowForm(status)) {
+        LogUtil.info(TAG, '[OHSidian] window state restore skipped: touch form factor');
+        this.ohsidianRestoreRecord = undefined;
+        return;
+      }
+      if (status !== window.WindowStatusType.FLOATING &&
+        status !== window.WindowStatusType.SPLIT_SCREEN) {
+        LogUtil.info(TAG, '[OHSidian] window state restore skipped: status=' + status);
+        this.ohsidianRestoreRecord = undefined;
+        return;
+      }
+      const savedX: number = state['x'] as number;
+      const savedY: number = state['y'] as number;
+      const savedW: number = state['width'] as number;
+      const savedH: number = state['height'] as number;
+      const disp = display.getDefaultDisplaySync();
+      const density: number = disp.densityPixels > 0 ? disp.densityPixels : 1;
+      const targetW: number = Math.max(1,
+        Math.min(Math.round(savedW * density), Math.round(disp.width)));
+      const targetH: number = Math.max(1,
+        Math.min(Math.round(savedH * density), Math.round(disp.height)));
+      const targetL: number = Math.max(0,
+        Math.min(Math.round(savedX * density), Math.max(0, Math.round(disp.width) - targetW)));
+      const targetT: number = Math.max(0,
+        Math.min(Math.round(savedY * density), Math.max(0, Math.round(disp.height) - targetH)));
+      const current = winObj.getWindowProperties().windowRect;
+      if (Math.abs(current.left - targetL) <= 8 && Math.abs(current.top - targetT) <= 8 &&
+        Math.abs(current.width - targetW) <= 8 && Math.abs(current.height - targetH) <= 8) {
+        LogUtil.info(TAG, '[OHSidian] window state restore already matched: ' +
+          targetL + ',' + targetT + ' ' + targetW + 'x' + targetH);
+        this.ohsidianRestoreRecord = undefined;
+        return;
+      }
+      // A sub-8px size mismatch is the engine's DIP rounding, not a user
+      // resize; resize would add it back on every launch. Only move.
+      const sizeChanged: boolean = Math.abs(current.width - targetW) > 8 ||
+        Math.abs(current.height - targetH) > 8;
+      const move = sizeChanged ?
+        winObj.resize(targetW, targetH).then(() => winObj.moveWindowTo(targetL, targetT)) :
+        winObj.moveWindowTo(targetL, targetT);
+      move.then(() => {
+        LogUtil.info(TAG, '[OHSidian] window state restored: ' +
+          Math.round(savedX) + ',' + Math.round(savedY) + ' ' +
+          Math.round(savedW) + 'x' + Math.round(savedH) + ' dip -> ' +
+          targetL + ',' + targetT + ' ' + targetW + 'x' + targetH + ' px');
+        this.ohsidianRestoreRecord = undefined;
+        this.ohsidianSyncWindowStateFromWindow(winObj, this.ohsidianRestoreStatePath);
+        this.ohsidianPushWindowSize(winObj, true);
+        this.ohsidianSchedulePublishMode(winObj, 150);
+      }).catch((restoreError: BusinessError) => {
+        LogUtil.warn(TAG, 'window state restore failed: ' + JSON.stringify(restoreError));
+      });
+    } catch (restoreException) {
+      LogUtil.warn(TAG, 'window state restore threw: ' + JSON.stringify(restoreException));
+    }
+  }
+
+  private ohsidianSyncWindowStateFromWindow(winObj: window.Window, statePath: string): void {
+    if (statePath.length === 0) {
+      return;
+    }
+    try {
+      const state = this.ohsidianReadJsonFile(statePath);
+      if (state === undefined) {
+        return;
+      }
+      const disp = display.getDefaultDisplaySync();
+      const density: number = disp.densityPixels > 0 ? disp.densityPixels : 1;
+      const rect = winObj.getWindowProperties().windowRect;
+      state['x'] = Math.round(rect.left / density);
+      state['y'] = Math.round(rect.top / density);
+      state['width'] = Math.round(rect.width / density);
+      state['height'] = Math.round(rect.height / density);
+      state['isMaximized'] = false;
+      this.ohsidianWriteModeFile(statePath, state);
+    } catch (syncException) {
+      LogUtil.warn(TAG, 'window state sync failed: ' + JSON.stringify(syncException));
     }
   }
 

@@ -15,7 +15,8 @@
 - **2in1/PC 窗口形态分类**：2in1 纳入窗口形态（caption/clamp 走窗口形态）；PC 模式与 2in1
   下的形状机启动种子/内部状态按窗口形状落态（FREE_FLOAT/SPLIT/MAXIMIZED/FULLSCREEN）。
   E9 `allow*` 五守卫目前没有调用者，真实命令守卫仍在 `AppWindowAdapter.isTouchRegime()`；
-  F11/窗口尺寸记忆不依赖形状机（尺寸记忆由 2026-12-21 clamp 修复）。
+  F11/窗口尺寸记忆不依赖形状机（尺寸记忆由主进程状态与 ArkTS 冷启动恢复实现，
+  clamp 只负责越界纠正）。
 - **首次安装文件夹权限**：首启请求文档目录权限（结果持久化，拒绝后不再重复弹窗），
   授权后默认仓库落在 Documents；权限理由与 usedScene 同步修正。
 - **Emoji**：默认字体栈加入 `HMOS Color Emoji`，不再依赖系统兜底。
@@ -55,6 +56,30 @@
 - 证据状态：ArkTS/启动参数与窗口改动为 `STATIC_CONFIRMED` + `BUILD_VERIFIED`（2026-12-21
   debug 与 release 构建通过）；CI 脚本改动经仓库门禁与自测，未在 GitHub Actions 实跑；
   尚未取得 `DEVICE_VERIFIED`；`setBounds` 单位换算、密度闩锁修复与切仓几何落盘仍待真机取证后处理。
+  （窗口记忆化的冷启动恢复另见下一节，已取得限定范围的 `DEVICE_VERIFIED`。）
+
+### 2026-12-21 窗口记忆化（冷启动恢复）
+
+- **根因**：从桌面图标冷启动时系统先创建 ability 窗口，引擎的
+  `Create Electron BrowserWindow for external instance` 随后才接入；引擎构造参数里的
+  记忆矩形不会移动这个既有窗口。上一提交的 M-1 clamp 只阻止越界窗口被缩成 80%，
+  不负责把记忆矩形写回窗口（真机：关闭前窗口实际几何为 `353.987,290.196`，引擎状态
+  文件存成 `353,290 861x645`；重开却回到系统恢复的 `302,181`）。
+- **保存**：`scripts/update-obsidian.mjs` 注入的主进程补丁在窗口 resize/move 后 250ms
+  落盘 `<vaultId>.json`；任务管理器划掉 / `aa force-stop` 不触发 BrowserWindow close
+  时也能保留最后位置。优雅关闭会删除 `windows[browser1]`，删除前先把精确 DIP 矩形
+  存入 `ohsidian-mode.json` 顶层 `lastPrimaryWindow`。
+- **恢复**：`WebAbility` 在 `loadContent` 前捕获活动仓库状态与上一会话的精确矩形，
+  `loadContent` 后约 500ms 仅对主窗、窗口形态、`FLOATING/SPLIT` 恢复；触摸整屏、
+  `MAXIMIZE`/`FULL_SCREEN` 不参与。精确矩形优先取启动前 `windows[browser1]`
+  （强杀路径）或 `lastPrimaryWindow`（优雅关闭路径），只有与 `<vaultId>.json`
+  偏差 ≤6 DIP 时采用。
+- **恢复侧防漂移**：引擎保存的 DIP 对 x/y 向下取整、对 w/h 向上取整；恢复时优先使用
+  上述精确 DIP，尺寸偏差 ≤8 像素时只移动不缩放，避免每次启动增长/偏移。
+- 证据状态：`STATIC_CONFIRMED` + `BUILD_VERIFIED` + `DEVICE_VERIFIED`（限
+  BKY-W10 / 平板 PC 模式 / 单窗，2026-12-21：正常 X 关闭后重开、`aa force-stop`
+  后重开均恢复到关闭前的同一 DIP 矩形；连续 3 次冷启动位置与尺寸无漂移）。
+  触摸整屏、2in1、外接显示器与切仓场景未真机复测。
 
 ## 2.4.0-rc.1（Electron 40 基座 + 窗口状态机 + 审计修复）
 

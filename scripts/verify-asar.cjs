@@ -552,6 +552,12 @@ try {
     'main deeplink cursor file (no main-file rewrite)': main.includes('.cursor.json'),
     'main default vault fix': main.includes('__ohsidianDefaultVault'),
     'main deeplink bridge': main.includes('__ohsidianDeepLink'),
+    // 2026-12-21: save the per-vault window state after a move/resize settles,
+    // not only in the BrowserWindow close handler. Force-stop/task swipe never
+    // fires close, so without this the shell restored the stale rect.
+    'main window geometry persisted after move/resize':
+      main.includes('/*OHSIDIAN-GEOMETRY-PERSIST*/') &&
+      main.includes('jg=setTimeout(function(){re(o,u)},250)'),
     // Audit NF-010: the mode file is a read-modify-write shared with ArkTS. Only
     // a field-preserving merge keeps the renderer from rolling back the native
     // keyboard/geometry fields it does not own.

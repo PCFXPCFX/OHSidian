@@ -700,6 +700,27 @@ async function main() {
     } else {
       log('WARNING: nativeTheme use site not found - first-window theme detection may throw on this engine');
     }
+    /* Window geometry persistence (2026-12-21): Obsidian writes the per-vault
+       window state only from BrowserWindow's "close" handler. On HarmonyOS a
+       recent-task swipe or `aa force-stop` kills the process without firing
+       "close", so moves/resizes after the last clean close are lost even
+       though the shell restores the old `<vaultId>.json` on next launch.
+       Device evidence (BKY-W10, 2026-12-21): dragging a PC/free window to a
+       new position and force-stopping reopened at the previous saved rect.
+       Persist the in-memory state after the existing 100 ms E() update
+       settles; the 250 ms trailing timer coalesces drag events. The upstream
+       close handler still saves synchronously on a clean close. The anchor is
+       the vault BrowserWindow's resize/move debounce in Obsidian 1.15.1. */
+    const WINDOW_GEOMETRY_SRC = 'let j;function $(){clearTimeout(j),j=setTimeout(E,100)}';
+    const WINDOW_GEOMETRY_DST = 'let j,jg;/*OHSIDIAN-GEOMETRY-PERSIST*/function $(){clearTimeout(j),j=setTimeout(E,100),clearTimeout(jg),jg=setTimeout(function(){re(o,u)},250)}';
+    if (mainSrc.includes('/*OHSIDIAN-GEOMETRY-PERSIST*/')) {
+      log('window geometry persistence already patched');
+    } else if (mainSrc.includes(WINDOW_GEOMETRY_SRC)) {
+      mainSrc = mainSrc.replace(WINDOW_GEOMETRY_SRC, WINDOW_GEOMETRY_DST);
+      log('window geometry persistence added (saves after move/resize)');
+    } else {
+      log('WARNING: window geometry persistence anchor not found - force-stopped windows keep the last clean-close geometry');
+    }
     fs.writeFileSync(asarMainJs, MAIN_PROCESS_PATCH + mainSrc);
   }
 

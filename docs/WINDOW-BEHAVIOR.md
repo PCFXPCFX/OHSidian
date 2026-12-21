@@ -38,8 +38,21 @@
 窗口形态下，形状机的启动种子与状态转移按窗口形状落态
 （`FREE_FLOAT`/`SPLIT`/`MAXIMIZED`/`FULLSCREEN`）。形状机的 E9 `allow*` 五守卫目前
 没有调用者；真实窗口命令守卫在 `AppWindowAdapter.isTouchRegime()`，2in1/PC/自由窗
-在基线已放行。窗口尺寸记忆由 2026-12-21 的 clamp 修复实现，F11 走既有
-`AppWindowAdapter` 路径，二者都不依赖形状机。
+在基线已放行。F11 走既有 `AppWindowAdapter` 路径；窗口几何记忆不依赖形状机：
+
+- **保存**：Obsidian 主进程在 `<userData>/<vaultId>.json` 写
+  `x/y/width/height/isMaximized`；主进程补丁在窗口 resize/move 后 250ms 也写一次，
+  因此任务管理器划掉 / `aa force-stop`（不触发 `BrowserWindow close`）也能保留最后位置。
+- **恢复**：从桌面图标冷启动时，系统先创建 ability 窗口，引擎随后才创建 BrowserWindow；
+  引擎的 BrowserWindow 构造参数不会移动这个既有窗口（hilog 锚点：
+  `Create Electron BrowserWindow for external instance`）。`WebAbility` 在 `loadContent`
+  前捕获活动仓库状态与上一会话的精确矩形，在 `loadContent` 后约 500ms 只对主窗、
+  窗口形态、`FLOATING/SPLIT` 恢复；触摸整屏、`MAXIMIZE`/`FULL_SCREEN` 不移动。
+- **精度**：引擎保存的 DIP 对 x/y 向下取整、对 w/h 向上取整，直接回放会每次漂移 1–2 DIP。
+  恢复优先使用启动前 `ohsidian-mode.json` 的 `windows[browser1]` 精确矩形（强杀后仍有），
+  或主窗优雅关闭时写入的顶层 `lastPrimaryWindow`（`windows[id]` 已被销毁逻辑删除）；
+  只有与 `<vaultId>.json` 偏差 ≤6 DIP 时才采用，避免跨仓库误用。
+- 触摸形态仍由 `ohsidianRepairTouchWindowState` 把状态文件校成全屏 DIP，不参与上述恢复。
 
 ## 3. 状态与归属
 
@@ -116,7 +129,7 @@
 
 | 文件 | 写入方 | 字段 |
 |---|---|---|
-| `ohsidian-mode.json` | **ArkTS 单写**：共享字段仅主窗口写（`browser1`；`windowCount` 是真实浏览器窗口数，不含嵌入/弹窗代理，窗口关闭时重算）；每个窗口只写自己的 `windows[id]` 条目；`keyboard` 由触发 IME 的窗口写；`BackPressBridge` 只写 `backPress`（同一进程 UI 线程） | 共享：`systemMode`、`insets`、`colorScheme`、`fontScale`、`windowDecor`、`windowCount`、`sandbox*`；逐窗口：`l/t/w/h`、`insetsTop/Bottom`、`decor`、`keyboard`、`systemMode`、`xcomponentId` |
+| `ohsidian-mode.json` | **ArkTS 单写**：共享字段仅主窗口写（`browser1`；`windowCount` 是真实浏览器窗口数，不含嵌入/弹窗代理，窗口关闭时重算）；每个窗口只写自己的 `windows[id]` 条目；`keyboard` 由触发 IME 的窗口写；`BackPressBridge` 只写 `backPress`（同一进程 UI 线程） | 共享：`systemMode`、`insets`、`colorScheme`、`fontScale`、`windowDecor`、`windowCount`、`sandbox*`、`lastPrimaryWindow`（主窗优雅关闭前保存的精确 DIP 矩形，跨启动保留）；逐窗口：`l/t/w/h`、`insetsTop/Bottom`、`decor`、`keyboard`、`systemMode`、`xcomponentId` |
 | `ohsidian-renderer.json` | 渲染层写（2026-12-19 起；ArkTS 只读） | `override`、`fontScaleOverride`、`systemFontOverride`、`backAck`；首次写入时从旧 mode 文件迁移。损坏/数组内容先移存为 `ohsidian-renderer.json.corrupt-<time>-<rand>` 再重建，普通写入仍用私有临时名 + JSON 回读 + rename |
 | `ohsidian-viewport.json` | 各窗口渲染层共同写（共享文件） | `w`、`h`、`dpr`、`ts`、`padTop/padLeft`、`hdrY/hdrH`、`tbY/tbH`、`mobile`、`insetTop`；命中自身推送信号时另带 `pushId`、`pushNonce`、`pushSeq`、`pushKey` |
 | `ohsidian-ui-prefs.json` | 渲染层写偏好，ArkTS 补写 `systemCaptionAvailable` | 边框样式、按钮偏好、隐藏状态栏 |

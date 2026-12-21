@@ -211,6 +211,18 @@ try {
       abilitySrc.includes('const height: number = Math.min(rect.height, Math.round(disp.height));') &&
       abilitySrc.includes('const disp = display.getPrimaryDisplaySync();') &&
       abilitySrc.includes('if (!(disp.width > 0) || !(disp.height > 0)) {'),
+    // 2026-12-21 window memory: a cold launch from the desktop reuses the
+    // system-created ability window; the engine's BrowserWindow constructor
+    // bounds do not move it. ArkTS captures the vault/mode geometry before
+    // loadContent and applies it to the primary window once it is up. The
+    // graceful-close path preserves the exact DIP rect in lastPrimaryWindow
+    // before windows[id] is removed (the engine's own save rounds it).
+    'window geometry restore for external cold launch (2026-12-21)':
+      abilitySrc.includes('private ohsidianCaptureWindowState(') &&
+      abilitySrc.includes('private ohsidianApplySavedWindowState(') &&
+      abilitySrc.includes('[OHSidian] window state restored: ') &&
+      abilitySrc.includes("cfg['lastPrimaryWindow'] = memory") &&
+      abilitySrc.includes('this.ohsidianCapturePreviousModeBounds();'),
     'A-06/D-6 causal calibration gate (id+nonce+seq, no ts fallback; Round-21)':
       abilitySrc.includes("'nonce': this.ohsidianPushNonce") &&
       abilitySrc.includes('reportId !== this.xcomponentId') &&

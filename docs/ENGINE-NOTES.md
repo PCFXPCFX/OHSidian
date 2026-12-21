@@ -146,6 +146,17 @@ main 使用旧引擎，rebase 分支使用 v40。两者不是同一套接口，�
 | `SetContentProtection` / `SetAlwaysOnTop` | 已实现，需要 ACL 权限，当前降级 |
 | `setWindowLimits`（三个适配器） | 已实现，输入按 DIP 处理并换算为像素 |
 
+### 4.1 冷启动的外部实例窗口不应用 BrowserWindow 几何
+
+从桌面图标冷启动时，系统先创建 EntryAbility 窗口，引擎随后才创建 BrowserWindow。
+真机 hilog（2026-12-21，BKY-W10）顺序：
+`onWindowStageCreate` → `free window mode at boot` →
+`Create Electron BrowserWindow for external instance: browser1`，且整个启动过程
+没有 `setBounds`。`<userData>/<vaultId>.json` 的 x/y/width/height 被 Obsidian 放进
+BrowserWindow 构造参数，但这个属于外部实例既有窗口的构造不会移动 OHOS 窗口；
+系统按自己的记忆恢复窗口。壳层在 `loadContent` 后按保存的 DIP 矩形主动
+`resize`/`moveWindowTo` 是必需的，否则该文件里的几何在冷启动时被忽略。
+
 ## 5. 待上游修复清单
 
 1. 窗口缩放跟随显示密度（第 2 节）。
