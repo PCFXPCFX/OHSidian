@@ -12,9 +12,10 @@
 
 ### 2026-12-20 诊断与发布修复
 
-- **PC 窗口状态机**：启动种子与状态转移在 PC 模式/2in1 下按窗口形状落态
-  （FREE_FLOAT/SPLIT/MAXIMIZED/FULLSCREEN），不再从 STARTING 被种成 TOUCH_FULL；
-  E9 守卫改用 `isTouchRegime()`，2in1 也返回窗口形态，恢复窗口尺寸记忆与 F11 沉浸式。
+- **2in1/PC 窗口形态分类**：2in1 纳入窗口形态（caption/clamp 走窗口形态）；PC 模式与 2in1
+  下的形状机启动种子/内部状态按窗口形状落态（FREE_FLOAT/SPLIT/MAXIMIZED/FULLSCREEN）。
+  E9 `allow*` 五守卫目前没有调用者，真实命令守卫仍在 `AppWindowAdapter.isTouchRegime()`；
+  F11/窗口尺寸记忆不依赖形状机（尺寸记忆由 2026-12-21 clamp 修复）。
 - **首次安装文件夹权限**：首启请求文档目录权限（结果持久化，拒绝后不再重复弹窗），
   授权后默认仓库落在 Documents；权限理由与 usedScene 同步修正。
 - **Emoji**：默认字体栈加入 `HMOS Color Emoji`，不再依赖系统兜底。
@@ -28,6 +29,32 @@
   `ohos.pack.compressLevel=standard`，并在 `verify-release` 增加回归断言。
 - 证据状态：`STATIC_CONFIRMED` + `UNIT_TESTED` + `BUILD_VERIFIED`（本机 DevEco 编译）；
   本轮不宣称新的 `DEVICE_VERIFIED`。
+
+### 2026-12-21 审计修复
+
+- **窗口记忆化**：窗口越界钳制改为只平移并保留用户尺寸（8 像素内偏差不纠正）；
+  任何窗口大于显示区时缩到显示区（含 `browser2+`，2026-12-21 审计后修正）；重复注释清理。
+- **窗口计数**：`windowCount` 只统计真实浏览器窗口（不含嵌入式/弹窗代理），窗口关闭后
+  重新派生并写回；避免单窗会话被误判为多窗而丢失身份/insets/decor。
+- **引擎启动参数**：移除发布 argv 中的 `--inspect`；用户层 `ohsidian-flags-user.json`
+  改为开关白名单；外部 Want 的 `startUri`/`uri` 与热启动 `cmdArgs` 不再能注入
+  Chromium 开关；`appId` 只接受 `--app-id=<id>`。
+- **外部链接**：`FileManagerAdapter.openExternal`/`openUrlInDefaultBrowser` 接
+  scheme 白名单（后者仅 http/https）。
+- **日志脱敏**：`onNewWant`/`onAcceptWant`/`LaunchHelper` 不再打印完整
+  `want.parameters`，`emitSecondInstance` 只打参数数量，KVStore 不再打印写入/读取的 value（key 名仍保留）。
+- **正确性小件**：系统浮窗 `adjustBounds` 不再改写入参并改用每侧边框公式，
+  浮窗表倒序删除，缩略图重试定时器纳入页面清理。
+- **快捷方式元数据**：KVManager 按当前 bundleName 初始化并等待写入结果，
+  不再在写入缺失时向引擎返回成功；AppWindowAdapter 构造时同步解析
+  bundleName，避免启动早期窗口创建带错 bundle。
+- **发布链路**：mirror 固定 rclone 版本并校验 SHA-256、`rclone obscure` 密码走
+  stdin；全部第三方 action pin 到 commit SHA；`mirror-release.py` 入口校验 tag；
+  `gen-build-profile.js` 用 `JSON.parse` 取代 `eval`；`ensure-obsidian-asar.mjs`
+  在缺少 `@electron/asar` 时 fail-closed。
+- 证据状态：ArkTS/启动参数与窗口改动为 `STATIC_CONFIRMED` + `BUILD_VERIFIED`（2026-12-21
+  debug 与 release 构建通过）；CI 脚本改动经仓库门禁与自测，未在 GitHub Actions 实跑；
+  尚未取得 `DEVICE_VERIFIED`；`setBounds` 单位换算、密度闩锁修复与切仓几何落盘仍待真机取证后处理。
 
 ## 2.4.0-rc.1（Electron 40 基座 + 窗口状态机 + 审计修复）
 
@@ -64,7 +91,7 @@
 - **版本/发布文案**：`release-version` 自测覆盖历史 `v2.3.0` 旧构建号的拒绝路径；RC 风险块
   从 `native-libs-manifest.json` 读取引擎名，不再写死“Electron 大版本更新”。
 
-### 2026-12-19 审计修复（rev 247）
+### 2026-12-19 审计修复（并入 rev 248；未单独提交 rev 247）
 
 - **发布 workflow 输入安全（CI-01/02/03）**：`workflow_dispatch` 的 CLI URL 与 tag 改为经 env
   传入并校验；`HARMONYOS_CLI_SHA256` 改为必填，release tag 不可绕过；新增 `verify-workflows`

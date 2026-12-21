@@ -280,6 +280,7 @@ struct Index {
   private nativeAuthorized: boolean = false;
   private nativeIpcPrimed: boolean = false;
   private nativeThumbBusy: boolean = false;
+  private nativeThumbRetryTimer: number = -1;
   private nativeIpcWarned: boolean = false;
   // Native PDF first-paint preview (ArkUI Image over the Web XComponent).
   @State private pdfPreviewMap: image.PixelMap | null = null;
@@ -466,6 +467,10 @@ struct Index {
       clearInterval(this.nativeTimer);
       this.nativeTimer = -1;
     }
+    if (this.nativeThumbRetryTimer >= 0) {
+      clearTimeout(this.nativeThumbRetryTimer);
+      this.nativeThumbRetryTimer = -1;
+    }
     if (this.nativeWatchdog >= 0) {
       clearInterval(this.nativeWatchdog);
       this.nativeWatchdog = -1;
@@ -618,8 +623,11 @@ struct Index {
           // A thumb request from the click path is still running; retry after
           // it settles so a transient AVImageGenerator failure does not leave
           // a permanently black preview.
-          setTimeout(() => {
-            this.generateNativeThumb(req.path, req.thumbFile);
+          this.nativeThumbRetryTimer = setTimeout(() => {
+            this.nativeThumbRetryTimer = -1;
+            if (!this.disposed) {
+              this.generateNativeThumb(req.path, req.thumbFile);
+            }
           }, 600);
         } else {
           this.generateNativeThumb(req.path, req.thumbFile);

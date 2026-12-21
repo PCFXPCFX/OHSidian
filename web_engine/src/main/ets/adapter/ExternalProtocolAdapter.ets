@@ -51,6 +51,27 @@ export class ExternalProtocolAdapter extends BaseAdapter {
     this.ctxAdapter = ctxAdapter;
   }
 
+  /** Shared scheme check for every adapter that launches an external URI. */
+  static isAllowedExternalUrl(urlStr: string): boolean {
+    let scheme: string = '';
+    try {
+      scheme = (new uri.URI(urlStr)).scheme.toLowerCase();
+    } catch (err) {
+      return false;
+    }
+    return scheme.length > 0 && ExternalProtocolAdapter.ALLOWED_SCHEMES.includes(scheme);
+  }
+
+  static isWebUrl(urlStr: string): boolean {
+    let scheme: string = '';
+    try {
+      scheme = (new uri.URI(urlStr)).scheme.toLowerCase();
+    } catch (err) {
+      return false;
+    }
+    return scheme === 'http' || scheme === 'https';
+  }
+
   // Only launch well-known web/contact schemes. The renderer passes arbitrary
   // strings here and FLAG_START_WITHOUT_TIPS silently launches the handler,
   // so an unfiltered URI would let a page open arbitrary system handlers.

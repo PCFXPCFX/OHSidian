@@ -440,7 +440,15 @@ export class SystemFloatingWindowAdapter extends BaseAdapter {
   }
 
   private adjustBounds(bounds: WindowBound): WindowBound {
-    let out_bounds = bounds;
+    // Never mutate the bounds object received from the native bridge: callers
+    // may retain and reuse it. Also use the per-side border formula (round 95)
+    // instead of the old symmetric "+2x left / left+top" one.
+    let out_bounds: WindowBound = {
+      left: bounds.left,
+      top: bounds.top,
+      width: bounds.width,
+      height: bounds.height
+    };
     let mainWindow = this.ctxAdapter.getActiveProxy().getWindow();
     if (!mainWindow) {
       return out_bounds;
@@ -448,10 +456,18 @@ export class SystemFloatingWindowAdapter extends BaseAdapter {
     const windowProp = mainWindow?.getWindowProperties();
     let xComBorder: number = windowProp?.drawableRect.left || 0;
     let xComTop: number = windowProp?.drawableRect.top || 0;
+    let xComRight: number = 0;
+    let xComBottom: number = 0;
+    if (windowProp && windowProp.drawableRect.width > 0 && windowProp.drawableRect.height > 0) {
+      xComRight = Math.max(0, windowProp.windowRect.width -
+        windowProp.drawableRect.left - windowProp.drawableRect.width);
+      xComBottom = Math.max(0, windowProp.windowRect.height -
+        windowProp.drawableRect.top - windowProp.drawableRect.height);
+    }
     out_bounds.left -= xComBorder;
     out_bounds.top -= xComTop;
-    out_bounds.width += xComBorder + xComBorder;
-    out_bounds.height += xComBorder + xComTop;
+    out_bounds.width += xComBorder + xComRight;
+    out_bounds.height += xComTop + xComBottom;
     return out_bounds;
   }
 

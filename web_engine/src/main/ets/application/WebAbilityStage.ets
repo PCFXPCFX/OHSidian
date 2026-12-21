@@ -33,7 +33,14 @@ export class WebAbilityStage extends AbilityStage {
 
   @LogMethod
   onAcceptWant(want: Want): string {
-    LogUtil.info(TAG, '[ohoswindow] in WebAbilityStage onAcceptWant, want is ' + JSON.stringify(want));
+    let acceptKeys: string = '';
+    try {
+      acceptKeys = want?.parameters ? Object.keys(want.parameters).join(',') : '';
+    } catch (acceptException) {
+      acceptKeys = '<unreadable>';
+    }
+    LogUtil.info(TAG, '[ohoswindow] in WebAbilityStage onAcceptWant, action=' + want?.action +
+      ', ability=' + want?.abilityName + ', parameterKeys=' + acceptKeys);
     let instanceKey = want.parameters?.instanceKey;
     if (typeof instanceKey === 'string' && /^browser\d+$/.test(instanceKey)) {
       return AbilityIdController.cacheUniqueId(instanceKey);

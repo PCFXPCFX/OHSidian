@@ -28,6 +28,16 @@ const os = require('os');
 const path = require('path');
 const vm = require('vm');
 
+// On Windows, Node's JS realpathSync does not follow junction points; the
+// native implementation does. The production helper receives `fs` from the
+// Electron renderer, where the HarmonyOS filesystem is POSIX-like, so this is
+// only a test-harness shim that keeps the Windows gate equivalent.
+const testFs = Object.create(fs);
+testFs.realpathSync = function realpathSyncForTest(p) {
+  const native = fs.realpathSync.native || fs.realpathSync;
+  return native(p);
+};
+
 const PATCH = path.join(__dirname, 'patches', 'touch-mode.js');
 const BEGIN = '/* OH-SAFETY-BEGIN */';
 const END = '/* OH-SAFETY-END */';
@@ -140,20 +150,20 @@ async function testPathConfinement(lib) {
   write(path.join(vault, 'sub', 'nested.md'), 'nested');
   write(path.join(outside, 'victim.md'), 'victim');
 
-  const plain = lib.__ohsidianConfinePath(vault, 'note.md', fs, pathMod);
+  const plain = lib.__ohsidianConfinePath(vault, 'note.md', testFs, pathMod);
   check('OHS-002 plain in-vault file allowed', plain.ok === true, JSON.stringify(plain));
 
-  const nested = lib.__ohsidianConfinePath(vault, 'sub/nested.md', fs, pathMod);
+  const nested = lib.__ohsidianConfinePath(vault, 'sub/nested.md', testFs, pathMod);
   check('OHS-002 nested in-vault file allowed', nested.ok === true, JSON.stringify(nested));
 
-  const escape = lib.__ohsidianConfinePath(vault, '../outside/victim.md', fs, pathMod);
+  const escape = lib.__ohsidianConfinePath(vault, '../outside/victim.md', testFs, pathMod);
   check('OHS-002 ../ text escape refused', escape.ok === false && escape.reason === 'text-escape',
     JSON.stringify(escape));
 
-  const rootItself = lib.__ohsidianConfinePath(vault, '.', fs, pathMod);
+  const rootItself = lib.__ohsidianConfinePath(vault, '.', testFs, pathMod);
   check('OHS-002 vault root itself refused', rootItself.ok === false, JSON.stringify(rootItself));
 
-  const missing = lib.__ohsidianConfinePath(vault, 'no-such-dir/file.md', fs, pathMod);
+  const missing = lib.__ohsidianConfinePath(vault, 'no-such-dir/file.md', testFs, pathMod);
   check('OHS-002 unresolvable parent refused (fail closed)',
     missing.ok === false && missing.reason === 'parent-unresolvable', JSON.stringify(missing));
 
@@ -164,7 +174,7 @@ async function testPathConfinement(lib) {
   if (!linked) {
     skip('OHS-002 intermediate directory symlink refused', 'symlink creation not permitted here');
   } else {
-    const viaLink = lib.__ohsidianConfinePath(vault, 'linked-dir/victim.md', fs, pathMod);
+    const viaLink = lib.__ohsidianConfinePath(vault, 'linked-dir/victim.md', testFs, pathMod);
     check('OHS-002 intermediate directory symlink refused',
       viaLink.ok === false && viaLink.reason === 'real-escape', JSON.stringify(viaLink));
     /* Same link, but still INSIDE the vault: realpath resolves to a vault
@@ -173,7 +183,7 @@ async function testPathConfinement(lib) {
     const innerLink = path.join(vault, 'inner-link');
     if (trySymlink(path.join(vault, 'real-sub'), innerLink,
       process.platform === 'win32' ? 'junction' : 'dir')) {
-      const inner = lib.__ohsidianConfinePath(vault, 'inner-link/x.md', fs, pathMod);
+      const inner = lib.__ohsidianConfinePath(vault, 'inner-link/x.md', testFs, pathMod);
       check('OHS-002 symlink that stays inside the vault allowed', inner.ok === true,
         JSON.stringify(inner));
     } else {

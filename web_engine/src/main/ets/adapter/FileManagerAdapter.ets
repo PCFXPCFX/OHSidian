@@ -9,6 +9,7 @@ import { BaseAdapter } from '../common/BaseAdapter';
 import LogMethod from '../common/LogDecorator';
 import LaunchHelper from '../utils/LaunchHelper';
 import { ContextAdapter } from './ContextAdapter';
+import { ExternalProtocolAdapter } from './ExternalProtocolAdapter';
 import { fileUri } from '@kit.CoreFileKit';
 import LogUtil from '../utils/LogUtil';
 import { fileManagerService } from '@kit.FileManagerServiceKit';
@@ -77,6 +78,10 @@ export class FileManagerAdapter extends BaseAdapter {
   // 对齐 37:http/https 链接调系统默认浏览器(platform_util OpenExternal)。
   @LogMethod
   openUrlInDefaultBrowser(url: string) {
+    if (!ExternalProtocolAdapter.isWebUrl(url)) {
+      LogUtil.error(TAG, 'openUrlInDefaultBrowser rejected: only http/https is allowed');
+      return;
+    }
     const want: Want = {
       action: 'ohos.want.action.viewData',
       entities: ['entity.system.browsable'],
@@ -87,6 +92,10 @@ export class FileManagerAdapter extends BaseAdapter {
 
   @LogMethod
   openExternal(url: string, options: string) {
+    if (!ExternalProtocolAdapter.isAllowedExternalUrl(url)) {
+      LogUtil.error(TAG, 'openExternal rejected: scheme not allowed');
+      return;
+    }
     const want: Want = {
       flags: wantConstant.Flags.FLAG_START_WITHOUT_TIPS,
       uri: url,

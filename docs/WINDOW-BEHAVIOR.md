@@ -36,9 +36,10 @@
 离开窗口模式的延迟用来吸收过渡期多步翻转。进入窗口模式不延迟。
 
 窗口形态下，形状机的启动种子与状态转移按窗口形状落态
-（`FREE_FLOAT`/`SPLIT`/`MAXIMIZED`/`FULLSCREEN`）；E9 守卫统一用
-`isTouchRegime()` 判断，PC 模式/2in1 不会被误判为触摸整屏。窗口尺寸记忆与
-F11 沉浸式由同一组判定放行。
+（`FREE_FLOAT`/`SPLIT`/`MAXIMIZED`/`FULLSCREEN`）。形状机的 E9 `allow*` 五守卫目前
+没有调用者；真实窗口命令守卫在 `AppWindowAdapter.isTouchRegime()`，2in1/PC/自由窗
+在基线已放行。窗口尺寸记忆由 2026-12-21 的 clamp 修复实现，F11 走既有
+`AppWindowAdapter` 路径，二者都不依赖形状机。
 
 ## 3. 状态与归属
 
@@ -90,7 +91,7 @@ F11 沉浸式由同一组判定放行。
 
 | 形态 | 函数 | 行为 |
 |---|---|---|
-| 窗口形态 | `ohsidianClampWindowToWorkArea` | 只处理 FLOATING/SPLIT，主显示器，越界时缩放并居中 |
+| 窗口形态 | `ohsidianClampWindowToWorkArea` | 只处理 FLOATING/SPLIT、主显示器（尺寸取主显示区）；越界时平移回显示区并保留用户尺寸；任何窗口大于显示区时缩到显示区（含 browser2+）。8 像素内偏差不纠正；只在窗口状态/模式应用时触发（拖动中不抢窗口） |
 | 触摸形态 | `ohsidianForceFullscreenWindow` | 矩形与显示区近似相等且位于原点时跳过；否则缩放为显示区并移到原点 |
 
 失败重试上限一次。错误码 1300002 表示系统仍在过渡，此时等待 350 毫秒再试一次。
@@ -115,7 +116,7 @@ F11 沉浸式由同一组判定放行。
 
 | 文件 | 写入方 | 字段 |
 |---|---|---|
-| `ohsidian-mode.json` | **ArkTS 单写**：共享字段仅主窗口写（`browser1`；`windowCount` 是所有 ArkTS 窗口写入的同一派生值）；每个窗口只写自己的 `windows[id]` 条目；`keyboard` 由触发 IME 的窗口写；`BackPressBridge` 只写 `backPress`（同一进程 UI 线程） | 共享：`systemMode`、`insets`、`colorScheme`、`fontScale`、`windowDecor`、`windowCount`、`sandbox*`；逐窗口：`l/t/w/h`、`insetsTop/Bottom`、`decor`、`keyboard`、`systemMode`、`xcomponentId` |
+| `ohsidian-mode.json` | **ArkTS 单写**：共享字段仅主窗口写（`browser1`；`windowCount` 是真实浏览器窗口数，不含嵌入/弹窗代理，窗口关闭时重算）；每个窗口只写自己的 `windows[id]` 条目；`keyboard` 由触发 IME 的窗口写；`BackPressBridge` 只写 `backPress`（同一进程 UI 线程） | 共享：`systemMode`、`insets`、`colorScheme`、`fontScale`、`windowDecor`、`windowCount`、`sandbox*`；逐窗口：`l/t/w/h`、`insetsTop/Bottom`、`decor`、`keyboard`、`systemMode`、`xcomponentId` |
 | `ohsidian-renderer.json` | 渲染层写（2026-12-19 起；ArkTS 只读） | `override`、`fontScaleOverride`、`systemFontOverride`、`backAck`；首次写入时从旧 mode 文件迁移。损坏/数组内容先移存为 `ohsidian-renderer.json.corrupt-<time>-<rand>` 再重建，普通写入仍用私有临时名 + JSON 回读 + rename |
 | `ohsidian-viewport.json` | 各窗口渲染层共同写（共享文件） | `w`、`h`、`dpr`、`ts`、`padTop/padLeft`、`hdrY/hdrH`、`tbY/tbH`、`mobile`、`insetTop`；命中自身推送信号时另带 `pushId`、`pushNonce`、`pushSeq`、`pushKey` |
 | `ohsidian-ui-prefs.json` | 渲染层写偏好，ArkTS 补写 `systemCaptionAvailable` | 边框样式、按钮偏好、隐藏状态栏 |
@@ -150,7 +151,9 @@ F11 沉浸式由同一组判定放行。
 
 **身份歧义（B-02 / Round-21 / 2026-12-19 WIN-01）**：`resolveGeometry` 返回的条目只在
 「单窗会话（`windowCount<=1`）」或「唯一尺寸匹配且条目尺寸确实等于本窗外接尺寸」时被信任；
-旧 mode 文件没有 `windowCount` 时按有效条目数降级。
+旧 mode 文件没有 `windowCount` 时按有效条目数降级。`windowCount` 只统计真实浏览器
+窗口（`getBrowserProxyCount()`，不含嵌入/弹窗代理），关闭窗口后由 ArkTS 重算写回；
+同尺寸多窗仍可能 `ambiguous`（身份模型残留，待真机与窗口 token 方案）。
 `document.hasFocus()`/`cfg.focusedWindow` 不再是身份证明：同尺寸候选 >1、或尺寸门 miss 后经
 `focusedEntry` 回退到别的窗口时，`resolveSystemMode` 返回 `ambiguous`，`resolveWant` 返回
 `null`（保持当前布局）；`ohsidianOwnWindowId` 返回空，不回显 `pushId/pushNonce/pushSeq`。

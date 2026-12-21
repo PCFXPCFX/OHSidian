@@ -4,8 +4,10 @@
  *
  * The asar is not committed to the repository: it is the official Obsidian
  * artifact (SHA-256 + RSA verified at download time) with OHSidian runtime
- * patches injected. This script is called from the root hvigorfile.ts on
- * every build (DevEco GUI and hvigorw), so a fresh clone just builds:
+ * patches injected. CI uses scripts/update-obsidian.mjs --repatch directly
+ * (build-release.yml); the hvigorfiles do not wire either script, so a local
+ * build must run `node scripts/ensure-obsidian-asar.mjs` (or update-obsidian)
+ * itself before hvigor:
  *
  *   - asar present  -> fast no-op (dev builds never touch an existing asar;
  *                      version upgrades are an explicit
@@ -14,8 +16,9 @@
  *                      scripts/update-obsidian.mjs --repatch (downloads the
  *                      official artifact, verifies, patches, installs)
  *
- * CI runs the same pipeline explicitly with caching (build-release.yml), so
- * this is a fast no-op there. Set OHSIDIAN_SKIP_ASAR_ENSURE=1 to disable.
+ * CI runs the same pipeline via update-obsidian.mjs with caching
+ * (build-release.yml) and never calls this script. Set
+ * OHSIDIAN_SKIP_ASAR_ENSURE=1 to disable.
  */
 import { existsSync, statSync, rmSync, mkdirSync, renameSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -81,7 +84,7 @@ async function asarProblem() {
     const size = statSync(ASAR_PATH).size;
     if (size < 1024 * 1024) return `only ${size} bytes`;
     const asar = await loadAsar();
-    if (!asar) return '';
+    if (!asar) return 'asar verification unavailable; run npm ci --prefix scripts';
     const markers = {
       'app.js': ['__ohsidianTouchPatch', '__ohsidianInkPatch'],
       'main.js': ['__ohsidianConsoleBridge'],
@@ -119,6 +122,11 @@ if (existsSync(ASAR_PATH)) {
   const problem = await asarProblem();
   if (!problem) {
     process.exit(0);
+  }
+  if (problem.startsWith('asar verification unavailable')) {
+    // Do not delete a possibly-good asar just because the verifier is missing.
+    console.error(`[asar-ensure] ${problem}`);
+    process.exit(1);
   }
   console.error(`[asar-ensure] existing obsidian.asar is unusable (${problem}) - rebuilding it`);
   try {

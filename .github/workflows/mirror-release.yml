@@ -97,19 +97,30 @@ jobs:
           echo "mirroring release: $TAG (prerelease=$PRERELEASE)"
 
       - name: Checkout (mirror script)
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Self-test mirror script (no credentials needed)
         shell: bash
         run: python3 scripts/ci/mirror-release.py --self-test
 
-      - name: Install rclone
+      - name: Install rclone (pinned version + SHA-256)
         shell: bash
+        env:
+          RCLONE_VERSION: '1.76.1'
+          # SHA-256 of rclone-v1.76.1-linux-amd64.zip (GitHub release asset digest).
+          RCLONE_SHA256: '76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31'
         run: |
           set -euo pipefail
-          if ! command -v rclone >/dev/null 2>&1; then
-            curl -fsSL https://rclone.org/install.sh | sudo bash
-          fi
+          RCLONE_DIR="$RUNNER_TEMP/rclone"
+          rm -rf "$RCLONE_DIR"
+          mkdir -p "$RCLONE_DIR"
+          ARCHIVE="rclone-v${RCLONE_VERSION}-linux-amd64.zip"
+          curl -fsSL -o "$RCLONE_DIR/$ARCHIVE" \
+            "https://downloads.rclone.org/v${RCLONE_VERSION}/${ARCHIVE}"
+          echo "${RCLONE_SHA256}  $RCLONE_DIR/$ARCHIVE" | sha256sum -c -
+          unzip -q "$RCLONE_DIR/$ARCHIVE" -d "$RCLONE_DIR"
+          sudo install -m 0755 \
+            "$RCLONE_DIR/rclone-v${RCLONE_VERSION}-linux-amd64/rclone" /usr/local/bin/rclone
           rclone version | head -1
 
       - name: Download release assets

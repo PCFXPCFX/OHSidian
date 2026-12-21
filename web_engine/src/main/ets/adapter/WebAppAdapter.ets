@@ -61,6 +61,12 @@ export class WebAppAdapter extends BaseAdapter {
   @LogMethod
   async createDesktopShortcut(shortcut: DesktopShortcut, callback: Function) {
     const uiContext = this.ctxAdapter.getActiveContext() as common.UIAbilityContext;
+    if (uiContext) {
+      // The KV manager used to be initialized by the upstream AbilityStage,
+      // which does not exist in this shell. Without init() getKVStore()
+      // returned undefined and the metadata was silently dropped.
+      kvManager.init(uiContext);
+    }
     const kvStore: KVStoreInterface | undefined = await kvManager.getKVStore('webapp');
 
     try {
@@ -93,13 +99,21 @@ export class WebAppAdapter extends BaseAdapter {
         .then((result: productViewManager.CheckShortcutResult) => {
           productViewManager.requestNewPinShortcut(uiContext, result.tid)
             .then(() => {
-              kvStore?.addData(shortcutId, JSON.stringify({
+              const added: Promise<boolean> = kvStore ? kvStore.addData(shortcutId, JSON.stringify({
                 'openAsWindow': shortcut.openAsWindow,
                 'label': shortcut.label,
                 'icon': shortcut.foregroundIconPath,
                 'appId': shortcutId
-              }));
-              callback(true);
+              })) : Promise.resolve(false);
+              added.then((stored: boolean) => {
+                if (!stored) {
+                  LogUtil.error(TAG, 'desktop shortcut metadata was not stored for ' + shortcutId);
+                }
+                callback(stored);
+              }).catch((storeError: Error) => {
+                LogUtil.error(TAG, 'desktop shortcut metadata error: ' + JSON.stringify(storeError));
+                callback(false);
+              });
             }).catch((error: BusinessError) => {
             const msg = this.getErrorMessage(error.code);
             LogUtil.error(TAG, `requestNewPinShortcut error. code is ${msg}`);

@@ -61,7 +61,7 @@ cd OHSidian
 # 0. 工具依赖（scripts/ 下有独立 package.json；esbuild 用于打包内置 pandoc）
 npm ci --prefix scripts
 
-# 1. obsidian.asar 不入库，首次构建自动下载、校验并注入补丁（约 27 MB，仅一次）
+# 1. obsidian.asar 不入库，首次构建前先下载、校验并注入补丁（约 27 MB，仅一次）
 node scripts/update-obsidian.mjs --repatch
 
 # 2. 内置 pandoc（WebAssembly，约 16 MB）：首次运行会下载官方 pandoc-wasm，

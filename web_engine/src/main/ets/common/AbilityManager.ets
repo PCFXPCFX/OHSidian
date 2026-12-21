@@ -69,6 +69,26 @@ export class AbilityManager {
     return this.appStorage.length;
   }
 
+  /**
+   * Number of real browser windows (UIAbility-backed WebAbility proxies).
+   * Embedded webviews and popup sub-windows are also WebProxy entries, but
+   * they do not publish a windows[] entry; counting them made the renderer
+   * distrust the only real window (audit 2026-12-21). A real window has a
+   * WindowStage; extension/popup proxies return undefined here.
+   */
+  public getBrowserProxyCount(): number {
+    let count: number = 0;
+    for (let i = 0; i < this.appStorage.length; i++) {
+      try {
+        if (this.appStorage[i].getWindowStage() !== undefined) {
+          count++;
+        }
+      } catch (countException) {
+      }
+    }
+    return count;
+  }
+
   public getProxyList(): WebProxy[] {
     return this.appStorage;
   }

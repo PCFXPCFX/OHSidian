@@ -204,6 +204,13 @@ try {
       abilitySrc.includes('(per-window entry only)'),
     'A-04 window-form settle timer cleared on destroy':
       abilitySrc.includes('clearTimeout(this.ohsidianFormSettleTimer);'),
+    // 2026-12-21 audit: a window larger than the display is clamped for EVERY
+    // window (browser2+ included); only the off-screen translation keeps size.
+    'clamp shrinks any oversized window and uses the primary display (2026-12-21)':
+      abilitySrc.includes('const width: number = Math.min(rect.width, Math.round(disp.width));') &&
+      abilitySrc.includes('const height: number = Math.min(rect.height, Math.round(disp.height));') &&
+      abilitySrc.includes('const disp = display.getPrimaryDisplaySync();') &&
+      abilitySrc.includes('if (!(disp.width > 0) || !(disp.height > 0)) {'),
     'A-06/D-6 causal calibration gate (id+nonce+seq, no ts fallback; Round-21)':
       abilitySrc.includes("'nonce': this.ohsidianPushNonce") &&
       abilitySrc.includes('reportId !== this.xcomponentId') &&
@@ -289,7 +296,9 @@ try {
       !abilitySrc.includes('const direct = fileIo.openSync(filePath,'),
     'WIN-01 live-window count and focused keyboard fallback are explicit':
       abilitySrc.includes("cfg['windowCount'] = liveWindowCount;") &&
-      abilitySrc.includes('this.abilityManager.getProxyCount()') &&
+      abilitySrc.includes('this.abilityManager.getBrowserProxyCount()') &&
+      abilitySrc.includes('private ohsidianSyncWindowCountToMode(): void') &&
+      abilitySrc.includes('this.ohsidianSyncWindowCountToMode();') &&
       readSrc('scripts/patches/touch-mode.js').includes('function ohsidianWindowCount(cfg)') &&
       readSrc('scripts/patches/touch-mode.js').includes('Keyboard is presentational, not identity') &&
       readSrc('scripts/patches/touch-mode.js')

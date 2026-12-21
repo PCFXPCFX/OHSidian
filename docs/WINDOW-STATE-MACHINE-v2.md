@@ -124,6 +124,9 @@ TOUCH_FULL / FREE_FLOAT / SPLIT / MAXIMIZED / FULLSCREEN / MINIMIZED / UNKNOWN
 ```
 
 转移表沿用 `shapeOfEvent`（transition-start 语义 I2）：
+- **窗口形态（PC 模式或 2in1）**：FLOATING⇒FREE_FLOAT、SPLIT⇒SPLIT、MAXIMIZE⇒MAXIMIZED、
+  FULL_SCREEN⇒FULLSCREEN、MINIMIZE⇒MINIMIZED。进入窗口形态后不会自动回到 TOUCH_FULL
+  （已知单向残留，待真机退出 PC/自由窗事件矩阵）。
 - FLOATING ← TOUCH_FULL ⇒ **保持 TOUCH_FULL**（触摸态失守，自愈校正整屏）
 - MAXIMIZE ← TOUCH_FULL/STARTING ⇒ TOUCH_FULL（WMS 帮忙补满屏）；← 其它 ⇒ MAXIMIZED
 - FULL_SCREEN ← 自由窗族（FREE_FLOAT/SPLIT/MAXIMIZED/FULLSCREEN）⇒ FULLSCREEN；← 其它 ⇒ TOUCH_FULL
@@ -245,7 +248,9 @@ MAXIMIZE 的隐藏/恢复（B5）走同一对 API 但**不换状态**；FULL_SCR
 | SetUseNativeFrame | 走边框表 F1 | 走 F2/F4/F5 | **禁写（801）** | 走 F7 | 拒 |
 | StartWindowMoving | 由 app-region 触发，形状无关 | | | | |
 
-（现行 `allowMaximize/allowEnterImmersive/allowExitImmersive/allowMinimize/allowRestore` 五守卫保留，本表为其完整化。）
+（现行 `allowMaximize/allowEnterImmersive/allowExitImmersive/allowMinimize/allowRestore` 五守卫保留，本表为其完整化。
+**2026-12-21 审计现状**：这 5 个方法在仓库内没有调用者；真实窗口命令守卫在
+`AppWindowAdapter.isTouchRegime()`。本表是设计意图，不代表已接线行为。）
 
 ---
 
@@ -282,7 +287,7 @@ MAXIMIZE 的隐藏/恢复（B5）走同一对 API 但**不换状态**；FULL_SCR
 动作：① regime 翻转先于一切：整组复位校准（系数=1、矩形=0、签名=''、400ms 不学习）
       ② form settle 立即（进入窗口形态不迟滞）
       ③ applyWindowMode 流水线：layoutFullscreen→false；F2 强制系统标题栏；
-         bars→all+insets=0；钳制窗口入工作区；发布 desktop；推视口（不带旧系数）
+         bars→all+insets=0；钳制窗口入显示区；发布 desktop；推视口（不带旧系数）
       ④ 密度事件链：250ms 后 refreshEngineDeviceMode + OnDisplayChange + 重推
 ⑤ 渲染层：200ms 轮询读到 desktop → 300ms 稳定窗（2000ms 上限）→ reload（触摸→移动消失，桌面 chrome 出现）
 ```
@@ -393,7 +398,7 @@ SetUseNativeFrame(id, false)：引擎按 Electron frame:false 请求无边框
   ⇒ 守卫表：MAXIMIZE 拒（801）；自由窗走 F2 forceCaption（用户偏好被系统形态 override）
   ⇒ 桥只记录请求（requestUseNativeFrame，进程级请求纪元）⇒ 下一轮询清闩锁并按 M2 表重断言；实际写入仅主入口执行。请求是进程级重断言触发，window/useNativeFrame 负载目前只进日志（Round-21 明确，见 §52 审计记录）
 SetFullscreen：走 E9 守卫表；触摸整屏已成立时拒绝（省一次事件→发布→reload 的无效循环）
-SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
+SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走显示区钳制（按完整显示区，不避让系统栏）
 ```
 
 ### 剧本 I：弹出子窗（popout）在场——横切：焦点仲裁与单写者
@@ -694,7 +699,7 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
 2in1/PC 的其他装饰写入者未收编；G1/G2 的 focus/单条目信任捷径与 `resolveGeometry` 非 identity
 消费者回退在当时未改语义（rev247/248 已处理，见文末）；真机复测待做。
 
-### 落地记录补充：2026-12-19/20 审计修复（rev 247/248）
+### 落地记录补充：2026-12-19/20 审计修复（rev 248，含未单独提交的中间修订）
 
 - **WIN-01 身份边界**：ArkTS 发布 live `windowCount`；`ohsidianOwnEntryTrusted` 只在
   `windowCount<=1` 或唯一尺寸匹配时信任条目，多窗口会话中的一个陈旧条目不再可信。
@@ -714,5 +719,5 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走工作区钳制
   `ohsidianLeaveImmersive` 及更新避免区路径对 layout/bars 请求捕获 epoch；bars epoch 只在
   派发请求或期望状态变化时递增，普通 poll 不作废正常完成回调。
 - 证据状态：`STATIC_CONFIRMED` + 部分 `UNIT_TESTED`（`verify-window-machine` 69 checks、
-  `verify-mode-file` 19 checks、`verify-release` 静态断言）；ArkTS/WMS 未编译、无
-  `BUILD_VERIFIED`/`DEVICE_VERIFIED`。
+  `verify-mode-file` 19 checks、`verify-release` 静态断言）；ArkTS 已编译（2026-12-21
+  本机 debug + release 构建通过，`BUILD_VERIFIED`）；WMS 真机行为未验证，无 `DEVICE_VERIFIED`。

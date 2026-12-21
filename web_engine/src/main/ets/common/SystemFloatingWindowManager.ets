@@ -38,7 +38,7 @@ export class SystemFloatingWindowManager {
     let id = this.paramNormalization(abilityId);
     let windows = this.storage.get(id);
     if (windows) {
-      for (let i = 0; i < windows.length; i++) {
+      for (let i = windows.length - 1; i >= 0; i--) {
         if (windows[i].id === this.paramNormalization(systemFloatingWindowId)) {
           windows.splice(i, 1);
         }

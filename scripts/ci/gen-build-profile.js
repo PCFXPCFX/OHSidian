@@ -16,9 +16,11 @@ import fs from 'node:fs';
 const src = fs.readFileSync('build-profile.example.json5', 'utf8');
 // Strip line comments (json5 superset). Only full-line // comments are used
 // in the example file, so a conservative regex is enough - string values like
-// "~/.ohos/config/x.cer" must not be touched.
+// "~/.ohos/config/x.cer" must not be touched. After stripping, the file is
+// plain JSON; parse it with JSON.parse instead of eval so a changed example
+// file cannot execute code in CI.
 const stripped = src.replace(/^[ \t]*\/\/.*$/gm, '');
-const cfg = eval('(' + stripped + ')'); // repo-controlled file, no user input
+const cfg = JSON.parse(stripped);
 
 cfg.app.signingConfigs = [];
 delete cfg.app.products[0].signingConfig;

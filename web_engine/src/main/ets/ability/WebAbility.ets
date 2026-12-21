@@ -953,13 +953,24 @@ export class WebAbility extends WebBaseAbility {
     }
     // Main window is destroyed, release UI related resources
     this.abilityManager?.removeProxy(this.xcomponentId);
+    // The entry was removed before removeProxy() ran; re-derive the live
+    // window count from the surviving real windows so a closed popout cannot
+    // leave a stale windowCount that makes the renderer distrust the primary.
+    this.ohsidianSyncWindowCountToMode();
     this.nativeContext.OnWindowClosed(this.abilityId, this.originWindowId);
     this.nativeContext.OnAbilityDestroyed(this.abilityId);
     GlobalThisHelper.delActiveBrowserId(this.xcomponentId);
   }
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
-    LogUtil.info(TAG, `[ohoswindow] in WebAbility onNewWant, want is ${JSON.stringify(want)}, param is ${JSON.stringify(launchParam)}.`);
+    let incomingKeys: string = '';
+    try {
+      incomingKeys = want?.parameters ? Object.keys(want.parameters).join(',') : '';
+    } catch (incomingException) {
+      incomingKeys = '<unreadable>';
+    }
+    LogUtil.info(TAG, `[ohoswindow] in WebAbility onNewWant, action=${want?.action}, ability=${want?.abilityName}, ` +
+      `uriPresent=${want?.uri !== undefined}, parameterKeys=${incomingKeys}.`);
     try {
       this.ohsidianIngestSharedWant(want);
     } catch (warmShareException) {
@@ -969,6 +980,12 @@ export class WebAbility extends WebBaseAbility {
     this.handleContinueRestore(want, launchParam);
     let uriNotNull = want["uri"] !== undefined && want["uri"] !== '';
     if(want!== undefined && want !== null) {
+      let parameterKeys: string = '';
+      try {
+        parameterKeys = want.parameters ? Object.keys(want.parameters).join(',') : '';
+      } catch (parameterException) {
+        parameterKeys = '<unreadable>';
+      }
       LogUtil.info(TAG, 'onNewWant begin, want: ' +
         'bundleName: ' + JSON.stringify(want.bundleName) +
         ', abilityName: ' + JSON.stringify(want.abilityName) +
@@ -977,7 +994,7 @@ export class WebAbility extends WebBaseAbility {
         ', type: ' + JSON.stringify(want.type) +
         ', flags: ' + JSON.stringify(want.flags) +
         ', action: ' + JSON.stringify(want.action) +
-        ', parameters: ' + JSON.stringify(want.parameters) +
+        ', parameterKeys: ' + parameterKeys +
         ', entities: ' + JSON.stringify(want.entities) +
         ', moduleName: ' + JSON.stringify(want.moduleName) +
         ', LaunchParam: ' + JSON.stringify(launchParam));
@@ -1002,7 +1019,13 @@ export class WebAbility extends WebBaseAbility {
         user_data: JSON.stringify({ restoreWindowOnly: true })
       });
     } else {
-      this.emitSecondInstance(want);
+      try {
+        this.emitSecondInstance(want);
+      } catch (emitException) {
+        // A malformed external Want (e.g. non-string cmdArgs elements) must
+        // not abort the rest of onNewWant (uri / openNewWindow handling).
+        LogUtil.warn(TAG, 'second-instance emit failed: ' + JSON.stringify(emitException));
+      }
     }
     if (uriNotNull) {
       let uri = want['uri'] as string;
@@ -1026,9 +1049,9 @@ export class WebAbility extends WebBaseAbility {
       return;
     }
 
-    const argv = CmdArgsHelper.getCmdArgs(params?.['cmdArgs']);
+    const argv = CmdArgsHelper.sanitizeExternalArgs(CmdArgsHelper.getCmdArgs(params?.['cmdArgs']));
     const uri = want?.['uri'];
-    if (typeof uri === 'string' && uri !== '') {
+    if (typeof uri === 'string' && uri !== '' && CmdArgsHelper.parseOne(uri) === null) {
       argv.push(uri.startsWith('file://docs/') ? uri.replace('file://docs/', 'file:///') : uri);
     }
     if (argv.length === 0) {
@@ -1045,7 +1068,8 @@ export class WebAbility extends WebBaseAbility {
       payload.additionalData = additionalData;
     }
 
-    LogUtil.info(TAG, '[ohoswindow] emitSecondInstance payload=' + JSON.stringify(payload));
+    LogUtil.info(TAG, '[ohoswindow] emitSecondInstance argvCount=' + payload.argv.length +
+      ' hasAdditionalData=' + (payload.additionalData !== undefined));
     this.nativeContext.ExecuteCommand(CommandType.kSecondInstance, {
       user_data: JSON.stringify(payload)
     });
@@ -1239,6 +1263,34 @@ export class WebAbility extends WebBaseAbility {
     }
   }
 
+  // Re-derive windowCount from the surviving real windows (embedded/popup
+  // proxies excluded) and write it back when it differs. Used after a window
+  // is removed from the proxy list; publishing stays the primary writer.
+  private ohsidianSyncWindowCountToMode(): void {
+    try {
+      const filePath: string = this.ohsidianModePath();
+      const cfg = this.ohsidianReadJsonFile(filePath);
+      if (cfg === undefined) {
+        return;
+      }
+      let liveWindowCount: number = 1;
+      try {
+        const browserCount: number = this.abilityManager === undefined ? 0 :
+          this.abilityManager.getBrowserProxyCount();
+        if (browserCount > 0) {
+          liveWindowCount = browserCount;
+        }
+      } catch (countException) {
+      }
+      if (cfg['windowCount'] !== liveWindowCount) {
+        cfg['windowCount'] = liveWindowCount;
+        this.ohsidianWriteModeFile(filePath, cfg);
+      }
+    } catch (syncException) {
+      LogUtil.warn(TAG, 'window count sync failed: ' + JSON.stringify(syncException));
+    }
+  }
+
   // Round-21: at the PRIMARY's first pre-load of a process, drop windows[]
   // entries that no live ability proxy owns, clear a focusedWindow pointing at
   // a dead window, and remove legacy debug fields no current build reads.
@@ -1303,6 +1355,22 @@ export class WebAbility extends WebBaseAbility {
         (cleaned['focusedWindow'] as string);
       if (focusedNow !== '' && live.indexOf(focusedNow) < 0) {
         cleaned['focusedWindow'] = '';
+        changed = true;
+      }
+      // 4) live-window count must exclude embedded/popup proxies (audit
+      //    2026-12-21); recompute after pruning so a stale high count cannot
+      //    make the renderer distrust the surviving window.
+      let browserCount: number = 1;
+      try {
+        const liveBrowsers: number = this.abilityManager === undefined ? 0 :
+          this.abilityManager.getBrowserProxyCount();
+        if (liveBrowsers > 0) {
+          browserCount = liveBrowsers;
+        }
+      } catch (countException) {
+      }
+      if (cleaned['windowCount'] !== browserCount) {
+        cleaned['windowCount'] = browserCount;
         changed = true;
       }
       if (changed) {
@@ -3608,8 +3676,6 @@ export class WebAbility extends WebBaseAbility {
 
   // main 2.3.0: converting a fullscreen window into a free window can push the
   // bottom/right edge beyond the display ("bottom of the window is not visible").
-  // main 2.3.0: converting a fullscreen window into a free window can push the
-  // bottom/right edge beyond the display ("bottom of the window is not visible").
   // Only a FLOATING/SPLIT window on the PRIMARY display is corrected: a window on
   // an external monitor legitimately sits outside the primary display, and
   // clamping it there dragged it back to the tablet/PC screen on every event.
@@ -3630,21 +3696,41 @@ export class WebAbility extends WebBaseAbility {
       if (prop.displayId !== primaryId) {
         return;
       }
-      const disp = display.getDefaultDisplaySync();
+      // Use the same display that passed the primary-display gate above; the
+      // default display may differ from the primary one on multi-display PCs.
+      const disp = display.getPrimaryDisplaySync();
+      if (!(disp.width > 0) || !(disp.height > 0)) {
+        return;
+      }
       const rect = prop.windowRect;
-      const fits: boolean = rect.left >= 0 && rect.top >= 0 &&
-        rect.left + rect.width <= disp.width && rect.top + rect.height <= disp.height;
+      // Keep the remembered size: an off-screen edge must be translated back
+      // into the display, not turned into an 80%-centered window. The old
+      // behavior overwrote the engine's remembered geometry on every event and
+      // made the user's chosen size unrecoverable. A window larger than the
+      // display is the one exception: it is clamped to the display, because
+      // moving it alone cannot bring the bottom/right edge on-screen
+      // (audit 2026-12-21: non-primary windows, e.g. browser2+ or windows left
+      // after the primary closes, were previously left oversized).
+      const tolerance: number = 8;
+      const fits: boolean = rect.left >= -tolerance && rect.top >= -tolerance &&
+        rect.left + rect.width <= disp.width + tolerance &&
+        rect.top + rect.height <= disp.height + tolerance;
       if (fits) {
         return;
       }
-      const width: number = Math.min(rect.width, Math.round(disp.width * 0.8));
-      const height: number = Math.min(rect.height, Math.round(disp.height * 0.8));
-      const left: number = Math.max(0, Math.round((disp.width - width) / 2));
-      const top: number = Math.max(0, Math.round((disp.height - height) / 2));
-      winObj.resize(width, height)
-        .then(() => winObj.moveWindowTo(left, top))
+      const width: number = Math.min(rect.width, Math.round(disp.width));
+      const height: number = Math.min(rect.height, Math.round(disp.height));
+      const left: number = Math.min(Math.max(0, Math.round(rect.left)),
+        Math.max(0, Math.round(disp.width - width)));
+      const top: number = Math.min(Math.max(0, Math.round(rect.top)),
+        Math.max(0, Math.round(disp.height - height)));
+      const sizeChanged: boolean = width !== rect.width || height !== rect.height;
+      const move = sizeChanged ? winObj.resize(width, height).then(() => winObj.moveWindowTo(left, top))
+        : winObj.moveWindowTo(left, top);
+      move
         .then(() => {
-          LogUtil.info(TAG, 'clamped window into display: ' + width + 'x' + height);
+          LogUtil.info(TAG, 'clamped window into display: ' + left + ',' + top + ' ' +
+            width + 'x' + height);
         })
         .catch((clampError: BusinessError) => {
           LogUtil.warn(TAG, 'clamp window failed: ' + JSON.stringify(clampError));
@@ -3877,7 +3963,7 @@ export class WebAbility extends WebBaseAbility {
       let liveWindowCount: number = 1;
       try {
         const proxyCount: number = this.abilityManager === undefined ? 0 :
-          this.abilityManager.getProxyCount();
+          this.abilityManager.getBrowserProxyCount();
         if (proxyCount > 0) {
           liveWindowCount = proxyCount;
         }

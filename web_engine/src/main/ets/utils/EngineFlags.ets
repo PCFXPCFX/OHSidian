@@ -46,6 +46,11 @@ interface EngineFlagsConfig {
  * experimental switch sets can be distributed as a plain JSON file). The
  * user layer only contributes extraFlags, appended AFTER the packaged ones.
  *
+ * The USER layer is writable by the engine process and therefore untrusted:
+ * its flags are allowlisted (scale factor, touch slop, enable/disable
+ * features) so it cannot persist --inspect, --remote-debugging-*, --no-sandbox,
+ * --disable-web-security, --js-flags, --user-data-dir or an arbitrary switch.
+ *
  * Either file is optional; when absent or invalid it is skipped (invalid
  * packaged file resets to defaults). Available knobs:
  *  - touchSlopDistance: gesture-recognition touch slop, enlarges the effective
@@ -55,6 +60,61 @@ interface EngineFlagsConfig {
  */
 export class EngineFlags {
   private static cachedFlags: string[] | undefined = undefined;
+
+  private static isFeatureList(value: string): boolean {
+    if (value.length === 0) {
+      return false;
+    }
+    const parts: string[] = value.split(',');
+    for (let i = 0; i < parts.length; i++) {
+      const part: string = parts[i];
+      if (part.length === 0) {
+        return false;
+      }
+      for (let j = 0; j < part.length; j++) {
+        const code: number = part.charCodeAt(j);
+        const letter: boolean = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) ||
+          (code >= 97 && code <= 122);
+        if (!letter && code !== 95 && code !== 45 && code !== 46) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  private static isNumberInRange(value: string, min: number, max: number): boolean {
+    if (value.length === 0) {
+      return false;
+    }
+    const parsed: number = Number(value);
+    return Number.isFinite(parsed) && parsed >= min && parsed <= max;
+  }
+
+  /** Whether a flag from filesDir/ohsidian-flags-user.json may reach argv. */
+  static isAllowedUserFlag(flag: string): boolean {
+    const enablePrefix: string = '--enable-features=';
+    const disablePrefix: string = '--disable-features=';
+    const scalePrefix: string = '--force-device-scale-factor=';
+    const slopPrefix: string = '--touch-slop-distance=';
+    if (flag.startsWith(enablePrefix)) {
+      return EngineFlags.isFeatureList(flag.substring(enablePrefix.length));
+    }
+    if (flag.startsWith(disablePrefix)) {
+      return EngineFlags.isFeatureList(flag.substring(disablePrefix.length));
+    }
+    if (flag.startsWith(scalePrefix)) {
+      return EngineFlags.isNumberInRange(flag.substring(scalePrefix.length), 0, 4);
+    }
+    if (flag.startsWith(slopPrefix)) {
+      const raw: string = flag.substring(slopPrefix.length);
+      if (!EngineFlags.isNumberInRange(raw, 1, 200)) {
+        return false;
+      }
+      return Math.floor(Number(raw)) === Number(raw);
+    }
+    return false;
+  }
 
   static getFlags(resourceDir: string, filesDir?: string): string[] {
     if (EngineFlags.cachedFlags !== undefined) {
@@ -92,8 +152,11 @@ export class EngineFlags {
           const user = JSON.parse(fs.readTextSync(userPath)) as EngineFlagsConfig;
           if (user.extraFlags !== undefined) {
             user.extraFlags.forEach((flag: string) => {
-              if (flag.length > 0) {
+              if (flag.length > 0 && EngineFlags.isAllowedUserFlag(flag)) {
                 flags.push(flag);
+              } else if (flag.length > 0) {
+                const shown: string = flag.length > 120 ? flag.substring(0, 120) + '...' : flag;
+                LogUtil.warn(TAG, 'user flag rejected (not in allowlist): ' + shown);
               }
             });
           }

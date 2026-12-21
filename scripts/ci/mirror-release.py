@@ -46,6 +46,9 @@ DEFAULT_S3_ENDPOINT = "https://fgws3-ocloud.ihep.ac.cn"
 DEFAULT_S3_BUCKET = "20927-ohsidian"
 DEFAULT_S3_REGION = "us-east-1"
 ICON_IMAGE_RE = re.compile(r"^icon-.*\.png$", re.IGNORECASE)
+TAG_RE = re.compile(
+    r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    r"(-rc\.([1-9]|[1-8][0-9]|9[0-8]))?$")
 
 
 def env(name, default=""):
@@ -54,6 +57,10 @@ def env(name, default=""):
 
 def is_icon_image(name):
     return bool(ICON_IMAGE_RE.match(name))
+
+
+def is_valid_tag(tag):
+    return bool(TAG_RE.fullmatch(tag))
 
 
 def select_upload_assets(assets):
@@ -109,7 +116,8 @@ def upload_assets(assets, prefix, s3_cfg, dav_cfg, dry_run, s3_acl=""):
             ]
         if dav_cfg:
             obscured = subprocess.run(
-                ["rclone", "obscure", dav_cfg["password"]],
+                ["rclone", "obscure", "-"],
+                input=dav_cfg["password"] + "\n",
                 check=True, capture_output=True, text=True).stdout.strip()
             lines += [
                 f"[{REMOTE_DAV}]",
@@ -287,6 +295,10 @@ def self_test():
     assert is_icon_image("icon-obsidian.png"), "icon preview must be excluded"
     assert not is_icon_image("OHSidian-v9-hap.hap"), "HAP must be mirrored"
     assert not is_icon_image("SHA256SUMS.txt"), "checksum must be mirrored"
+    assert is_valid_tag("v2.3.0"), "stable tag must be accepted"
+    assert is_valid_tag("v2.4.0-rc.2"), "RC tag must be accepted"
+    assert not is_valid_tag("v2.4.0-rc.99"), "RC 99 must be rejected"
+    assert not is_valid_tag("../../evil"), "path traversal tag must be rejected"
     print("mirror-release self-test: OK")
 
 
@@ -299,6 +311,9 @@ def main(argv):
         print("usage: mirror-release.py <tag> | --self-test", file=sys.stderr)
         return 2
     tag = tags[0]
+    if not is_valid_tag(tag):
+        print(f"mirror: invalid release tag: {tag}", file=sys.stderr)
+        return 2
     dry_run = env("MIRROR_DRY_RUN") == "1"
     assets_dir = Path(env("ASSETS_DIR", "assets"))
     if not dry_run and not assets_dir.is_dir():

@@ -44,7 +44,7 @@
 **功能**：
 
 - 支持自由窗口多开，窗口使用系统标题条，内容正确避让，无双关闭按钮与白条。
-- 窗口矩形拖出屏幕时，自动钳制到屏幕的 80% 并居中。
+- 窗口矩形拖出屏幕时，优先平移回显示区并保留用户尺寸；大于显示区时缩到显示区；8 像素内偏差不纠正。
 - 窗口位置与大小会被记住，下次打开自动恢复。
 
 ---
@@ -74,6 +74,11 @@
 ```
 
 修改后重新打包安装，可通过 hilog 过滤 `EngineFlags` 验证参数是否生效。
+
+`filesDir/ohsidian-flags-user.json` 是用户层（不需要重打包），只接受
+`extraFlags` 中的 `--force-device-scale-factor=`、`--touch-slop-distance=`、
+`--enable-features=`、`--disable-features=` 四类白名单项；`--inspect`、
+`--remote-debugging-*`、`--no-sandbox`、`--disable-web-security` 等开关会被拒绝并记日志。
 
 ---
 

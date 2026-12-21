@@ -65,6 +65,16 @@ export class AppWindowAdapter extends BaseAdapter {
     this.themeAdapter = themeAdapter;
     this.nodeHandleManager = nodeHandleManager;
 
+    // Resolve the real bundle name synchronously so createWindow cannot race
+    // the async lookup below and launch a Want with the upstream placeholder.
+    try {
+      const selfInfo = bundleManager.getBundleInfoForSelfSync(this.bundleFlags);
+      if (selfInfo && selfInfo.name) {
+        this.bundleName = selfInfo.name;
+      }
+    } catch (syncErr) {
+      LogUtil.error(TAG, `getBundleInfoForSelfSync failed. Cause: ${(syncErr as BusinessError).message}`);
+    }
     try {
       bundleManager.getBundleInfoForSelf(this.bundleFlags).then((data) => {
         this.bundleName = data?.name;

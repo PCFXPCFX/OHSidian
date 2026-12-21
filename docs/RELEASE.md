@@ -107,7 +107,7 @@ hvigorw assembleHap --mode module -p product=default -p buildMode=debug --no-dae
 - [ ] 打开 PDF 写一笔，离开后注释位置正确（不整体左下偏移）；
 - [ ] 关于页显示与 `AppScope/app.json5` 一致的版本、内核 `1.15.1`；弹窗/深浅色跟随/PDF 打开/删除文案/换仓/字体列表冒烟正常。
 - [ ] 微信输入法：前缀 + 手写候选 + 退格一次，正文不被吞（清单见 [IME-BRIDGE](IME-BRIDGE.md) §4）。
-- [ ] 出货 HAP 归档：记录构建提交（须含 `ink rev 63`、touch rev 248）、HAP sha256、`asar-fingerprint` 的
+- [ ] 出货 HAP 归档：记录构建提交（须含 `ink rev 63`、touch rev 250）、HAP sha256、`asar-fingerprint` 的
       app.js / main.js 内容指纹，写入 Release 说明；tag 指向该构建提交，避免"tag ≠ 实际出货"。
 
 本地 HAP 只用于冒烟；对外发布包由 CI 以 tag 重新构建。
@@ -339,6 +339,8 @@ WebDAV：OSCA 官方文档以 S3 为主；若控制台"文件网关"另给 WebDA
    （不用等 `release: published`：`GITHUB_TOKEN` 创建的 Release 不会触发新工作流）。
 2. 手动回填：Actions → `mirror-release` → Run workflow → 填 tag。
 3. 上传前先 `rclone lsd` 预检凭据：报 `InvalidAccessKeyId` 时按 7.2 重新填 Secrets。
+   mirror 任务固定安装 rclone `1.76.1` 并在解压前校验 SHA-256；升级 rclone 需同时修改
+   `.github/workflows/mirror-release.yml` 里的版本与哈希，校验失败会让镜像任务直接失败。
 4. 成功日志：`mirror: s3 uploaded N file(s) under releases/<tag>/`，正式版 Release 末尾出现
    TIP 区块（分享页 + 提取码 + `v<tag>/` 提示）；预发布只上传，正文不出现 OSCA 链接。
 5. 失败不影响 GitHub Release；修好配置后手动重跑即可（区块幂等替换）。

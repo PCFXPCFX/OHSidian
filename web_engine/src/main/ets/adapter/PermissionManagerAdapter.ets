@@ -165,7 +165,13 @@ export class PermissionManagerAdapter extends BaseAdapter {
         return;
       }
       this.requestPermissionsWithContext('directory_document', context, (code: number) => {
-        if (prefs !== null) {
+        // REQUEST_PERMISSION_FAIL (-2) means the request could not be shown
+        // (no context, unsupported type, exception/reject). That is NOT a
+        // user refusal: do not persist "prompted" or a transient failure would
+        // permanently disable the Documents permission (audit 2026-12-21).
+        // A real answer (success 0 or a non-zero authResult) is remembered.
+        const userAnswered: boolean = code !== REQUEST_PERMISSION_FAIL;
+        if (userAnswered && prefs !== null) {
           try {
             prefs.putSync('directoryDocumentPrompted', true);
             prefs.flush((err: BusinessError) => {

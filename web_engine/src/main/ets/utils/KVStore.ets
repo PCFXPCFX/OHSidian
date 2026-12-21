@@ -66,13 +66,18 @@ class KVStore {
   public async addData(key: string, value: string) : Promise<boolean> {
     return new Promise((resolve, reject) => {
       try {
-        this.kvStore?.put(key, value, (err) => {
+        if (this.kvStore === undefined) {
+          LogUtil.error(KVStore.TAG, 'addData without an initialized store: ' + key);
+          resolve(false);
+          return;
+        }
+        this.kvStore.put(key, value, (err) => {
           if (err) {
-            LogUtil.error(KVStore.TAG, `Failed to put data. Code:${err.code},message:${err.message} ${this.name} - ${key} - ${value}`);
+            LogUtil.error(KVStore.TAG, `Failed to put data. Code:${err.code},message:${err.message} ${this.name} - ${key}`);
             resolve(false);
             return;
           }
-          LogUtil.info(KVStore.TAG, `success add data. name: ${this.name} key:${key},value:${value}`);
+          LogUtil.info(KVStore.TAG, `success add data. name: ${this.name} key:${key}`);
           resolve(true);
         });
       } catch (err) {
@@ -83,7 +88,11 @@ class KVStore {
   }
 
   public deleteData(key: string) {
-    this.kvStore?.delete(key, (err) => {
+    if (this.kvStore === undefined) {
+      LogUtil.error(KVStore.TAG, 'deleteData without an initialized store: ' + key);
+      return;
+    }
+    this.kvStore.delete(key, (err) => {
       if (err) {
         LogUtil.error(KVStore.TAG, `Failed to delete data. Code:${err.code},message:${err.message} ${this.name} - ${key}`);
         return;
@@ -94,13 +103,18 @@ class KVStore {
 
   public async getData(key: string): Promise<string | undefined> {
     return new Promise((resolve, reject) => {
-      this.kvStore?.get(key, (err, data) => {
+      if (this.kvStore === undefined) {
+        LogUtil.error(KVStore.TAG, 'getData without an initialized store: ' + key);
+        resolve(undefined);
+        return;
+      }
+      this.kvStore.get(key, (err, data) => {
         if (err) {
           LogUtil.error(KVStore.TAG, `Failed to get data. Code:${err.code},message:${err.message} ${this.name} - ${key}`);
           resolve(undefined);
           return;
         }
-        LogUtil.info(KVStore.TAG, `success get data. name: ${this.name} key:${key},date:${data as string}`);
+        LogUtil.info(KVStore.TAG, `success get data. name: ${this.name} key:${key}`);
         resolve(data as string);
       });
     });
@@ -124,7 +138,7 @@ class KVManager {
     try {
       const kvManagerConfig: distributedKVStore.KVManagerConfig = {
         context: ctx,
-        bundleName: "com.huawei.ohos_chromium"
+        bundleName: ctx.abilityInfo.bundleName
       };
       this.kvManager = distributedKVStore.createKVManager(kvManagerConfig);
       if (this.kvManager == undefined) {

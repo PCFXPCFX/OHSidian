@@ -10,6 +10,17 @@ import { BusinessError } from '@kit.BasicServicesKit';
 const TAG: string = 'LaunchHelper';
 
 export default class LaunchHelper {
+  private static describeWant(want: Want): string {
+    let keys: string = '';
+    try {
+      keys = want?.parameters ? Object.keys(want.parameters).join(',') : '';
+    } catch (describeException) {
+      keys = '<unreadable>';
+    }
+    return 'bundle=' + want?.bundleName + ', ability=' + want?.abilityName +
+      ', uriPresent=' + (want?.uri !== undefined) + ', parameterKeys=' + keys;
+  }
+
   static LaunchWithOptions(uiContext: Context | undefined,
                            want: Want,
                            options: StartOptions,
@@ -18,7 +29,8 @@ export default class LaunchHelper {
       let context = uiContext as common.UIAbilityContext ||
         uiContext as common.UIExtensionContext;
       if (!context) {
-        LogUtil.error(TAG, `[ohoswindow] excute failed, want: ${JSON.stringify(want)}, options:  ${JSON.stringify(options)}`);
+        LogUtil.error(TAG, `[ohoswindow] excute failed, ${LaunchHelper.describeWant(want)}, ` +
+          `options: ${JSON.stringify(options)}`);
         return false;
       }
       context.startAbility(want, options)
@@ -62,7 +74,7 @@ export default class LaunchHelper {
       let context = uiContext as common.UIAbilityContext ||
         uiContext as common.UIExtensionContext;
       if (!context) {
-        LogUtil.error(TAG, `excute failed, want: ${JSON.stringify(want)}, options:  ${JSON.stringify(options)}`);
+        LogUtil.error(TAG, `excute failed, ${LaunchHelper.describeWant(want)}, options: ${JSON.stringify(options)}`);
         return false;
       }
       await context.startAbility(want, options);

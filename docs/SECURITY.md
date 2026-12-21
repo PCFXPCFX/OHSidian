@@ -63,3 +63,19 @@
 发现安全问题请附复现步骤与影响范围；本文件第 2、3 节列出的是**已知且已接受**的
 取舍，其余按缺陷处理。改动安全相关代码时：先更新 [AGENT-WORKFLOW](AGENT-WORKFLOW.md)
 要求的证据状态，并在提交信息里区分"已静态确认 / 已行为测试 / 已真机验证"。
+
+## 6. 启动参数与外部入口（2026-12-21 审计修复）
+
+- 引擎命令行不再默认带 `--inspect`；Node inspector 默认监听 `127.0.0.1:9229`，
+  而同机应用共享 loopback，调试需要走显式开发配置。
+- `filesDir/ohsidian-flags-user.json` 的用户层开关改为白名单：只允许缩放、
+  触摸容差与 `--enable-features`/`--disable-features`，其余开关丢弃并记日志。
+- 外部 Want 的 `startUri`/`uri` 若形如 `--switch` 会被拒绝；热启动
+  `parameters.cmdArgs` 中的所有开关被丢弃；`appId` 只接受 `--app-id=<id>`。
+- `FileManagerAdapter.openExternal` 与 `openUrlInDefaultBrowser` 复用
+  `ExternalProtocolAdapter` 的 scheme 白名单（后者仅 http/https）。
+- CI 镜像任务固定 rclone 版本并校验 SHA-256；全部第三方 action 固定到完整
+  commit SHA；`gen-build-profile.js` 改用 `JSON.parse`，不再 `eval`。
+
+上述为 `STATIC_CONFIRMED`；`--inspect` 端口可达性、窗口单位换算与真机窗口形态
+仍以真机取证为准，未写入"已真机验证"。

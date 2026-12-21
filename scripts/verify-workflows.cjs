@@ -7,6 +7,8 @@
  *
  * This gate fails when any workflow `run:` block (inline or block scalar)
  * contains `${{ ... }}`. Passing values through `env:` remains allowed.
+ * It also requires every remote `uses:` action to pin a 40-hex commit SHA
+ * (local `./` reusable workflows are allowed).
  *
  * Usage: node scripts/verify-workflows.cjs [--self-test]
  */
@@ -20,6 +22,8 @@ const RUN_KEY_RE = /^(\s*)(?:run|"run"|'run')\s*:\s*(.*)$/;
 const BLOCK_HEADER_RE =
   /^(?:&[A-Za-z0-9_-]+\s+)?[|>](?:(?:[+-][1-9])|(?:[1-9][+-])|[+-]|[1-9])?(?:\s+#.*)?$/;
 const ALIAS_RE = /^\*[A-Za-z0-9_-]+(?:\s+#.*)?$/;
+const USES_RE = /^(\s*(?:-\s+)?)(?:uses|"uses"|'uses')\s*:\s*(.*)$/;
+const PINNED_ACTION_RE = /^[^@\s]+\/[^@\s]+@[0-9a-f]{40}$/;
 
 function scanText(file, text) {
   const lines = text.split(/\r?\n/);
@@ -88,6 +92,37 @@ function selfTest() {
     }
   }
   console.log('workflow-expression self-test: OK');
+  const pinCases = [
+    ['      - uses: actions/checkout@v5', true],
+    ['      - uses: actions/checkout@' + 'a'.repeat(40), false],
+    ['      - uses: ./.github/workflows/x.yml', false],
+    ['        uses: softprops/action-gh-release@v2 # v2', true]
+  ];
+  for (const [sample, shouldFail] of pinCases) {
+    const got = scanUses('sample.yml', sample).length > 0;
+    if (got !== shouldFail) {
+      throw new Error('action-pin self-test mismatch: ' + JSON.stringify(sample));
+    }
+  }
+  console.log('workflow-action-pin self-test: OK');
+}
+
+function scanUses(file, text) {
+  const lines = text.split(/\r?\n/);
+  const failures = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\s*#/.test(line)) continue;
+    const m = line.match(USES_RE);
+    if (!m) continue;
+    const value = m[2].replace(/\s+#.*$/, '').trim();
+    if (value.length === 0) continue;
+    if (value.startsWith('./')) continue;
+    if (!PINNED_ACTION_RE.test(value)) {
+      failures.push(file + ':' + (i + 1) + ': remote action must pin a 40-hex commit SHA: ' + value);
+    }
+  }
+  return failures;
 }
 
 function main(argv) {
@@ -99,11 +134,13 @@ function main(argv) {
   const failures = [];
   for (const f of files) {
     const full = path.join(WORKFLOW_DIR, f);
-    failures.push(...scanText('.github/workflows/' + f, fs.readFileSync(full, 'utf8')));
+    const text = fs.readFileSync(full, 'utf8');
+    failures.push(...scanText('.github/workflows/' + f, text));
+    failures.push(...scanUses('.github/workflows/' + f, text));
   }
   for (const line of failures) console.error('WORKFLOW-EXPR: FAIL ' + line);
   console.log('WORKFLOW-EXPR VERIFY: ' + (failures.length ? 'FAILURES (' + failures.length + ')' :
-    'OK (' + files.length + ' workflows; no expressions inside run blocks)'));
+    'OK (' + files.length + ' workflows; no expressions inside run blocks and all remote actions are SHA-pinned)'));
   process.exit(failures.length ? 1 : 0);
 }
 

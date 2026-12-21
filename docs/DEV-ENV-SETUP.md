@@ -48,12 +48,12 @@ DevEco Studio 是华为官方 IDE(基于 IntelliJ 平台,和 Android Studio 类�
 
 ## 第 3 步:构建
 
-> **obsidian.asar 首次构建自动生成**:仓库不包含 `obsidian.asar`(它是官方
-> 签名产物加运行时补丁)。首次构建时 hvigor 会自动从官方源下载、校验
-> SHA-256 与 RSA 签名并注入补丁(约 27 MB,一次性)。无法直连 GitHub 时,
-> 把官方 `obsidian-<版本>.asar.gz` 放入 `scripts/.tmp-update/` 后再构建,
-> 管线总是校验哈希与签名,下载来源不需要被信任。升级内核手动执行
-> `node scripts/update-obsidian.mjs`。
+> **obsidian.asar 需在首次构建前手动生成**:仓库不包含 `obsidian.asar`(它是官方
+> 签名产物加运行时补丁)。hvigorfile 当前不再自动调用生成钩子,请先执行
+> `node scripts/update-obsidian.mjs --repatch`(从官方源下载、校验 SHA-256 与 RSA
+> 签名并注入补丁,约 27 MB,一次性),或执行 `node scripts/ensure-obsidian-asar.mjs`。
+> 无法直连 GitHub 时,把官方 `obsidian-<版本>.asar.gz` 放入 `scripts/.tmp-update/`
+> 后再执行上述命令,管线总是校验哈希与签名。升级内核同样执行 `update-obsidian.mjs`。
 
 DevEco Studio 里:**Build > Build Hap(s)/APP(s) > Build Hap(s)**。
 成功后产物在 `electron/build/default/outputs/default/*.hap`。

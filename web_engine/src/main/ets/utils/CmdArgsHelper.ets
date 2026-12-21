@@ -53,7 +53,10 @@ export class CmdArgsHelper {
     "--enable-logging",
     "--no-zygote",
     "--disable-gpu-watchdog",
-    "--inspect",
+    // The Node inspector is intentionally NOT enabled in the shipped argv:
+    // --inspect listens on 127.0.0.1:9229 and HarmonyOS apps share the loopback
+    // namespace, so another local app could evaluate JavaScript in the engine
+    // main process. Enable it only in an explicit development build/config.
   ];
   private static readonly BLOCKED_ARGS_NAME: Set<string> = new Set([
     'ozone-platform',
@@ -113,9 +116,22 @@ export class CmdArgsHelper {
     if (electronExecPath) {
       vec_args.push(`--electron-exec-path-ohos=${electronExecPath}`);
     }
-    vec_args.push(startUri);
-    if (appId !== undefined) {
-      vec_args.push(appId);
+    // External Wants are not trusted to contribute switches. `startUri` is a
+    // URL/file target; a value that parses as a switch ("--remote-debugging-
+    // port=9222") would be consumed by Chromium as an option instead of a URL.
+    if (typeof startUri === 'string' && CmdArgsHelper.parseOne(startUri) === null) {
+      vec_args.push(startUri);
+    } else {
+      LogUtil.error(TAG, 'startUri looks like a command-line switch; dropped');
+    }
+    if (typeof appId === 'string' && appId.length > 0) {
+      const parsedAppId = CmdArgsHelper.parseOne(appId);
+      if (parsedAppId !== null && parsedAppId.name === 'app-id' &&
+        parsedAppId.value !== null && parsedAppId.value.length > 0) {
+        vec_args.push(appId);
+      } else {
+        LogUtil.error(TAG, 'appId is not --app-id=<id>; dropped');
+      }
     }
 
     let jsFlagsValue: string | null = null;
@@ -224,14 +240,26 @@ export class CmdArgsHelper {
         return [];
       }
       if (typeof args === 'string' && args.length > 0) {
-        LogUtil.warn(TAG, "cmdArgs str:" + args);
+        LogUtil.warn(TAG, 'cmdArgs string length=' + args.length);
         return CmdArgsHelper.tokenize(args);
       } else if (Array.isArray(args) && args.length > 0) {
-        return args;
+        // A Want parameter is untyped at runtime: keep only string elements so
+        // a malformed external Want (numbers/null/objects) cannot make the
+        // switch sanitizer call .trim() on a non-string.
+        const strings: string[] = [];
+        const list = args as Object[];
+        for (let i = 0; i < list.length; i++) {
+          if (typeof list[i] === 'string') {
+            strings.push(list[i] as string);
+          } else {
+            LogUtil.warn(TAG, 'cmdArgs element is not a string; dropped');
+          }
+        }
+        return strings;
       }
       return [];
     } catch (err) {
-      LogUtil.error(TAG, `get cmdArgs array failed, args is: ${args}, error:${JSON.stringify(err)}`);
+      LogUtil.error(TAG, `get cmdArgs failed, type=${typeof args}, error:${JSON.stringify(err)}`);
       return [];
     }
   }
@@ -281,7 +309,7 @@ export class CmdArgsHelper {
     }
 
     if (inDoubleQuote) {
-      LogUtil.error(TAG, `tokenize failed: unclosed double quote in: "${input}"`);
+      LogUtil.error(TAG, 'tokenize failed: unclosed double quote, length=' + input.length);
       return [];
     }
 
@@ -305,6 +333,29 @@ export class CmdArgsHelper {
     return result;
   }
 
+  /**
+   * External second-instance arguments: preserve non-switch arguments (paths,
+   * URLs) but drop every option. The cold-start path already ignores user
+   * input (ENABLE_USER_INPUT_ARGS=false); the warm path must not reopen it
+   * through a Want parameter.
+   */
+  static sanitizeExternalArgs(args: string[]): string[] {
+    const result: string[] = [];
+    for (const arg of args) {
+      if (typeof arg !== 'string') {
+        LogUtil.warn(TAG, 'external command-line argument is not a string; dropped');
+        continue;
+      }
+      const parsed: ParsedArg | null = CmdArgsHelper.parseOne(arg);
+      if (parsed !== null) {
+        LogUtil.warn(TAG, 'external command-line switch dropped: ' + parsed.name);
+        continue;
+      }
+      result.push(arg);
+    }
+    return result;
+  }
+
   static parseArgs(args: string[]): ParsedArg[] {
     const result: ParsedArg[] = [];
     for (const arg of args) {
@@ -317,6 +368,9 @@ export class CmdArgsHelper {
   }
 
   static parseOne(arg: string): ParsedArg | null {
+    if (typeof arg !== 'string') {
+      return null;
+    }
     const trimmed = arg.trim();
 
     let body: string;
