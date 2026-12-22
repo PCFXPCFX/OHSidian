@@ -30,11 +30,11 @@
   首次安装前在“设置 > 隐私和安全 > 高级”打开“允许来自非应用市场的应用”。
 - 证据状态：`STATIC_CONFIRMED`（版本号、Release 集成、`.app.zip`/OSCA 方案与门禁）；
   本地安装 APP 流水线在 rc.2 手动构建已产出 `.app`，包内 HAP 通过
-  `hap-sign-tool verify-app`，仅限该产物的 `BUILD_VERIFIED`；`v2.4.0` tag 构建已产出
-  HAP/APP，GitHub Release 已发布 HAP + `.app.zip` + 校验文件（发布状态经 GitHub API
-  核实）；外层容器签名修复后真机已能安装，但打开后白屏；从下载的 `.app` 抽出的内层
-  HAP 经 `verify-app` 明确显示 `version: 2`（该产物 `BUILD_VERIFIED`），与白屏根因一致；
-  V3 修复后的重建与真机复测待完成，未取得修复后的 `DEVICE_VERIFIED`。
+  `hap-sign-tool verify-app`；`v2.4.0` tag 构建已产出 HAP/APP，GitHub Release 已发布
+  HAP + `.app.zip` + 校验文件（发布状态经 GitHub API 核实）；外层容器签名修复后真机已能
+  安装但白屏，查到内层 HAP 签名块为 `version: 2`；V3 修复后 Release `.app.zip` 已重新
+  上架（API 核实，资产 digest 更新），用户确认修复后安装正常（`USER_ACCEPTED`；未附
+  hilog，未新增正式 `DEVICE_VERIFIED` 记录）。
 
 ## 2.4.0-rc.3（窗口记忆、本地安装与身份修复）
 
