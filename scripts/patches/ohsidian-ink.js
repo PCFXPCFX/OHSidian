@@ -15,7 +15,7 @@
  * (action penSamplesOn) and matches samples by time and position.
  * ========================================================================== */
 window.__ohsidianInkPatch = "39";
-var OHSIDIAN_INK_REV = "63";
+var OHSIDIAN_INK_REV = "64";
 (function () {
   "use strict";
 

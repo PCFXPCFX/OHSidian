@@ -173,7 +173,7 @@ try {
     'app ink layer marker': app.includes('__ohsidianInkPatch') && app.includes('OHSIDIAN_INK_REV'),
     // Audit F-24: pin the ink revision so a stale sidecar can never ship
     // (RELEASE/STYLUS declare the same number).
-    'app ink rev pinned 63': app.includes('var OHSIDIAN_INK_REV = "63";'),
+    'app ink rev pinned 64': app.includes('var OHSIDIAN_INK_REV = "64";'),
     'app ink store + pressure tap': app.includes('.obsidian/ohsidian-ink') && app.includes('penSamplesOn'),
     'app ink surfaces + pdf write': app.includes('ohsidian-ink-base') && app.includes('inkWritePdf') &&
       app.includes('pdfInk'),

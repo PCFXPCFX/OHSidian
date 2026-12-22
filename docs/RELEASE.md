@@ -1,6 +1,6 @@
 # 发布流程：构建、门禁、签名与 Release
 
-> 适用版本：**v2.4.0-rc.2（诊断与发布修复）**。发布前按第 1 节逐项打勾；构建细节与
+> 适用版本：**v2.4.0-rc.3（窗口记忆、本地安装与身份修复）**。发布前按第 1 节逐项打勾；构建细节与
 > CI 实现见第 2–5 节。安装包体积分析已归档到 [archive/HAP-SIZE](archive/HAP-SIZE.md)。
 >
 > 预发布（RC）流程见 [PRE-RELEASE](pre-release/README.md)。
@@ -107,7 +107,7 @@ hvigorw assembleHap --mode module -p product=default -p buildMode=debug --no-dae
 - [ ] 打开 PDF 写一笔，离开后注释位置正确（不整体左下偏移）；
 - [ ] 关于页显示与 `AppScope/app.json5` 一致的版本、内核 `1.15.1`；弹窗/深浅色跟随/PDF 打开/删除文案/换仓/字体列表冒烟正常。
 - [ ] 微信输入法：前缀 + 手写候选 + 退格一次，正文不被吞（清单见 [IME-BRIDGE](IME-BRIDGE.md) §4）。
-- [ ] 出货 HAP 归档：记录构建提交（须含 `ink rev 63`、touch rev 250）、HAP sha256、`asar-fingerprint` 的
+- [ ] 出货 HAP 归档：记录构建提交（须含 `ink rev 64`、touch rev 250）、HAP sha256、`asar-fingerprint` 的
       app.js / main.js 内容指纹，写入 Release 说明；tag 指向该构建提交，避免"tag ≠ 实际出货"。
 
 本地 HAP 只用于冒烟；对外发布包由 CI 以 tag 重新构建。
@@ -208,7 +208,7 @@ Release 附件的 `SHA256SUMS.txt` / `MD5SUMS.txt` 与 HAP 同时生成。产物
 
 ```text
 OHSidian-v<版本>-<图标>-icon-<signed|unsigned>.hap
-# 例：OHSidian-v2.4.0-rc.2-obsidian-icon-unsigned.hap
+# 例：OHSidian-v2.4.0-rc.3-obsidian-icon-unsigned.hap
 ```
 
 图标段 `ohsidian` / `obsidian` 对应两种桌面图标变体。校验：
@@ -221,8 +221,8 @@ md5sum -c MD5SUMS.txt
 
 ```powershell
 # Windows PowerShell
-Get-FileHash .\OHSidian-v2.4.0-rc.2-*-icon-unsigned.hap -Algorithm SHA256
-Get-FileHash .\OHSidian-v2.4.0-rc.2-*-icon-unsigned.hap -Algorithm MD5
+Get-FileHash .\OHSidian-v2.4.0-rc.3-*-icon-unsigned.hap -Algorithm SHA256
+Get-FileHash .\OHSidian-v2.4.0-rc.3-*-icon-unsigned.hap -Algorithm MD5
 ```
 
 ## 5. 发布操作顺序
@@ -232,8 +232,8 @@ Get-FileHash .\OHSidian-v2.4.0-rc.2-*-icon-unsigned.hap -Algorithm MD5
 3. 打 tag 并推送：
 
    ```bash
-   git tag -a v2.4.0-rc.2 -m "OHSidian 2.4.0-rc.2（诊断与发布修复）"
-   git push origin v2.4.0-rc.2
+   git tag -a v2.4.0-rc.3 -m "OHSidian 2.4.0-rc.3（窗口记忆、本地安装与身份修复）"
+   git push origin v2.4.0-rc.3
    ```
 
    **tag 决定版本**：CI 解析 tag 并校验 `app.json5` 的 `versionName`/`versionCode` 与规则

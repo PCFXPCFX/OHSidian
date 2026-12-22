@@ -4,32 +4,16 @@
 > 逐轮实现细节与真机取证见 [archive/CHANGES](archive/README.md)。
 > 版本号以 `AppScope/app.json5` 为准，渲染补丁版本以 `OHSIDIAN_PATCH_REV` 为准。
 
-## 2.4.0-rc.2（PC 窗口、权限与诊断修复）
+## 2.4.0-rc.3（窗口记忆、本地安装与身份修复）
 
-`versionCode 2040002` · Obsidian 1.15.1 · 渲染补丁 `rev 250` · 内核 `ink rev 63` · pandoc rev 214
+`versionCode 2040003` · Obsidian 1.15.1 · 渲染补丁 `rev 250` · 内核 `ink rev 64` · pandoc rev 214
 
 ---
 
-### 2026-12-20 诊断与发布修复
+### 2026-12-22 版本与内核补丁号
 
-- **2in1/PC 窗口形态分类**：2in1 纳入窗口形态（caption/clamp 走窗口形态）；PC 模式与 2in1
-  下的形状机启动种子/内部状态按窗口形状落态（FREE_FLOAT/SPLIT/MAXIMIZED/FULLSCREEN）。
-  E9 `allow*` 五守卫目前没有调用者，真实命令守卫仍在 `AppWindowAdapter.isTouchRegime()`；
-  F11/窗口尺寸记忆不依赖形状机（尺寸记忆由主进程状态与 ArkTS 冷启动恢复实现，
-  clamp 只负责越界纠正）。
-- **首次安装文件夹权限**：首启请求文档目录权限（结果持久化，拒绝后不再重复弹窗），
-  授权后默认仓库落在 Documents；权限理由与 usedScene 同步修正。
-- **Emoji**：默认字体栈加入 `HMOS Color Emoji`，不再依赖系统兜底。
-- **Obsidian 内核显示**：设置 → 诊断与通用诊断共用 `ohsidianObsidianVersion()`；
-  当 `window.app.version` 尚未就绪时回退到 `@electron/remote.app.getVersion()`，
-  不再显示“未知”。
-- **Pandoc 同步调用**：补齐 `execFileSync` 拦截；`execSync`/`execFileSync`/`spawnSync`
-  对 `pandoc --version` 直接返回内置版本，避免插件版本探针落入真实 `execve` 而在强沙箱
-  EPERM；同步转换仍返回明确的“只支持异步”错误。
-- **发布链路**：mirror 在 checkout 前解析 tag 时显式传 `--repo`；恢复
-  `ohos.pack.compressLevel=standard`，并在 `verify-release` 增加回归断言。
-- 证据状态：`STATIC_CONFIRMED` + `UNIT_TESTED` + `BUILD_VERIFIED`（本机 DevEco 编译）；
-  本轮不宣称新的 `DEVICE_VERIFIED`。
+- `versionName` 2.4.0-rc.2 → 2.4.0-rc.3，`versionCode` 2040002 → 2040003；
+  内核补丁号 `ink rev 63 → 64`，渲染补丁 `rev 250` 不变。
 
 ### 2026-12-22 入口 Ability 名称修复
 
@@ -97,6 +81,32 @@
 - **应用元数据**：`vendor` 改为 `PCFXPCFX`。
 - 证据状态：`STATIC_CONFIRMED`；GitHub Actions 首次手动构建、Release 挂载与真机侧载验证
   待完成（尚未取得 `BUILD_VERIFIED` / `DEVICE_VERIFIED`）。
+
+## 2.4.0-rc.2（PC 窗口、权限与诊断修复）
+
+`versionCode 2040002` · Obsidian 1.15.1 · 渲染补丁 `rev 250` · 内核 `ink rev 63` · pandoc rev 214
+
+---
+
+### 2026-12-20 诊断与发布修复
+
+- **2in1/PC 窗口形态分类**：2in1 纳入窗口形态（caption/clamp 走窗口形态）；PC 模式与 2in1
+  下的形状机启动种子/内部状态按窗口形状落态（FREE_FLOAT/SPLIT/MAXIMIZED/FULLSCREEN）。
+  E9 `allow*` 五守卫目前没有调用者，真实命令守卫仍在 `AppWindowAdapter.isTouchRegime()`；
+  F11/窗口尺寸记忆不依赖形状机（clamp 只负责越界纠正）。
+- **首次安装文件夹权限**：首启请求文档目录权限（结果持久化，拒绝后不再重复弹窗），
+  授权后默认仓库落在 Documents；权限理由与 usedScene 同步修正。
+- **Emoji**：默认字体栈加入 `HMOS Color Emoji`，不再依赖系统兜底。
+- **Obsidian 内核显示**：设置 → 诊断与通用诊断共用 `ohsidianObsidianVersion()`；
+  当 `window.app.version` 尚未就绪时回退到 `@electron/remote.app.getVersion()`，
+  不再显示“未知”。
+- **Pandoc 同步调用**：补齐 `execFileSync` 拦截；`execSync`/`execFileSync`/`spawnSync`
+  对 `pandoc --version` 直接返回内置版本，避免插件版本探针落入真实 `execve` 而在强沙箱
+  EPERM；同步转换仍返回明确的“只支持异步”错误。
+- **发布链路**：mirror 在 checkout 前解析 tag 时显式传 `--repo`；恢复
+  `ohos.pack.compressLevel=standard`，并在 `verify-release` 增加回归断言。
+- 证据状态：`STATIC_CONFIRMED` + `UNIT_TESTED` + `BUILD_VERIFIED`（本机 DevEco 编译）；
+  本轮不宣称新的 `DEVICE_VERIFIED`。
 
 ## 2.4.0-rc.1（Electron 40 基座 + 窗口状态机 + 审计修复）
 
