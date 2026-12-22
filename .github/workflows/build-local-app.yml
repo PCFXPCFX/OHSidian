@@ -8,7 +8,9 @@
 #   - it builds unsigned HAPs with Hvigor 6.26.22, signs them with the SDK
 #     hap-sign-tool (Developer ID), then packages them with app_packing_tool
 #     in installer mode (Hvigor's plaintext password fields are not accepted
-#     by the generic 26.0.1 signing schema)
+#     by the generic 26.0.1 signing schema) and signs the outer .app container
+#     with hap-sign-tool (-inForm zip); HarmonyOS verifies both the container
+#     and the HAPs inside
 #   - it uploads a workflow artifact; build-release.yml consumes that artifact
 #     and creates/edits the GitHub Release
 #   - its disposable 2in1 module manifests also drop the restricted
@@ -402,6 +404,32 @@ jobs:
             test -s "$APP"
             unzip -l "$APP" | grep 'manifest.json' >/dev/null
             unzip -l "$APP" | grep 'Contents/ohsidian/' >/dev/null
+
+            # The installer .app is only a ZIP container until it is signed.
+            # Signing the HAPs inside is not enough: the local-install system
+            # reports the unsigned container as "unsigned / unknown developer".
+            SIGNED_APP="${APP%.app}-signed.app"
+            java -jar "$HAP_SIGN_TOOL_JAR" sign-app \
+              -mode localSign \
+              -keyAlias "$LOCAL_SIGN_KEY_ALIAS" \
+              -keyPwd "$LOCAL_SIGN_KEY_PASSWORD" \
+              -appCertFile .ci-local-sign/developer-id.cer \
+              -profileFile .ci-local-sign/developer-id.p7b \
+              -inFile "$APP" \
+              -inForm zip \
+              -signAlg SHA256withECDSA \
+              -keystoreFile .ci-local-sign/keystore.p12 \
+              -keystorePwd "$LOCAL_SIGN_STORE_PASSWORD" \
+              -outFile "$SIGNED_APP"
+            test -s "$SIGNED_APP"
+            VERIFY_DIR="$(mktemp -d)"
+            java -jar "$HAP_SIGN_TOOL_JAR" verify-app \
+              -inFile "$SIGNED_APP" \
+              -inForm zip \
+              -outCertChain "$VERIFY_DIR/outer-cert.cer" \
+              -outProfile "$VERIFY_DIR/outer-profile.p7b"
+            rm -rf "$VERIFY_DIR"
+            mv -f "$SIGNED_APP" "$APP"
           done
           for ICON in ohsidian obsidian; do
             if [ -f "docs/images/icon-${ICON}.png" ]; then

@@ -19,9 +19,8 @@
 {{APP_TABLE}}
 
 GitHub Release 以 `.app.zip` 提供 HarmonyOS PC / 2in1 的本地安装 APP，每个 zip 内只有
-一个 `.app`；下载后先解压，再安装 `.app`。包内 HAP 使用 Developer ID 证书与
-Profile 签名；外层 `.app` 只是安装容器，不单独签名。OSCA 镜像目录中提供解压后的
-`.app`。安装要求：HarmonyOS PC
+一个 `.app`；下载后先解压，再安装 `.app`。`.app` 容器和包内 HAP 都使用 Developer ID
+证书与 Profile 签名。OSCA 镜像目录中提供解压后的 `.app`。安装要求：HarmonyOS PC
 7.0.0.130 SP7+、应用市场 7.10.1.300+（MatePad Edge 不支持）；首次安装前在
 “设置 > 隐私和安全 > 高级”打开“允许来自非应用市场的应用”。
 
@@ -31,7 +30,7 @@ Profile 签名；外层 `.app` 只是安装容器，不单独签名。OSCA 镜�
 
 HAP 是否可直接安装取决于文件名：含 `unsigned` 的需要自行签名，含 `signed` 的已由项目证书签名（如果证书与你的设备不匹配，仍需重签）。
 
-本地安装 APP 的签名在包内 HAP 上；外层 `.app` 无需单独签名。
+本地安装 APP 的 `.app` 容器和其中的 HAP 都使用 Developer ID 证书/Profile 签名。
 
 推荐使用图形化工具完成签名安装：
 

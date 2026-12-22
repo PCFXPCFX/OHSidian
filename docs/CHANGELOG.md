@@ -17,13 +17,18 @@
   `build-local-app`，把 HAP 与 Developer ID 签名的本地安装 APP 合并到同一个
   GitHub Release。GitHub Release 附件为每个 `.app` 单独的 `.app.zip`（每个 zip 只含
   一个 `.app`）；OSCA 镜像目录提供解压后的 `.app`，校验文件按实际文件生成。
+- **本地安装 APP 外层容器签名修复**：首次发布的 `.app` 只签了包内 HAP，真机安装提示
+  “未签名 / 不知名开发者”；`build-local-app` 现在用同一 Developer ID 证书/Profile 对
+  `.app` 容器再次签名，并重新生成 v2.4.0 的 `.app.zip` 与 OSCA `.app`。
 - 本地安装 APP 要求 HarmonyOS PC 7.0.0.130 SP7+、应用市场 7.10.1.300+；
   首次安装前在“设置 > 隐私和安全 > 高级”打开“允许来自非应用市场的应用”。
 - 证据状态：`STATIC_CONFIRMED`（版本号、Release 集成、`.app.zip`/OSCA 方案与门禁）；
   本地安装 APP 流水线在 rc.2 手动构建已产出 `.app`，包内 HAP 通过
   `hap-sign-tool verify-app`，仅限该产物的 `BUILD_VERIFIED`；`v2.4.0` tag 构建已产出
   HAP/APP，GitHub Release 已发布 HAP + `.app.zip` + 校验文件（发布状态经 GitHub API
-  核实）；OSCA 的 rclone 环境变量问题已修复，`.app` 镜像待重跑；未取得 `DEVICE_VERIFIED`。
+  核实）；真机尝试安装首次发布的 `.app` 失败（显示未签名/不知名开发者），根因是外层
+  `.app` 未签（该失败现象已真机复现）；外层签名修复、v2.4.0 Release/OSCA 附件重新生成
+  与真机复测待完成，未取得修复后的 `DEVICE_VERIFIED`。
 
 ## 2.4.0-rc.3（窗口记忆、本地安装与身份修复）
 

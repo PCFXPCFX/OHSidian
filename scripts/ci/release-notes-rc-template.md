@@ -16,8 +16,8 @@
 
 {{APP_TABLE}}
 
-`.app.zip` 解压后得到一个 `.app`；包内 HAP 使用 Developer ID 证书/Profile 签名，
-外层是本地安装容器，不单独签名。仅支持 HarmonyOS PC / 2in1，首次安装前打开
+`.app.zip` 解压后得到一个 `.app`；`.app` 容器和包内 HAP 都使用 Developer ID 证书/Profile
+签名。仅支持 HarmonyOS PC / 2in1，首次安装前打开
 “允许来自非应用市场的应用”。OSCA 镜像目录中提供解压后的 `.app`。
 
 两种图标功能一致，任选其一。

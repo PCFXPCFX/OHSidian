@@ -227,7 +227,8 @@ APP ID / Profile，生成 release 证书与 release Profile（关联包名
 
 本地安装 APP 使用另一套 `LOCAL_SIGN_*` Secrets：Hvigor 生成未签名 HAP，SDK
 `hap-sign-tool` 在 CI 内用 Developer ID 证书/Profile 签名，再用 SDK 打包工具生成
-`.app` 容器；外层 `.app` 不单独签名，系统验证包内 HAP 的签名。
+`.app` 容器，最后用同一 Developer ID 证书/Profile 对 `.app` 容器本身签名
+（`hap-sign-tool sign-app -inForm zip`）；系统同时验证容器签名和包内 HAP 签名。
 
 ## 4. 校验哈希
 
@@ -383,7 +384,8 @@ WebDAV：OSCA 官方文档以 S3 为主；若控制台"文件网关"另给 WebDA
 4. 成功日志：`mirror: s3 uploaded N file(s) under releases/<tag>/`，正式版 Release 末尾出现
    TIP 区块（分享页 + 提取码 + `v<tag>/` 提示）；预发布只上传，正文不出现 OSCA 链接。
 5. 失败不影响 GitHub Release；修好配置后手动重跑即可（区块幂等替换）。
-   重跑时 OSCA 上**已存在的同名对象会跳过**（write-once；不再用 `--immutable`，因为 S3 的 mtime 是上传时间，
-   必然与本地不一致），所以只补传新增/失败的文件。
+   重跑时 HAP 已存在的同名对象会跳过；`.app` 与校验文件每次覆盖，确保修复后的签名 APP
+   能替换 OSCA 上的旧文件。（write-once；不再用 `--immutable`，因为 S3 的 mtime 是上传时间，
+   必然与本地不一致。）
 6. 本地预演：`MIRROR_DRY_RUN=1 python scripts/ci/mirror-release.py vX.Y.Z`（不联网、不写 Release）。
 7. GitHub 托管机访问国内网关受限时，可把工作流放到自托管 runner 运行。

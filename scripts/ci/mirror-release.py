@@ -173,7 +173,13 @@ def upload_assets(assets, prefix, s3_cfg, dav_cfg, dry_run, s3_acl=""):
             good = True
             for idx, f in enumerate(files, 1):
                 size_mib = f.stat().st_size / 1048576
-                if f.name in existing:
+                # .app and checksum files may be replaced by a repair (e.g. the
+                # first v2.4.0 container was unsigned); always upload them so
+                # OSCA converges on the current signed container. HAPs remain
+                # write-once.
+                if (f.name in existing
+                        and f.name not in {"SHA256SUMS.txt", "MD5SUMS.txt"}
+                        and not f.name.endswith(".app")):
                     print(f"mirror: skip {f.name} (already uploaded)", flush=True)
                     skipped += 1
                     continue
