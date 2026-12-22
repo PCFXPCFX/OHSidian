@@ -31,6 +31,12 @@
 - 证据状态：`STATIC_CONFIRMED` + `UNIT_TESTED` + `BUILD_VERIFIED`（本机 DevEco 编译）；
   本轮不宣称新的 `DEVICE_VERIFIED`。
 
+### 2026-12-22 入口 Ability 名称修复
+
+- **安装/启动显示名**：`electron` 模块的 `EntryAbility_label` 由模板遗留值 `Electron`
+  改为 `OHsidian`（base/en_US/zh_CN 三套资源），安装器与桌面不再显示 `Electron`。
+- 证据状态：`STATIC_CONFIRMED`（源码与资源引用核对）；未在本轮真机复验。
+
 ### 2026-12-21 审计修复
 
 - **窗口记忆化**：窗口越界钳制改为只平移并保留用户尺寸（8 像素内偏差不纠正）；
