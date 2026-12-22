@@ -81,6 +81,17 @@
   后重开均恢复到关闭前的同一 DIP 矩形；连续 3 次冷启动位置与尺寸无漂移）。
   触摸整屏、2in1、外接显示器与切仓场景未真机复测。
 
+### 2026-12-22 本地安装 APP（Developer ID）
+
+- **本地安装 APP 流水线**：新增独立 `build-local-app` workflow，使用 Command Line Tools
+  26.0.1 和 Developer ID 证书/Profile 构建 2in1 本地安装 `.app`。本地安装构建从
+  `web_engine` 清单移除 `SYSTEM_FLOAT_WINDOW`，避免申请与笔记应用场景不匹配的受限 ACL；
+  现有 HAP 发布流程不变。当前产物先上传 workflow artifact，验证通过后再接入每次 Release
+  的同 Release 发布。
+- **应用元数据**：`vendor` 改为 `PCFXPCFX`。
+- 证据状态：`STATIC_CONFIRMED`；GitHub Actions 首次手动构建、Release 挂载与真机侧载验证
+  待完成（尚未取得 `BUILD_VERIFIED` / `DEVICE_VERIFIED`）。
+
 ## 2.4.0-rc.1（Electron 40 基座 + 窗口状态机 + 审计修复）
 
 `versionCode 2040001` · Obsidian 1.15.1 · 渲染补丁 `rev 248` · 内核 `ink rev 63` · pandoc rev 213
