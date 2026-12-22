@@ -5,6 +5,8 @@
 #   - its own Developer ID signing secrets
 #   - its own product (`localinstall`) with packOptions.installerMode=true
 #   - it uploads a workflow artifact and never creates/edits a GitHub Release
+#   - its disposable 2in1 module manifests also drop the restricted
+#     SYSTEM_FLOAT_WINDOW ACL permission; the HAP release keeps it
 #
 # The job is a no-op on tag pushes until vars.LOCAL_APP_ENABLED=true.
 # Configure:
@@ -292,7 +294,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      - name: Prepare 2in1-only module manifests
+      - name: Prepare 2in1-only manifests and drop SYSTEM_FLOAT_WINDOW
         run: node scripts/ci/prepare-local-install.js
 
       - name: Build signed local-install APP variants
