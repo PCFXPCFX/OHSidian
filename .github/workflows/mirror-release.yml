@@ -110,21 +110,24 @@ jobs:
       - name: Install rclone (pinned version + SHA-256)
         shell: bash
         env:
-          RCLONE_VERSION: '1.76.1'
+          # Do not use RCLONE_* here: rclone treats RCLONE_* environment
+          # variables as its own command-line flags (RCLONE_VERSION becomes
+          # --version and fails to parse "1.76.1").
+          PINNED_RCLONE_VERSION: '1.76.1'
           # SHA-256 of rclone-v1.76.1-linux-amd64.zip (GitHub release asset digest).
-          RCLONE_SHA256: '76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31'
+          PINNED_RCLONE_SHA256: '76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31'
         run: |
           set -euo pipefail
           RCLONE_DIR="$RUNNER_TEMP/rclone"
           rm -rf "$RCLONE_DIR"
           mkdir -p "$RCLONE_DIR"
-          ARCHIVE="rclone-v${RCLONE_VERSION}-linux-amd64.zip"
+          ARCHIVE="rclone-v${PINNED_RCLONE_VERSION}-linux-amd64.zip"
           curl -fsSL -o "$RCLONE_DIR/$ARCHIVE" \
-            "https://downloads.rclone.org/v${RCLONE_VERSION}/${ARCHIVE}"
-          echo "${RCLONE_SHA256}  $RCLONE_DIR/$ARCHIVE" | sha256sum -c -
+            "https://downloads.rclone.org/v${PINNED_RCLONE_VERSION}/${ARCHIVE}"
+          echo "${PINNED_RCLONE_SHA256}  $RCLONE_DIR/$ARCHIVE" | sha256sum -c -
           unzip -q "$RCLONE_DIR/$ARCHIVE" -d "$RCLONE_DIR"
           sudo install -m 0755 \
-            "$RCLONE_DIR/rclone-v${RCLONE_VERSION}-linux-amd64/rclone" /usr/local/bin/rclone
+            "$RCLONE_DIR/rclone-v${PINNED_RCLONE_VERSION}-linux-amd64/rclone" /usr/local/bin/rclone
           rclone version | head -1
 
       - name: Download release assets
