@@ -4,11 +4,11 @@
  * - Strips the placeholder signing config (produces an UNSIGNED build target)
  *   unless SIGNING_JSON is set, in which case that JSON is used verbatim as
  *   app.signingConfigs and products[0].signingConfig points at it.
- * - With LOCAL_INSTALL=1, adds a second product `localinstall` for the
- *   Developer ID-signed local-install HAPs. The final installer-format .app
- *   is produced by the SDK app_packing_tool (--mode installer), because the
- *   generic 26.0.1 Hvigor 6.26.22 schema rejects packOptions.installerMode.
- *   LOCAL_SIGNING_JSON is mandatory in that mode.
+ * - With LOCAL_INSTALL=1, adds a second unsigned product `localinstall` for
+ *   the local-install HAPs. The workflow signs those HAPs with the SDK
+ *   hap-sign-tool and packages the installer-format .app with the SDK
+ *   app_packing_tool (--mode installer). LOCAL_SIGNING_JSON is not used in
+ *   this mode.
  * - Pins the device-validated SDK combination (compatible 6.0.2(22),
  *   target 6.1.1(24)); override via COMPATIBLE_SDK / TARGET_SDK env if ever
  *   needed. Keep compatibleSdkVersion <= 23: DevEco cloud testing rejects
@@ -41,15 +41,8 @@ cfg.app.products[0].compatibleSdkVersion =
 cfg.app.products[0].targetSdkVersion = process.env.TARGET_SDK || '6.1.1(24)';
 
 if (process.env.LOCAL_INSTALL === '1') {
-  if (!process.env.LOCAL_SIGNING_JSON) {
-    throw new Error('LOCAL_SIGNING_JSON is required when LOCAL_INSTALL=1 ' +
-      '(local-install HAPs must be signed)');
-  }
-  const localSigning = JSON.parse(process.env.LOCAL_SIGNING_JSON);
-  cfg.app.signingConfigs.push(localSigning);
   const localProduct = JSON.parse(JSON.stringify(cfg.app.products[0]));
   localProduct.name = 'localinstall';
-  localProduct.signingConfig = localSigning.name;
   cfg.app.products.push(localProduct);
   // The entry module has an explicit target whose applyToProducts lists only
   // `default`; include the new product so the HAP build can resolve the entry.
@@ -69,7 +62,7 @@ if (process.argv.includes('--check')) {
   const electron = (cfg.modules || []).find((moduleCfg) => moduleCfg.name === 'electron');
   console.log(
     'build-profile check: products=' + cfg.app.products.map((product) => product.name).join(',') +
-    (local ? ', localinstall signing=' + (local.signingConfig || 'none') : '') +
+    (local ? ', localinstall unsigned' : '') +
     ', applyToProducts=' +
     ((electron && electron.targets && electron.targets[0] &&
       electron.targets[0].applyToProducts) || []).join(',')
@@ -81,6 +74,6 @@ fs.writeFileSync('build-profile.json5', JSON.stringify(cfg, null, 2));
 console.log(
   'build-profile.json5 generated:',
   'signing=' + (process.env.SIGNING_JSON ? 'ci' : 'unsigned') +
-  (process.env.LOCAL_INSTALL === '1' ? ', localinstall=signed' : '') +
+  (process.env.LOCAL_INSTALL === '1' ? ', localinstall=unsigned' : '') +
   ', target=' + cfg.app.products[0].targetSdkVersion
 );

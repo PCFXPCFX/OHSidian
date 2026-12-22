@@ -84,10 +84,10 @@
 ### 2026-12-22 本地安装 APP（Developer ID）
 
 - **本地安装 APP 流水线**：新增独立 `build-local-app` workflow，使用 Command Line Tools
-  26.0.1 构建 Developer ID 签名 HAP，再通过 SDK 打包工具的 installer 模式生成 2in1 本地
-  安装 `.app`。本地安装构建从 `web_engine` 清单移除 `SYSTEM_FLOAT_WINDOW`，避免申请与
-  笔记应用场景不匹配的受限 ACL；现有 HAP 发布流程不变。当前产物先上传 workflow artifact，
-  验证通过后再接入每次 Release 的同 Release 发布。
+  26.0.1 构建 HAP，再用 SDK 的 `hap-sign-tool` 以 Developer ID 证书/Profile 签名，最后由
+  SDK 打包工具的 installer 模式生成 2in1 本地安装 `.app`。本地安装构建从 `web_engine`
+  清单移除 `SYSTEM_FLOAT_WINDOW`，避免申请与笔记应用场景不匹配的受限 ACL；现有 HAP 发布
+  流程不变。当前产物先上传 workflow artifact，验证通过后再接入每次 Release 的同 Release 发布。
 - **应用元数据**：`vendor` 改为 `PCFXPCFX`。
 - 证据状态：`STATIC_CONFIRMED`；GitHub Actions 首次手动构建、Release 挂载与真机侧载验证
   待完成（尚未取得 `BUILD_VERIFIED` / `DEVICE_VERIFIED`）。
