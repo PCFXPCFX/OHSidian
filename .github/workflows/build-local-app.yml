@@ -211,7 +211,9 @@ jobs:
             *.tar.gz|*.tgz) tar -xzf "$DOWNLOAD" -C "$RUNNER_TEMP/ctl-local" ;;
             *.zip) unzip -q "$DOWNLOAD" -d "$RUNNER_TEMP/ctl-local" ;;
           esac
-          SDK_DIR="$(find "$RUNNER_TEMP/ctl-local" -type d -name sdk -not -empty | head -1)"
+          # The archive contains a nested hvigor-ohos-plugin/src/external/sdk;
+          # only the top-level command-line-tools/sdk is the real SDK.
+          SDK_DIR="$(find "$RUNNER_TEMP/ctl-local" -maxdepth 3 -type d -name sdk -not -empty | head -1)"
           if [ -z "$SDK_DIR" ]; then
             echo "::error::SDK directory not found under $RUNNER_TEMP/ctl-local"
             exit 1
