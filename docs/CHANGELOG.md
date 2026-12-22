@@ -14,6 +14,8 @@
 
 - `versionName` 2.4.0-rc.2 → 2.4.0-rc.3，`versionCode` 2040002 → 2040003；
   内核补丁号 `ink rev 63 → 64`，渲染补丁 `rev 250` 不变。
+- 证据状态：`STATIC_CONFIRMED`（版本/文档/门禁对齐）+ `BUILD_VERIFIED`（本机 release HAP，
+  Obsidian 图标；本地 signed 为 DevEco debug profile）；未新增 `DEVICE_VERIFIED`。
 
 ### 2026-12-22 入口 Ability 名称修复
 
