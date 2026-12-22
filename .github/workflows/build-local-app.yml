@@ -3,7 +3,10 @@
 # This workflow is intentionally independent from build-release.yml:
 #   - its own Command Line Tools 26.0.1 variables
 #   - its own Developer ID signing secrets
-#   - its own product (`localinstall`) with packOptions.installerMode=true
+#   - its own signed product (`localinstall`) for the Developer ID HAPs
+#   - it builds signed HAPs with Hvigor 6.26.22, then packages them with the
+#     SDK app_packing_tool in installer mode (the generic 26.0.1 Hvigor rejects
+#     the installerMode build-profile field)
 #   - it uploads a workflow artifact and never creates/edits a GitHub Release
 #   - its disposable 2in1 module manifests also drop the restricted
 #     SYSTEM_FLOAT_WINDOW ACL permission; the HAP release keeps it
@@ -231,8 +234,18 @@ jobs:
             chmod +x "$OHPM_PATH" 2>/dev/null || true
             echo "$(dirname "$OHPM_PATH")" >> "$GITHUB_PATH"
           fi
+          PACKING_TOOL_JAR="$(find "$SDK_DIR" -type f -path '*/openharmony/toolchains/lib/app_packing_tool.jar' | head -1)"
+          if [ -z "$PACKING_TOOL_JAR" ]; then
+            PACKING_TOOL_JAR="$(find "$SDK_DIR" -type f -name app_packing_tool.jar | head -1)"
+          fi
+          if [ -z "$PACKING_TOOL_JAR" ] || [ ! -f "$PACKING_TOOL_JAR" ]; then
+            echo "::error::app_packing_tool.jar not found under $SDK_DIR"
+            exit 1
+          fi
+          echo "PACKING_TOOL_JAR=$PACKING_TOOL_JAR" >> "$GITHUB_ENV"
+          echo "packing tool: $PACKING_TOOL_JAR"
 
-      - name: Optional signing for local install APP (Developer ID required)
+      - name: Prepare Developer ID signing for local-install HAPs
         env:
           LOCAL_SIGN_STORE_P12: ${{ secrets.LOCAL_SIGN_STORE_P12 }}
           LOCAL_SIGN_CERT_CER: ${{ secrets.LOCAL_SIGN_CERT_CER }}
@@ -244,7 +257,7 @@ jobs:
           if [ -z "$LOCAL_SIGN_STORE_P12" ] || [ -z "$LOCAL_SIGN_CERT_CER" ] || \
              [ -z "$LOCAL_SIGN_PROFILE_P7B" ] || [ -z "$LOCAL_SIGN_KEY_ALIAS" ] || \
              [ -z "$LOCAL_SIGN_STORE_PASSWORD" ] || [ -z "$LOCAL_SIGN_KEY_PASSWORD" ]; then
-            echo "::error::Developer ID signing secrets LOCAL_SIGN_* are required for installerMode"
+            echo "::error::Developer ID signing secrets LOCAL_SIGN_* are required for the signed local-install HAPs"
             exit 1
           fi
           mkdir -p .ci-local-sign
@@ -297,7 +310,7 @@ jobs:
       - name: Prepare 2in1-only manifests and drop SYSTEM_FLOAT_WINDOW
         run: node scripts/ci/prepare-local-install.js
 
-      - name: Build signed local-install APP variants
+      - name: Build signed local-install HAPs and package installer APP variants
         env:
           VERSION: ${{ steps.version.outputs.version }}
           BUILD_MODE: ${{ inputs.build_mode || 'release' }}
@@ -305,22 +318,41 @@ jobs:
           set -euxo pipefail
           command -v hvigorw
           hvigorw --version
+          test -f "$PACKING_TOOL_JAR"
           mkdir -p dist
           for ICON in ohsidian obsidian; do
             SRC="icons/${ICON}.png"
             test -f "$SRC"
             cp "$SRC" AppScope/resources/base/media/app_icon.png
             cp "$SRC" AppScope/resources/base/media/startIcon.png
-            hvigorw --mode project -p product=localinstall -p buildMode="$BUILD_MODE" assembleApp --no-daemon
-            APPS="$(find build electron/build -type f -name '*.app' -print 2>/dev/null || true)"
-            if [ -z "$APPS" ]; then
-              echo "::error::No .app produced for icon '$ICON'"
+
+            hvigorw --mode module -p product=localinstall -p buildMode="$BUILD_MODE" assembleHap --no-daemon
+
+            HAPS="$(find electron/build -type f -name '*-signed.hap' -print | sort)"
+            if [ -z "$HAPS" ]; then
+              echo "::error::No signed HAP produced for icon '$ICON'"
               exit 1
             fi
-            while IFS= read -r APP; do
-              test -s "$APP"
-              cp "$APP" "dist/OHSidian-v${VERSION}-${ICON}-icon-local-install.app"
-            done <<< "$APPS"
+
+            rm -rf payload
+            mkdir -p payload/ohsidian
+            expected="$(sha256sum "$SRC" | awk '{print $1}')"
+            while IFS= read -r HAP; do
+              test -s "$HAP"
+              actual="$(unzip -p "$HAP" resources/base/media/startIcon.png | sha256sum | awk '{print $1}')"
+              if [ "$actual" != "$expected" ]; then
+                echo "::error::HAP startIcon does not match icons/${ICON}.png in $HAP"
+                exit 1
+              fi
+              cp "$HAP" payload/ohsidian/
+            done <<< "$HAPS"
+
+            APP="dist/OHSidian-v${VERSION}-${ICON}-icon-local-install.app"
+            java -jar "$PACKING_TOOL_JAR" --mode installer \
+              --contents payload --out-path "$APP" --force true
+            test -s "$APP"
+            unzip -l "$APP" | grep 'manifest.json' >/dev/null
+            unzip -l "$APP" | grep 'Contents/ohsidian/' >/dev/null
           done
           for ICON in ohsidian obsidian; do
             if [ -f "docs/images/icon-${ICON}.png" ]; then
