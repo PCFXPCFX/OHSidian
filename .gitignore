@@ -67,6 +67,10 @@ web_engine/build/
 build-profile.json5
 !account_quick_login/build-profile.json5
 
+# CI signing material (decoded certificates/keystores are never committed)
+.ci-sign/
+.ci-local-sign/
+
 # Obsidian ASAR archive (large binary, distribution-restricted)
 *.asar
 !web_engine/src/main/resources/resfile/resources/app/obsidian.asar

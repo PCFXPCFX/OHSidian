@@ -1,0 +1,339 @@
+# Builds the signed HarmonyOS local-install APP package (PC/2in1).
+#
+# This workflow is intentionally independent from build-release.yml:
+#   - its own Command Line Tools 26.0.1 variables
+#   - its own Developer ID signing secrets
+#   - its own product (`localinstall`) with packOptions.installerMode=true
+#   - it uploads a workflow artifact and never creates/edits a GitHub Release
+#
+# The job is a no-op on tag pushes until vars.LOCAL_APP_ENABLED=true.
+# Configure:
+#   Variables: LOCAL_HARMONYOS_CLI_URL, LOCAL_HARMONYOS_CLI_SHA256,
+#              LOCAL_APP_ENABLED
+#   Secrets:   LOCAL_SIGN_STORE_P12, LOCAL_SIGN_CERT_CER, LOCAL_SIGN_PROFILE_P7B,
+#              LOCAL_SIGN_KEY_ALIAS, LOCAL_SIGN_STORE_PASSWORD,
+#              LOCAL_SIGN_KEY_PASSWORD
+name: build-local-app
+
+on:
+  workflow_dispatch:
+    inputs:
+      cli_tools_url:
+        description: 'HarmonyOS Command Line Tools 26.0.1 Linux x64 archive URL (optional override)'
+        required: false
+        default: ''
+      compatible_sdk:
+        description: 'compatibleSdkVersion (default = API 22)'
+        required: false
+        default: '6.0.2(22)'
+      target_sdk:
+        description: 'targetSdkVersion'
+        required: false
+        default: '6.1.1(24)'
+      build_mode:
+        description: 'buildMode'
+        required: false
+        default: 'release'
+        type: choice
+        options:
+          - release
+          - debug
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build-local-app:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || vars.LOCAL_APP_ENABLED == 'true'
+    steps:
+      - name: Checkout (with LFS for native libs)
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          lfs: true
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '20'
+
+      - name: Read pinned Obsidian version
+        id: obsidian
+        run: echo "version=$(node -p "require('./web_engine/src/main/resources/resfile/resources/app/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache official Obsidian asar download
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: scripts/.tmp-update
+          key: obsidian-asar-${{ steps.obsidian.outputs.version }}-${{ hashFiles('scripts/obsidian-artifacts.json', 'scripts/cert-obsidian.pem') }}
+
+      - name: Verify pinned cert hash
+        env:
+          CERT_SHA256: 'f38d398e140113c116da69753eace2824774b5524b76e8aad09513fd3c583b8a'
+        run: echo "$CERT_SHA256  scripts/cert-obsidian.pem" | sha256sum -c -
+
+      - name: Install scripts dependencies
+        run: npm ci --prefix scripts
+
+      - name: Verify docs links and version drift
+        run: |
+          node scripts/check-docs.cjs
+          node scripts/check-version-drift.cjs
+
+      - name: Verify workflow shell inputs
+        run: node scripts/verify-workflows.cjs
+
+      - name: Verify file-safety behaviour
+        run: node scripts/verify-safety.cjs
+
+      - name: Verify window state-machine decisions
+        run: node scripts/verify-window-machine.cjs
+
+      - name: Verify renderer mode-file state split
+        run: node scripts/verify-mode-file.cjs
+
+      - name: Verify native engine libraries
+        run: node scripts/verify-native-libs.cjs
+
+      - name: Cache pandoc-wasm downloads
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: scripts/.cache/pandoc-wasm
+          key: pandoc-wasm-${{ hashFiles('scripts/pandoc-wasm.lock.json') }}
+
+      - name: Build bundled pandoc
+        run: node scripts/build-pandoc-wasm.mjs
+
+      - name: Verify bundled pandoc
+        run: node scripts/verify-pandoc-wasm.cjs
+
+      - name: Fetch, verify and patch obsidian.asar
+        env:
+          OBSIDIAN_VERSION: ${{ steps.obsidian.outputs.version }}
+        run: node scripts/update-obsidian.mjs "$OBSIDIAN_VERSION" --repatch
+
+      - name: Verify patched asar
+        run: node scripts/verify-asar.cjs
+
+      - name: Record asar content fingerprints
+        run: node scripts/asar-fingerprint.cjs
+
+      - name: Verify release has no device-agent probe
+        run: node scripts/verify-release.cjs
+
+      - name: Resolve and validate 26.0.1 command-line-tools URL
+        id: cli
+        env:
+          CLI_TOOLS_URL_INPUT: ${{ inputs.cli_tools_url }}
+          CLI_TOOLS_URL_CONFIG: ${{ vars.LOCAL_HARMONYOS_CLI_URL }}
+        run: |
+          set -euo pipefail
+          URL="${CLI_TOOLS_URL_INPUT:-${CLI_TOOLS_URL_CONFIG:-}}"
+          if [ -z "$URL" ]; then
+            echo "::error::No LOCAL_HARMONYOS_CLI_URL configured (repository variable or workflow_dispatch input)."
+            exit 1
+          fi
+          case "$URL" in
+            *$'\n'*|*$'\r'*|*' '*|*$'\t'*|*"'"*|*'"'*|*'`'*|*\\*)
+              echo "::error::LOCAL_HARMONYOS_CLI_URL contains forbidden whitespace/quote/backslash characters"
+              exit 1
+              ;;
+            https://*) ;;
+            *)
+              echo "::error::LOCAL_HARMONYOS_CLI_URL must be an HTTPS URL"
+              exit 1
+              ;;
+          esac
+          URL_PATH="${URL%%\?*}"
+          case "$URL_PATH" in
+            *.tar.gz|*.tgz|*.zip) ;;
+            *)
+              echo "::error::LOCAL_HARMONYOS_CLI_URL must point to a .zip/.tar.gz/.tgz archive"
+              exit 1
+              ;;
+          esac
+          HOST="${URL#https://}"
+          HOST="${HOST%%/*}"
+          HOST="${HOST%%:*}"
+          case "$HOST" in
+            *@*)
+              echo "::error::LOCAL_HARMONYOS_CLI_URL must not contain userinfo"
+              exit 1
+              ;;
+            developer.huawei.com|*.huawei.com|*.dbankcdn.cn|*.dbankcdn.com|*.dbankcloud.cn|*.dbankcloud.com) ;;
+            *)
+              echo "::error::LOCAL_HARMONYOS_CLI_URL host is not an allowed Huawei/dbank domain: $HOST"
+              exit 1
+              ;;
+          esac
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+
+      - name: Install HarmonyOS command-line-tools 26.0.1
+        env:
+          CLI_URL: ${{ steps.cli.outputs.url }}
+          CLI_SHA256: ${{ vars.LOCAL_HARMONYOS_CLI_SHA256 }}
+        run: |
+          set -euxo pipefail
+          if [ -z "$CLI_SHA256" ]; then
+            echo "::error::LOCAL_HARMONYOS_CLI_SHA256 is required"
+            exit 1
+          fi
+          if ! printf '%s' "$CLI_SHA256" | grep -Eq '^[0-9A-Fa-f]{64}$'; then
+            echo "::error::LOCAL_HARMONYOS_CLI_SHA256 must be a 64-character hexadecimal digest"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/ctl-local"
+          URL_FULL="$CLI_URL"
+          URL_PATH="${URL_FULL%%\?*}"
+          case "$URL_PATH" in
+            *.tar.gz|*.tgz) ;;
+            *.zip) ;;
+            *) echo "::error::unsupported archive suffix"; exit 1 ;;
+          esac
+          DOWNLOAD="$RUNNER_TEMP/ctl-local/archive"
+          curl -fsSL "$URL_FULL" -o "$DOWNLOAD"
+          printf '%s  %s\n' "$CLI_SHA256" "$DOWNLOAD" | sha256sum -c -
+          case "$URL_PATH" in
+            *.tar.gz|*.tgz) tar -xzf "$DOWNLOAD" -C "$RUNNER_TEMP/ctl-local" ;;
+            *.zip) unzip -q "$DOWNLOAD" -d "$RUNNER_TEMP/ctl-local" ;;
+          esac
+          SDK_DIR="$(find "$RUNNER_TEMP/ctl-local" -type d -name sdk -not -empty | head -1)"
+          if [ -z "$SDK_DIR" ]; then
+            echo "::error::SDK directory not found under $RUNNER_TEMP/ctl-local"
+            exit 1
+          fi
+          echo "DEVECO_SDK_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          CTL_ROOT="$(dirname "$SDK_DIR")"
+          HVIGORW_PATH="$CTL_ROOT/bin/hvigorw"
+          if [ ! -e "$HVIGORW_PATH" ]; then
+            HVIGORW_PATH="$(find "$CTL_ROOT" -maxdepth 3 \( -type f -o -type l \) -name hvigorw | head -1)"
+          fi
+          if [ -z "$HVIGORW_PATH" ] || [ ! -e "$HVIGORW_PATH" ]; then
+            echo "::error::hvigorw not found under $CTL_ROOT"
+            exit 1
+          fi
+          chmod +x "$HVIGORW_PATH" 2>/dev/null || true
+          "$HVIGORW_PATH" --version
+          echo "$(dirname "$HVIGORW_PATH")" >> "$GITHUB_PATH"
+          OHPM_PATH="$(find "$CTL_ROOT" -maxdepth 4 \( -type f -o -type l \) -name ohpm | head -1)"
+          if [ -n "$OHPM_PATH" ]; then
+            chmod +x "$OHPM_PATH" 2>/dev/null || true
+            echo "$(dirname "$OHPM_PATH")" >> "$GITHUB_PATH"
+          fi
+
+      - name: Optional signing for local install APP (Developer ID required)
+        env:
+          LOCAL_SIGN_STORE_P12: ${{ secrets.LOCAL_SIGN_STORE_P12 }}
+          LOCAL_SIGN_CERT_CER: ${{ secrets.LOCAL_SIGN_CERT_CER }}
+          LOCAL_SIGN_PROFILE_P7B: ${{ secrets.LOCAL_SIGN_PROFILE_P7B }}
+          LOCAL_SIGN_KEY_ALIAS: ${{ secrets.LOCAL_SIGN_KEY_ALIAS }}
+          LOCAL_SIGN_STORE_PASSWORD: ${{ secrets.LOCAL_SIGN_STORE_PASSWORD }}
+          LOCAL_SIGN_KEY_PASSWORD: ${{ secrets.LOCAL_SIGN_KEY_PASSWORD }}
+        run: |
+          if [ -z "$LOCAL_SIGN_STORE_P12" ] || [ -z "$LOCAL_SIGN_CERT_CER" ] || \
+             [ -z "$LOCAL_SIGN_PROFILE_P7B" ] || [ -z "$LOCAL_SIGN_KEY_ALIAS" ] || \
+             [ -z "$LOCAL_SIGN_STORE_PASSWORD" ] || [ -z "$LOCAL_SIGN_KEY_PASSWORD" ]; then
+            echo "::error::Developer ID signing secrets LOCAL_SIGN_* are required for installerMode"
+            exit 1
+          fi
+          mkdir -p .ci-local-sign
+          echo "$LOCAL_SIGN_STORE_P12" | base64 -d > .ci-local-sign/keystore.p12
+          echo "$LOCAL_SIGN_CERT_CER" | base64 -d > .ci-local-sign/developer-id.cer
+          echo "$LOCAL_SIGN_PROFILE_P7B" | base64 -d > .ci-local-sign/developer-id.p7b
+          LOCAL_SIGNING_JSON="$(node -e '
+            const name = "local";
+            console.log(JSON.stringify({
+              name,
+              type: "HarmonyOS",
+              material: {
+                certpath: ".ci-local-sign/developer-id.cer",
+                keyAlias: process.env.LOCAL_SIGN_KEY_ALIAS,
+                keyPassword: process.env.LOCAL_SIGN_KEY_PASSWORD,
+                profile: ".ci-local-sign/developer-id.p7b",
+                signAlg: "SHA256withECDSA",
+                storeFile: ".ci-local-sign/keystore.p12",
+                storePassword: process.env.LOCAL_SIGN_STORE_PASSWORD,
+              },
+            }));
+          ')"
+          echo "LOCAL_SIGNING_JSON=$LOCAL_SIGNING_JSON" >> "$GITHUB_ENV"
+          echo "local install signing configuration prepared"
+
+      - name: Generate local-install build-profile
+        env:
+          COMPATIBLE_SDK: ${{ inputs.compatible_sdk || '6.0.2(22)' }}
+          TARGET_SDK: ${{ inputs.target_sdk || '6.1.1(24)' }}
+          LOCAL_INSTALL: '1'
+        run: |
+          # LOCAL_SIGNING_JSON is exported to GITHUB_ENV by the previous step.
+          node scripts/ci/gen-build-profile.js
+
+      - name: Install ohpm dependencies
+        run: ohpm install --all
+
+      - name: Self-test release version rules
+        run: node scripts/ci/release-version.cjs --self-test
+
+      - name: Resolve and validate release version
+        id: version
+        run: node scripts/ci/release-version.cjs --github-output "$GITHUB_OUTPUT"
+
+      - name: Export release version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Prepare 2in1-only module manifests
+        run: node scripts/ci/prepare-local-install.js
+
+      - name: Build signed local-install APP variants
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD_MODE: ${{ inputs.build_mode || 'release' }}
+        run: |
+          set -euxo pipefail
+          command -v hvigorw
+          hvigorw --version
+          mkdir -p dist
+          for ICON in ohsidian obsidian; do
+            SRC="icons/${ICON}.png"
+            test -f "$SRC"
+            cp "$SRC" AppScope/resources/base/media/app_icon.png
+            cp "$SRC" AppScope/resources/base/media/startIcon.png
+            hvigorw --mode project -p product=localinstall -p buildMode="$BUILD_MODE" assembleApp --no-daemon
+            APPS="$(find build electron/build -type f -name '*.app' -print 2>/dev/null || true)"
+            if [ -z "$APPS" ]; then
+              echo "::error::No .app produced for icon '$ICON'"
+              exit 1
+            fi
+            while IFS= read -r APP; do
+              test -s "$APP"
+              cp "$APP" "dist/OHSidian-v${VERSION}-${ICON}-icon-local-install.app"
+            done <<< "$APPS"
+          done
+          for ICON in ohsidian obsidian; do
+            if [ -f "docs/images/icon-${ICON}.png" ]; then
+              cp "docs/images/icon-${ICON}.png" "dist/icon-${ICON}.png"
+            fi
+          done
+          cd dist
+          sha256sum *.app > SHA256SUMS.txt
+          ls -la
+
+      - name: Upload local-install workflow artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ohsidian-v${{ env.APP_VERSION }}-local-app
+          path: |
+            dist/*.app
+            dist/SHA256SUMS.txt
+            dist/icon-*.png
