@@ -22,8 +22,8 @@
 - 证据状态：`STATIC_CONFIRMED`（版本号、Release 集成、`.app.zip`/OSCA 方案与门禁）；
   本地安装 APP 流水线在 rc.2 手动构建已产出 `.app`，包内 HAP 通过
   `hap-sign-tool verify-app`，仅限该产物的 `BUILD_VERIFIED`；`v2.4.0` tag 构建已产出
-  HAP/APP，但 GitHub Release 以 `.app` 上传时被扩展名校验拒绝，一次性修复流程待执行，
-  未取得 `DEVICE_VERIFIED`。
+  HAP/APP，GitHub Release 已发布 HAP + `.app.zip` + 校验文件（发布状态经 GitHub API
+  核实）；OSCA 的 rclone 环境变量问题已修复，`.app` 镜像待重跑；未取得 `DEVICE_VERIFIED`。
 
 ## 2.4.0-rc.3（窗口记忆、本地安装与身份修复）
 
