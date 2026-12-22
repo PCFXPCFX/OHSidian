@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.mikannqaq.obsidian",
     "vendor": "PCFXPCFX",
-    "versionCode": 2040003,
-    "versionName": "2.4.0-rc.3",
+    "versionCode": 2040099,
+    "versionName": "2.4.0",
     "icon": "$media:app_icon",
     "label": "$string:app_name",
     "configuration": "$profile:configuration",

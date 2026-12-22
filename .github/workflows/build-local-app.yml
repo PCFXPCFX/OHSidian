@@ -1,21 +1,23 @@
 # Builds the signed HarmonyOS local-install APP package (PC/2in1).
 #
-# This workflow is intentionally independent from build-release.yml:
+# Reusable from build-release.yml for tag releases and runnable by hand for
+# validation. It keeps its own:
 #   - its own Command Line Tools 26.0.1 variables
 #   - its own Developer ID signing secrets
-#   - its own signed product (`localinstall`) for the Developer ID HAPs
+#   - its own unsigned product (`localinstall`); the HAPs are signed afterwards
 #   - it builds unsigned HAPs with Hvigor 6.26.22, signs them with the SDK
 #     hap-sign-tool (Developer ID), then packages them with app_packing_tool
 #     in installer mode (Hvigor's plaintext password fields are not accepted
 #     by the generic 26.0.1 signing schema)
-#   - it uploads a workflow artifact and never creates/edits a GitHub Release
+#   - it uploads a workflow artifact; build-release.yml consumes that artifact
+#     and creates/edits the GitHub Release
 #   - its disposable 2in1 module manifests also drop the restricted
 #     SYSTEM_FLOAT_WINDOW ACL permission; the HAP release keeps it
 #
-# The job is a no-op on tag pushes until vars.LOCAL_APP_ENABLED=true.
+# Manual runs upload only the workflow artifact; tag releases are invoked by
+# build-release.yml so the HAP and signed APP land in the same Release.
 # Configure:
-#   Variables: LOCAL_HARMONYOS_CLI_URL, LOCAL_HARMONYOS_CLI_SHA256,
-#              LOCAL_APP_ENABLED
+#   Variables: LOCAL_HARMONYOS_CLI_URL, LOCAL_HARMONYOS_CLI_SHA256
 #   Secrets:   LOCAL_SIGN_STORE_P12, LOCAL_SIGN_CERT_CER, LOCAL_SIGN_PROFILE_P7B,
 #              LOCAL_SIGN_KEY_ALIAS, LOCAL_SIGN_STORE_PASSWORD,
 #              LOCAL_SIGN_KEY_PASSWORD
@@ -44,9 +46,41 @@ on:
         options:
           - release
           - debug
-  push:
-    tags:
-      - 'v*'
+  workflow_call:
+    inputs:
+      cli_tools_url:
+        description: 'HarmonyOS Command Line Tools 26.0.1 Linux x64 archive URL (optional override)'
+        required: false
+        type: string
+        default: ''
+      compatible_sdk:
+        description: 'compatibleSdkVersion (default = API 22)'
+        required: false
+        type: string
+        default: '6.0.2(22)'
+      target_sdk:
+        description: 'targetSdkVersion'
+        required: false
+        type: string
+        default: '6.1.1(24)'
+      build_mode:
+        description: 'buildMode (release or debug)'
+        required: false
+        type: string
+        default: 'release'
+    secrets:
+      LOCAL_SIGN_STORE_P12:
+        required: true
+      LOCAL_SIGN_CERT_CER:
+        required: true
+      LOCAL_SIGN_PROFILE_P7B:
+        required: true
+      LOCAL_SIGN_KEY_ALIAS:
+        required: true
+      LOCAL_SIGN_STORE_PASSWORD:
+        required: true
+      LOCAL_SIGN_KEY_PASSWORD:
+        required: true
 
 permissions:
   contents: read
@@ -54,7 +88,6 @@ permissions:
 jobs:
   build-local-app:
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' || vars.LOCAL_APP_ENABLED == 'true'
     steps:
       - name: Checkout (with LFS for native libs)
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

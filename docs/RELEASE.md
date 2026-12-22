@@ -1,6 +1,6 @@
 # 发布流程：构建、门禁、签名与 Release
 
-> 适用版本：**v2.4.0-rc.3（窗口记忆、本地安装与身份修复）**。发布前按第 1 节逐项打勾；构建细节与
+> 适用版本：**v2.4.0（正式版）**。发布前按第 1 节逐项打勾；构建细节与
 > CI 实现见第 2–5 节。安装包体积分析已归档到 [archive/HAP-SIZE](archive/HAP-SIZE.md)。
 >
 > 预发布（RC）流程见 [PRE-RELEASE](pre-release/README.md)。
@@ -139,9 +139,14 @@ agent 探针只通过 `node scripts/build-agent.mjs` 临时注入，产物在
    HAP），并校验 HAP 内 `startIcon` 与图标源文件一致；
 9. 合并两种图标的产物（HAP、`SHA256SUMS.txt`、`MD5SUMS.txt` 与图标预览）上传为 workflow
     artifact；
-10. tag 推送时创建 GitHub Release（RC tag 为 pre-release）；手动触发时保留 workflow artifact。
+10. tag 推送时并行调用 `build-local-app.yml` 生成 Developer ID 本地安装 APP；`release` job
+    同时依赖 HAP 与 APP 构建，任一失败都不会创建 Release；
+11. `release` job 合并 HAP/APP 产物，统一生成校验文件并创建 GitHub Release
+    （RC tag 为 pre-release）；手动触发时保留 HAP workflow artifact，APP 由手动运行
+    `build-local-app` 验证。
 
-工具链只在单个构建作业中下载并解压一次，两种图标顺序构建。
+HAP 作业内工具链只下载并解压一次，两种图标顺序构建；APP 作业由 `build-local-app.yml`
+使用自己的 `LOCAL_HARMONYOS_*` 变量独立构建。
 
 ### 2.1 必须配置一次的变量
 
@@ -170,6 +175,20 @@ agent 探针只通过 `node scripts/build-agent.mjs` 临时注入，产物在
 
 `targetSdkVersion` 只声明行为语义，可以保留 24。工作流输入与 `gen-build-profile.js`
 的默认值都是 22；如果手动改成 24，HAP 将无法安装到 HarmonyOS 6.0.2 设备上。
+
+### 2.3 本地安装 APP 所需配置
+
+tag 发布时 `build-release.yml` 会调用 `build-local-app.yml` 生成 Developer ID 本地安装
+`.app`，因此还必须配置：
+
+- Variables：`LOCAL_HARMONYOS_CLI_URL`、`LOCAL_HARMONYOS_CLI_SHA256`（Linux x64
+  Command Line Tools 26.0.1 的下载直链和 SHA-256）；
+- Secrets：`LOCAL_SIGN_STORE_P12`、`LOCAL_SIGN_CERT_CER`、`LOCAL_SIGN_PROFILE_P7B`、
+  `LOCAL_SIGN_KEY_ALIAS`、`LOCAL_SIGN_STORE_PASSWORD`、`LOCAL_SIGN_KEY_PASSWORD`。
+
+这组 `LOCAL_SIGN_*` 是 Developer ID 证书 / Profile 与对应口令，和 HAP 使用的
+`SIGN_*` 分开。APP 构建失败会阻塞 Release；`LOCAL_APP_ENABLED` 已不再使用，tag 发布
+不需要再单独打开开关。
 
 ## 3. 签名（决定别人能不能直接安装）
 
@@ -202,13 +221,19 @@ APP ID / Profile，生成 release 证书与 release Profile（关联包名
 `com.mikannqaq.obsidian`）。未配置 Secrets 时 CI 产出 **unsigned HAP** 并在日志说明；
 此时需要引导用户走方案 B/C。
 
+本地安装 APP 使用另一套 `LOCAL_SIGN_*` Secrets：Hvigor 生成未签名 HAP，SDK
+`hap-sign-tool` 在 CI 内用 Developer ID 证书/Profile 签名，再用 SDK 打包工具生成
+`.app` 容器；外层 `.app` 不单独签名，系统验证包内 HAP 的签名。
+
 ## 4. 校验哈希
 
-Release 附件的 `SHA256SUMS.txt` / `MD5SUMS.txt` 与 HAP 同时生成。产物命名：
+Release 附件的 `SHA256SUMS.txt` / `MD5SUMS.txt` 覆盖 HAP 与本地安装 APP。产物命名：
 
 ```text
 OHSidian-v<版本>-<图标>-icon-<signed|unsigned>.hap
-# 例：OHSidian-v2.4.0-rc.3-obsidian-icon-unsigned.hap
+OHSidian-v<版本>-<图标>-icon-local-install.app
+# 例：OHSidian-v2.4.0-obsidian-icon-unsigned.hap
+# 例：OHSidian-v2.4.0-obsidian-icon-local-install.app
 ```
 
 图标段 `ohsidian` / `obsidian` 对应两种桌面图标变体。校验：
@@ -221,8 +246,9 @@ md5sum -c MD5SUMS.txt
 
 ```powershell
 # Windows PowerShell
-Get-FileHash .\OHSidian-v2.4.0-rc.3-*-icon-unsigned.hap -Algorithm SHA256
-Get-FileHash .\OHSidian-v2.4.0-rc.3-*-icon-unsigned.hap -Algorithm MD5
+Get-FileHash .\OHSidian-v2.4.0-*-icon-unsigned.hap -Algorithm SHA256
+Get-FileHash .\OHSidian-v2.4.0-*-icon-unsigned.hap -Algorithm MD5
+Get-FileHash .\OHSidian-v2.4.0-*-icon-local-install.app -Algorithm SHA256
 ```
 
 ## 5. 发布操作顺序
@@ -232,18 +258,20 @@ Get-FileHash .\OHSidian-v2.4.0-rc.3-*-icon-unsigned.hap -Algorithm MD5
 3. 打 tag 并推送：
 
    ```bash
-   git tag -a v2.4.0-rc.3 -m "OHSidian 2.4.0-rc.3（窗口记忆、本地安装与身份修复）"
-   git push origin v2.4.0-rc.3
+   git tag -a v2.4.0 -m "OHSidian 2.4.0（正式版）"
+   git push origin v2.4.0
    ```
 
    **tag 决定版本**：CI 解析 tag 并校验 `app.json5` 的 `versionName`/`versionCode` 与规则
    一致，不一致直接失败；无 tag 手动构建使用 `app.json5` 的值。
-4. Actions 构建完成后检查 Release 附件：两个图标各一个 HAP + 两个哈希文件 + 图标预览；
+4. Actions 构建完成后检查 Release 附件：两个图标各一个 HAP、两个本地安装 `.app`、
+   两个哈希文件 + 图标预览；HAP 与 APP 必须在同一个 Release；
 5. 下载其中一个 HAP，核对 `SHA256SUMS.txt`，安装并做一次冷启动冒烟；
 6. Release 正文：正式版由 `scripts/ci/release-notes-template.md` 渲染，RC 使用更短的
-   `scripts/ci/release-notes-rc-template.md`；`{{HAP_TABLE}}` / `{{VERSION}}` / `{{TAG}}` /
-   `{{COMMIT}}` 与预发布风险块自动填充。预发布风险块保持简洁，说明当前引擎基座的未知风险，
-   并附 GitHub Issues 与 QQ 反馈入口；单次发布的已知问题可在页面上手动补充。
+   `scripts/ci/release-notes-rc-template.md`；`{{HAP_TABLE}}` / `{{APP_TABLE}}` /
+   `{{VERSION}}` / `{{TAG}}` / `{{COMMIT}}` 与预发布风险块自动填充。预发布风险块保持
+   简洁，说明当前引擎基座的未知风险，并附 GitHub Issues 与 QQ 反馈入口；单次发布的已知
+   问题可在页面上手动补充。
 
 ## 6. 常见问题
 

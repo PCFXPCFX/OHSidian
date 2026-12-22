@@ -4,6 +4,25 @@
 > 逐轮实现细节与真机取证见 [archive/CHANGES](archive/README.md)。
 > 版本号以 `AppScope/app.json5` 为准，渲染补丁版本以 `OHSIDIAN_PATCH_REV` 为准。
 
+## 2.4.0（正式版）
+
+`versionCode 2040099` · Obsidian 1.15.1 · 渲染补丁 `rev 250` · 内核 `ink rev 64` · pandoc rev 214
+
+---
+
+### 2026-12-22 正式版
+
+- 汇总 2.4.0-rc.1 至 2.4.0-rc.3 的全部变更，作为 2.4.0 首个正式版发布。
+- **Release 同时发布 HAP 与本地安装 APP**：`build-release` 在 tag 流水线中调用
+  `build-local-app`，把 HAP 与 Developer ID 签名的本地安装 `.app` 合并到同一个
+  GitHub Release，并统一生成 HAP/APP 的 `SHA256SUMS.txt` / `MD5SUMS.txt`。
+- 本地安装 APP 要求 HarmonyOS PC 7.0.0.130 SP7+、应用市场 7.10.1.300+；
+  首次安装前在“设置 > 隐私和安全 > 高级”打开“允许来自非应用市场的应用”。
+- 证据状态：`STATIC_CONFIRMED`（版本号、Release 集成与文档）；本地安装 APP 流水线在
+  rc.2 手动构建已产出 `.app`，包内 HAP 通过 `hap-sign-tool verify-app`，仅限该产物的
+  `BUILD_VERIFIED`；`v2.4.0` tag 的 HAP/APP 构建与 Release 结果待 GitHub Actions 运行，
+  未取得 `DEVICE_VERIFIED`。
+
 ## 2.4.0-rc.3（窗口记忆、本地安装与身份修复）
 
 `versionCode 2040003` · Obsidian 1.15.1 · 渲染补丁 `rev 250` · 内核 `ink rev 64` · pandoc rev 214
@@ -79,7 +98,7 @@
   26.0.1 构建 HAP，再用 SDK 的 `hap-sign-tool` 以 Developer ID 证书/Profile 签名，最后由
   SDK 打包工具的 installer 模式生成 2in1 本地安装 `.app`。本地安装构建从 `web_engine`
   清单移除 `SYSTEM_FLOAT_WINDOW`，避免申请与笔记应用场景不匹配的受限 ACL；现有 HAP 发布
-  流程不变。当前产物先上传 workflow artifact，验证通过后再接入每次 Release 的同 Release 发布。
+  流程不变。rc.3 阶段产物先上传 workflow artifact；正式版由 `build-release` 统一挂载到同一 Release。
 - **应用元数据**：`vendor` 改为 `PCFXPCFX`。
 - 证据状态：`STATIC_CONFIRMED`；GitHub Actions 首次手动构建、Release 挂载与真机侧载验证
   待完成（尚未取得 `BUILD_VERIFIED` / `DEVICE_VERIFIED`）。

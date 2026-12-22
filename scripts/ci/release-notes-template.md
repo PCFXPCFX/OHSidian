@@ -10,13 +10,26 @@
 
 ## 下载
 
+### HAP
+
 {{HAP_TABLE}}
+
+### 本地安装 APP（Developer ID）
+
+{{APP_TABLE}}
+
+`.app` 是 HarmonyOS PC / 2in1 的本地安装应用包。包内 HAP 使用 Developer ID 证书与
+Profile 签名；外层 `.app` 只是安装容器，不单独签名。安装要求：HarmonyOS PC
+7.0.0.130 SP7+、应用市场 7.10.1.300+（MatePad Edge 不支持）；首次安装前在
+“设置 > 隐私和安全 > 高级”打开“允许来自非应用市场的应用”。
 
 同一版本提供两种桌面图标：**OHsidian 图标版**（本移植版专属）与 **Obsidian 官方图标版**，功能完全一致，按喜好任选其一即可。
 
 ## 安装与签名
 
 HAP 是否可直接安装取决于文件名：含 `unsigned` 的需要自行签名，含 `signed` 的已由项目证书签名（如果证书与你的设备不匹配，仍需重签）。
+
+本地安装 APP 的签名在包内 HAP 上；外层 `.app` 无需单独签名。
 
 推荐使用图形化工具完成签名安装：
 
@@ -35,6 +48,7 @@ HAP 是否可直接安装取决于文件名：含 `unsigned` 的需要自行签�
 
 - Linux / macOS / Git Bash：`sha256sum -c SHA256SUMS.txt`
 - Windows PowerShell：`Get-FileHash .\OHSidian-v{{VERSION}}-*.hap -Algorithm SHA256`
+- Windows PowerShell（本地安装 APP）：`Get-FileHash .\OHSidian-v{{VERSION}}-*.app -Algorithm SHA256`
 
 SHA-256：
 

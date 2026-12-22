@@ -1,4 +1,5 @@
-# Builds the OHSidian HAP in CI and publishes it as a GitHub Release.
+# Builds the OHSidian HAP and the Developer ID-signed local-install APP in CI
+# and publishes both in one GitHub Release.
 #
 # How it works
 #   - The build needs the official HarmonyOS command-line-tools (they bundle
@@ -27,6 +28,11 @@
 #     workflow writes them to .ci-sign/ and injects a real signingConfig, so
 #     the released HAP is installable out of the box. Without the secrets the
 #     unsigned HAP is published and users sign it themselves (see docs).
+#   - A second, reusable build job calls build-local-app.yml (its own
+#     LOCAL_HARMONYOS_* variables and LOCAL_SIGN_* secrets) to produce the
+#     Developer ID-signed local-install .app variants. The release job depends
+#     on both build jobs, so a failed APP build blocks the Release instead of
+#     publishing a HAP-only release.
 #   - Tag builds resolve vX.Y.Z-rc.N as a GitHub pre-release (versionCode
 #     base + N) and vX.Y.Z as stable (base + 99) through
 #     scripts/ci/release-version.cjs, which validates AppScope/app.json5 and
@@ -35,12 +41,12 @@
 #     pre-release (not Latest) and are upload-only for OSCA, without a public
 #     OSCA share link.
 #
-# Outputs (single build job): one .hap per launcher icon (ohsidian / obsidian),
-# named OHSidian-v<version>-<icon>-icon-<signed|unsigned>.hap, each with
-# SHA256SUMS.txt + MD5SUMS.txt plus a preview PNG of its launcher icon
-# (docs/images/icon-<icon>.png). A follow-up "release" job merges the outputs,
-# renders release notes whose download table shows each HAP's icon inline, and
-# attaches everything to a GitHub Release on a v* tag push.
+# Outputs: the HAP build job produces one .hap per launcher icon (ohsidian /
+# obsidian), named OHSidian-v<version>-<icon>-icon-<signed|unsigned>.hap; the
+# APP build job produces the matching local-install .app variants. The release
+# job merges both artifacts, computes one checksum set, renders release notes
+# with separate HAP and APP download tables, and attaches everything to a
+# GitHub Release on a v* tag push.
 
 name: build-release
 
@@ -451,10 +457,26 @@ jobs:
             dist/MD5SUMS.txt
             dist/icon-*.png
 
-  # Merges the single build job's artifacts into ONE GitHub Release.
+  build-app:
+    if: startsWith(github.ref, 'refs/tags/')
+    uses: ./.github/workflows/build-local-app.yml
+    with:
+      cli_tools_url: ${{ inputs.cli_tools_url || '' }}
+      compatible_sdk: ${{ inputs.compatible_sdk || '6.0.2(22)' }}
+      target_sdk: ${{ inputs.target_sdk || '6.1.1(24)' }}
+      build_mode: ${{ inputs.build_mode || 'release' }}
+    secrets:
+      LOCAL_SIGN_STORE_P12: ${{ secrets.LOCAL_SIGN_STORE_P12 }}
+      LOCAL_SIGN_CERT_CER: ${{ secrets.LOCAL_SIGN_CERT_CER }}
+      LOCAL_SIGN_PROFILE_P7B: ${{ secrets.LOCAL_SIGN_PROFILE_P7B }}
+      LOCAL_SIGN_KEY_ALIAS: ${{ secrets.LOCAL_SIGN_KEY_ALIAS }}
+      LOCAL_SIGN_STORE_PASSWORD: ${{ secrets.LOCAL_SIGN_STORE_PASSWORD }}
+      LOCAL_SIGN_KEY_PASSWORD: ${{ secrets.LOCAL_SIGN_KEY_PASSWORD }}
+
+  # Merges the HAP and APP build artifacts into ONE GitHub Release.
   release:
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, build-app]
     if: startsWith(github.ref, 'refs/tags/')
     permissions:
       contents: write # required to create the GitHub Release
@@ -473,6 +495,13 @@ jobs:
           merge-multiple: true
           path: dist
 
+      - name: Download built local-install APPs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: ohsidian-v*-local-app
+          merge-multiple: true
+          path: dist
+
       - name: Merge checksums and render release notes
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
@@ -482,8 +511,8 @@ jobs:
           set -euxo pipefail
           cd dist
           rm -f SHA256SUMS.txt MD5SUMS.txt
-          sha256sum *.hap > SHA256SUMS.txt
-          md5sum *.hap > MD5SUMS.txt
+          sha256sum *.hap *.app > SHA256SUMS.txt
+          md5sum *.hap *.app > MD5SUMS.txt
           # Release body: stable uses release-notes-template.md; RC uses the
           # shorter release-notes-rc-template.md (edit those files to change
           # the wording). The script has cd'd into dist/, so repo-root paths
@@ -525,20 +554,43 @@ jobs:
               echo "| $cell | \`$f\` | $desc |"
             done
           } > "$HAP_TABLE"
+          APP_TABLE="$RUNNER_TEMP/app-table.md"
+          {
+            echo "| 桌面图标 | 文件 | 说明 |"
+            echo "| --- | --- | --- |"
+            IMG_BASE="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_REF_NAME}/docs/images"
+            for f in *.app; do
+              case "$f" in
+                *-obsidian-icon-*)     icon="obsidian";     desc="Obsidian 官方图标版（本地安装）" ;;
+                *-ohsidian-gem-icon-*) icon="ohsidian-gem"; desc="OHsidian 宝石图标版（本地安装）" ;;
+                *-ohsidian-icon-*)     icon="ohsidian";     desc="OHsidian 图标版（本地安装，本移植版专属）" ;;
+                *)                     icon="";             desc="HarmonyOS 本地安装 APP" ;;
+              esac
+              if [ -n "$icon" ] && [ -f "icon-${icon}.png" ]; then
+                cell="<img src=\"${IMG_BASE}/icon-${icon}.png\" width=\"48\" alt=\"${icon}\">"
+              else
+                cell="—"
+              fi
+              echo "| $cell | \`$f\` | $desc |"
+            done
+          } > "$APP_TABLE"
           sed -e "s/{{VERSION}}/$RELEASE_VERSION/g" \
               -e "s/{{TAG}}/$GITHUB_REF_NAME/g" \
               -e "s/{{COMMIT}}/$COMMIT_SHA/g" \
               -e "/{{PRE_RELEASE_RISKS}}/r $RISK_FILE" \
               -e "/{{HAP_TABLE}}/r $HAP_TABLE" \
+              -e "/{{APP_TABLE}}/r $APP_TABLE" \
               -e "/{{SHA256}}/r SHA256SUMS.txt" \
               -e "/{{MD5}}/r MD5SUMS.txt" \
               "$TEMPLATE" \
             | sed -e '/{{PRE_RELEASE_RISKS}}/d' \
                   -e '/{{HAP_TABLE}}/d' \
+                  -e '/{{APP_TABLE}}/d' \
                   -e '/{{SHA256}}/d' \
                   -e '/{{MD5}}/d' \
             > RELEASE_NOTES.md
           rm -f "$HAP_TABLE"
+          rm -f "$APP_TABLE"
           rm -f "$RISK_FILE"
           cat RELEASE_NOTES.md
           ls -la
@@ -552,6 +604,7 @@ jobs:
           body_path: dist/RELEASE_NOTES.md
           files: |
             dist/*.hap
+            dist/*.app
             dist/SHA256SUMS.txt
             dist/MD5SUMS.txt
             dist/icon-*.png
