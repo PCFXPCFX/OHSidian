@@ -32,7 +32,9 @@
 #     LOCAL_HARMONYOS_* variables and LOCAL_SIGN_* secrets) to produce the
 #     Developer ID-signed local-install .app variants. The release job depends
 #     on both build jobs, so a failed APP build blocks the Release instead of
-#     publishing a HAP-only release.
+#     publishing a HAP-only release. GitHub rejects .app release asset names,
+#     so the release job wraps each .app in its own .app.zip; the OSCA mirror
+#     unpacks those zips back to .app.
 #   - Tag builds resolve vX.Y.Z-rc.N as a GitHub pre-release (versionCode
 #     base + N) and vX.Y.Z as stable (base + 99) through
 #     scripts/ci/release-version.cjs, which validates AppScope/app.json5 and
@@ -44,9 +46,9 @@
 # Outputs: the HAP build job produces one .hap per launcher icon (ohsidian /
 # obsidian), named OHSidian-v<version>-<icon>-icon-<signed|unsigned>.hap; the
 # APP build job produces the matching local-install .app variants. The release
-# job merges both artifacts, computes one checksum set, renders release notes
-# with separate HAP and APP download tables, and attaches everything to a
-# GitHub Release on a v* tag push.
+# job wraps each .app in a single-app .app.zip, merges both artifacts, computes
+# one checksum set, renders release notes with separate HAP and APP download
+# tables, and attaches everything to a GitHub Release on a v* tag push.
 
 name: build-release
 
@@ -502,6 +504,25 @@ jobs:
           merge-multiple: true
           path: dist
 
+      - name: Package local-install APPs as single-app zips
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          shopt -s nullglob
+          apps=(*.app)
+          if [ ${#apps[@]} -eq 0 ]; then
+            echo "::error::No local-install .app assets found"
+            exit 1
+          fi
+          for app in "${apps[@]}"; do
+            # GitHub's release asset API rejects the .app extension. Store the
+            # already-compressed .app inside a .zip with exactly one entry.
+            zip -q -0 "${app}.zip" "$app"
+            rm -f -- "$app"
+          done
+          ls -la *.app.zip
+
       - name: Merge checksums and render release notes
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
@@ -511,8 +532,8 @@ jobs:
           set -euxo pipefail
           cd dist
           rm -f SHA256SUMS.txt MD5SUMS.txt
-          sha256sum *.hap *.app > SHA256SUMS.txt
-          md5sum *.hap *.app > MD5SUMS.txt
+          sha256sum *.hap *.app.zip > SHA256SUMS.txt
+          md5sum *.hap *.app.zip > MD5SUMS.txt
           # Release body: stable uses release-notes-template.md; RC uses the
           # shorter release-notes-rc-template.md (edit those files to change
           # the wording). The script has cd'd into dist/, so repo-root paths
@@ -559,7 +580,7 @@ jobs:
             echo "| 桌面图标 | 文件 | 说明 |"
             echo "| --- | --- | --- |"
             IMG_BASE="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_REF_NAME}/docs/images"
-            for f in *.app; do
+            for f in *.app.zip; do
               case "$f" in
                 *-obsidian-icon-*)     icon="obsidian";     desc="Obsidian 官方图标版（本地安装）" ;;
                 *-ohsidian-gem-icon-*) icon="ohsidian-gem"; desc="OHsidian 宝石图标版（本地安装）" ;;
@@ -604,7 +625,7 @@ jobs:
           body_path: dist/RELEASE_NOTES.md
           files: |
             dist/*.hap
-            dist/*.app
+            dist/*.app.zip
             dist/SHA256SUMS.txt
             dist/MD5SUMS.txt
             dist/icon-*.png

@@ -14,13 +14,15 @@
 
 - 汇总 2.4.0-rc.1 至 2.4.0-rc.3 的全部变更，作为 2.4.0 首个正式版发布。
 - **Release 同时发布 HAP 与本地安装 APP**：`build-release` 在 tag 流水线中调用
-  `build-local-app`，把 HAP 与 Developer ID 签名的本地安装 `.app` 合并到同一个
-  GitHub Release，并统一生成 HAP/APP 的 `SHA256SUMS.txt` / `MD5SUMS.txt`。
+  `build-local-app`，把 HAP 与 Developer ID 签名的本地安装 APP 合并到同一个
+  GitHub Release。GitHub Release 附件为每个 `.app` 单独的 `.app.zip`（每个 zip 只含
+  一个 `.app`）；OSCA 镜像目录提供解压后的 `.app`，校验文件按实际文件生成。
 - 本地安装 APP 要求 HarmonyOS PC 7.0.0.130 SP7+、应用市场 7.10.1.300+；
   首次安装前在“设置 > 隐私和安全 > 高级”打开“允许来自非应用市场的应用”。
-- 证据状态：`STATIC_CONFIRMED`（版本号、Release 集成与文档）；本地安装 APP 流水线在
-  rc.2 手动构建已产出 `.app`，包内 HAP 通过 `hap-sign-tool verify-app`，仅限该产物的
-  `BUILD_VERIFIED`；`v2.4.0` tag 的 HAP/APP 构建与 Release 结果待 GitHub Actions 运行，
+- 证据状态：`STATIC_CONFIRMED`（版本号、Release 集成、`.app.zip`/OSCA 方案与门禁）；
+  本地安装 APP 流水线在 rc.2 手动构建已产出 `.app`，包内 HAP 通过
+  `hap-sign-tool verify-app`，仅限该产物的 `BUILD_VERIFIED`；`v2.4.0` tag 构建已产出
+  HAP/APP，但 GitHub Release 以 `.app` 上传时被扩展名校验拒绝，一次性修复流程待执行，
   未取得 `DEVICE_VERIFIED`。
 
 ## 2.4.0-rc.3（窗口记忆、本地安装与身份修复）

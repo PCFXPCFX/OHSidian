@@ -141,9 +141,9 @@ agent 探针只通过 `node scripts/build-agent.mjs` 临时注入，产物在
     artifact；
 10. tag 推送时并行调用 `build-local-app.yml` 生成 Developer ID 本地安装 APP；`release` job
     同时依赖 HAP 与 APP 构建，任一失败都不会创建 Release；
-11. `release` job 合并 HAP/APP 产物，统一生成校验文件并创建 GitHub Release
-    （RC tag 为 pre-release）；手动触发时保留 HAP workflow artifact，APP 由手动运行
-    `build-local-app` 验证。
+11. `release` job 合并 HAP/APP 产物，把每个 `.app` 打成独立 `.app.zip`，统一生成校验
+    文件并创建 GitHub Release（RC tag 为 pre-release）；手动触发时保留 HAP workflow
+    artifact，APP 由手动运行 `build-local-app` 验证。
 
 HAP 作业内工具链只下载并解压一次，两种图标顺序构建；APP 作业由 `build-local-app.yml`
 使用自己的 `LOCAL_HARMONYOS_*` 变量独立构建。
@@ -190,6 +190,10 @@ tag 发布时 `build-release.yml` 会调用 `build-local-app.yml` 生成 Develop
 `SIGN_*` 分开。APP 构建失败会阻塞 Release；`LOCAL_APP_ENABLED` 已不再使用，tag 发布
 不需要再单独打开开关。
 
+GitHub Release 无法直接接受 `.app` 后缀，因此每个 `.app` 单独打成一个 `.app.zip`
+（每个 zip 只含一个 `.app`）；`mirror-release` 镜像到 OSCA 时解压回 `.app`，并按
+HAP + `.app` 重新生成 OSCA 目录内的校验文件。
+
 ## 3. 签名（决定别人能不能直接安装）
 
 HarmonyOS NEXT 之后的 HAP **必须签名才能安装**，签名证书与开发者账号绑定。
@@ -227,13 +231,17 @@ APP ID / Profile，生成 release 证书与 release Profile（关联包名
 
 ## 4. 校验哈希
 
-Release 附件的 `SHA256SUMS.txt` / `MD5SUMS.txt` 覆盖 HAP 与本地安装 APP。产物命名：
+GitHub Release 附件的 `SHA256SUMS.txt` / `MD5SUMS.txt` 覆盖 HAP 与 `.app.zip`。
+`.app` 扩展名被 GitHub 拒绝，所以每个本地安装 APP 单独打成一个 `.app.zip`；
+OSCA 镜像目录中则是解压后的 `.app`，校验文件按 OSCA 目录内实际文件单独生成。
+
+产物命名：
 
 ```text
 OHSidian-v<版本>-<图标>-icon-<signed|unsigned>.hap
-OHSidian-v<版本>-<图标>-icon-local-install.app
+OHSidian-v<版本>-<图标>-icon-local-install.app.zip   # zip 内是单个 .app
 # 例：OHSidian-v2.4.0-obsidian-icon-unsigned.hap
-# 例：OHSidian-v2.4.0-obsidian-icon-local-install.app
+# 例：OHSidian-v2.4.0-obsidian-icon-local-install.app.zip
 ```
 
 图标段 `ohsidian` / `obsidian` 对应两种桌面图标变体。校验：
@@ -248,7 +256,7 @@ md5sum -c MD5SUMS.txt
 # Windows PowerShell
 Get-FileHash .\OHSidian-v2.4.0-*-icon-unsigned.hap -Algorithm SHA256
 Get-FileHash .\OHSidian-v2.4.0-*-icon-unsigned.hap -Algorithm MD5
-Get-FileHash .\OHSidian-v2.4.0-*-icon-local-install.app -Algorithm SHA256
+Get-FileHash .\OHSidian-v2.4.0-*-icon-local-install.app.zip -Algorithm SHA256
 ```
 
 ## 5. 发布操作顺序
@@ -264,8 +272,9 @@ Get-FileHash .\OHSidian-v2.4.0-*-icon-local-install.app -Algorithm SHA256
 
    **tag 决定版本**：CI 解析 tag 并校验 `app.json5` 的 `versionName`/`versionCode` 与规则
    一致，不一致直接失败；无 tag 手动构建使用 `app.json5` 的值。
-4. Actions 构建完成后检查 Release 附件：两个图标各一个 HAP、两个本地安装 `.app`、
-   两个哈希文件 + 图标预览；HAP 与 APP 必须在同一个 Release；
+4. Actions 构建完成后检查 Release 附件：两个图标各一个 HAP、两个本地安装
+   `.app.zip`（每个内含一个 `.app`）、两个哈希文件 + 图标预览；HAP 与 APP 必须在同一个
+   Release；OSCA 镜像目录内提供解压后的 `.app`；
 5. 下载其中一个 HAP，核对 `SHA256SUMS.txt`，安装并做一次冷启动冒烟；
 6. Release 正文：正式版由 `scripts/ci/release-notes-template.md` 渲染，RC 使用更短的
    `scripts/ci/release-notes-rc-template.md`；`{{HAP_TABLE}}` / `{{APP_TABLE}}` /
@@ -306,9 +315,11 @@ Get-FileHash .\OHSidian-v2.4.0-*-icon-local-install.app -Algorithm SHA256
 ## 7. 国内镜像（OSCA 联盟云，可选）
 
 Release 发布后，`build-release` 的 `mirror` 作业会调用 `.github/workflows/mirror-release.yml`，
-把 HAP 与校验文件上传到 OSCA 联盟云；图标预览图不上传。正式版在 Release 正文**末尾（校验值
-之后）**插入「⚡ 国内加速下载」区块（只放 OSCA 分享页、新标签页打开，不放直链）；预发布（RC）
-只上传保存，不在正文插入任何 OSCA 链接。未配置或不可用时不阻断发布。
+把 HAP、解压后的 `.app` 与校验文件上传到 OSCA 联盟云；图标预览图不上传。GitHub Release
+附件是 `.app.zip`，镜像作业负责解压成 `.app` 并把 OSCA 目录的校验文件改为覆盖 HAP + `.app`。
+正式版在 Release 正文**末尾（校验值之后）**插入「⚡ 国内加速下载」区块（只放 OSCA 分享页、
+新标签页打开，不放直链）；预发布（RC）只上传保存，不在正文插入任何 OSCA 链接。未配置或
+不可用时不阻断发布。
 
 ### 7.1 OSCA 网关参数（已内置默认值）
 

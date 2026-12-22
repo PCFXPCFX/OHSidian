@@ -1,0 +1,197 @@
+# One-time repair for the v2.4.0 draft Release.
+#
+# The tag v2.4.0 build succeeded, but GitHub rejected the .app release assets
+# (the release asset API does not allow the .app extension) and left the
+# Release as a draft. This workflow does NOT rebuild anything:
+#   - downloads the HAP and APP artifacts from the failed build run;
+#   - wraps each .app in its own single-entry .app.zip;
+#   - recomputes checksums and release notes for HAP + .app.zip;
+#   - updates the existing draft by release ID, publishes it, and runs the
+#     normal OSCA mirror (which expands the zips back to .app on OSCA).
+#
+# Delete this workflow after the v2.4.0 release has been repaired and
+# published. Future releases use the regular build-release.yml path.
+name: repair-v2.4.0-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Failed build-release run ID'
+        required: false
+        default: '51017461702'
+      release_id:
+        description: 'Draft release ID for v2.4.0'
+        required: false
+        default: '492530438'
+      tag:
+        description: 'Release tag'
+        required: false
+        default: 'v2.4.0'
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id }}
+      RELEASE_ID: ${{ inputs.release_id }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Checkout (release notes template)
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Download HAP and APP artifacts from the failed run
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          rm -rf hap-artifact app-artifact dist
+          mkdir -p hap-artifact app-artifact
+          gh run download "$RUN_ID" --repo "$REPO" \
+            --name "ohsidian-v${VERSION}-icons-hap" --dir hap-artifact
+          gh run download "$RUN_ID" --repo "$REPO" \
+            --name "ohsidian-v${VERSION}-local-app" --dir app-artifact
+          ls -la hap-artifact app-artifact
+
+      - name: Build HAP + .app.zip assets and release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          COMMIT_SHA="$(gh run view "$RUN_ID" --repo "$REPO" \
+            --json headSha --jq .headSha)"
+          mkdir -p dist
+          cp hap-artifact/*.hap dist/
+          cp hap-artifact/icon-*.png dist/
+          for app in app-artifact/*.app; do
+            base="$(basename "$app")"
+            cp "$app" "dist/$base"
+            (
+              cd dist
+              zip -q -0 "${base}.zip" "$base"
+              rm -f -- "$base"
+            )
+          done
+          cd dist
+          test "$(find . -maxdepth 1 -type f -name '*.hap' | wc -l)" -eq 2
+          test "$(find . -maxdepth 1 -type f -name '*.app.zip' | wc -l)" -eq 2
+          sha256sum *.hap *.app.zip > SHA256SUMS.txt
+          md5sum *.hap *.app.zip > MD5SUMS.txt
+          HAP_TABLE="$RUNNER_TEMP/hap-table.md"
+          {
+            echo "| 桌面图标 | 文件 | 说明 |"
+            echo "| --- | --- | --- |"
+            IMG_BASE="https://raw.githubusercontent.com/${REPO}/${TAG}/docs/images"
+            for f in *.hap; do
+              case "$f" in
+                *-obsidian-icon-*)     icon="obsidian";     desc="Obsidian 官方图标版" ;;
+                *-ohsidian-gem-icon-*) icon="ohsidian-gem"; desc="OHsidian 宝石图标版" ;;
+                *-ohsidian-icon-*)     icon="ohsidian";     desc="OHsidian 图标版(本移植版专属)" ;;
+                *)                     icon="";             desc="HarmonyOS HAP 安装包" ;;
+              esac
+              if [ -n "$icon" ] && [ -f "icon-${icon}.png" ]; then
+                cell="<img src=\"${IMG_BASE}/icon-${icon}.png\" width=\"48\" alt=\"${icon}\">"
+              else
+                cell="—"
+              fi
+              echo "| $cell | \`$f\` | $desc |"
+            done
+          } > "$HAP_TABLE"
+          APP_TABLE="$RUNNER_TEMP/app-table.md"
+          {
+            echo "| 桌面图标 | 文件 | 说明 |"
+            echo "| --- | --- | --- |"
+            IMG_BASE="https://raw.githubusercontent.com/${REPO}/${TAG}/docs/images"
+            for f in *.app.zip; do
+              case "$f" in
+                *-obsidian-icon-*)     icon="obsidian";     desc="Obsidian 官方图标版（本地安装）" ;;
+                *-ohsidian-gem-icon-*) icon="ohsidian-gem"; desc="OHsidian 宝石图标版（本地安装）" ;;
+                *-ohsidian-icon-*)     icon="ohsidian";     desc="OHsidian 图标版（本地安装，本移植版专属）" ;;
+                *)                     icon="";             desc="HarmonyOS 本地安装 APP" ;;
+              esac
+              if [ -n "$icon" ] && [ -f "icon-${icon}.png" ]; then
+                cell="<img src=\"${IMG_BASE}/icon-${icon}.png\" width=\"48\" alt=\"${icon}\">"
+              else
+                cell="—"
+              fi
+              echo "| $cell | \`$f\` | $desc |"
+            done
+          } > "$APP_TABLE"
+          RISK_FILE="$RUNNER_TEMP/prerelease-risks.md"
+          : > "$RISK_FILE"
+          TEMPLATE="$GITHUB_WORKSPACE/scripts/ci/release-notes-template.md"
+          test -f "$TEMPLATE"
+          sed -e "s/{{VERSION}}/$VERSION/g" \
+              -e "s/{{TAG}}/$TAG/g" \
+              -e "s/{{COMMIT}}/$COMMIT_SHA/g" \
+              -e "/{{PRE_RELEASE_RISKS}}/r $RISK_FILE" \
+              -e "/{{HAP_TABLE}}/r $HAP_TABLE" \
+              -e "/{{APP_TABLE}}/r $APP_TABLE" \
+              -e "/{{SHA256}}/r SHA256SUMS.txt" \
+              -e "/{{MD5}}/r MD5SUMS.txt" \
+              "$TEMPLATE" \
+            | sed -e '/{{PRE_RELEASE_RISKS}}/d' \
+                  -e '/{{HAP_TABLE}}/d' \
+                  -e '/{{APP_TABLE}}/d' \
+                  -e '/{{SHA256}}/d' \
+                  -e '/{{MD5}}/d' \
+            > RELEASE_NOTES.md
+          rm -f "$HAP_TABLE" "$APP_TABLE" "$RISK_FILE"
+          cat RELEASE_NOTES.md
+          ls -la
+
+      - name: Remove superseded checksum and .app.zip assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/${REPO}/releases/${RELEASE_ID}/assets" --paginate \
+            --jq '.[] | select(.name == "SHA256SUMS.txt" or .name == "MD5SUMS.txt" or (.name | endswith(".app.zip"))) | "\(.id) \(.name)"' \
+            > "$RUNNER_TEMP/assets-to-delete.txt"
+          while read -r id name; do
+            [ -n "${id:-}" ] || continue
+            echo "deleting $name (asset $id)"
+            gh api --method DELETE "repos/${REPO}/releases/assets/${id}"
+          done < "$RUNNER_TEMP/assets-to-delete.txt"
+
+      - name: Upload .app.zip and repaired checksums to the draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in dist/*.app.zip dist/SHA256SUMS.txt dist/MD5SUMS.txt; do
+            name="$(basename "$f")"
+            echo "uploading $name"
+            gh api --method POST \
+              -H "Content-Type: application/octet-stream" \
+              "repos/${REPO}/releases/${RELEASE_ID}/assets?name=${name}" \
+              --input "$f" > /dev/null
+          done
+
+      - name: Publish repaired release
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -n --rawfile body dist/RELEASE_NOTES.md \
+            '{body:$body,draft:false}' > "$RUNNER_TEMP/publish.json"
+          gh api --method PATCH "repos/${REPO}/releases/${RELEASE_ID}" \
+            --input "$RUNNER_TEMP/publish.json" > /dev/null
+          gh api --method PATCH "repos/${REPO}/releases/${RELEASE_ID}" \
+            -f make_latest=true > /dev/null
+          gh api "repos/${REPO}/releases/${RELEASE_ID}" \
+            --jq '{tag_name:.tag_name,draft:.draft,prerelease:.prerelease,assets:[.assets[].name]}'
+
+  mirror:
+    needs: repair
+    uses: ./.github/workflows/mirror-release.yml
+    with:
+      tag: ${{ inputs.tag }}
+    secrets:
+      OSCA_ACCESS_KEY_ID: ${{ secrets.OSCA_ACCESS_KEY_ID }}
+      OSCA_SECRET_ACCESS_KEY: ${{ secrets.OSCA_SECRET_ACCESS_KEY }}
+      OSCA_WEBDAV_USER: ${{ secrets.OSCA_WEBDAV_USER }}
+      OSCA_WEBDAV_PASSWORD: ${{ secrets.OSCA_WEBDAV_PASSWORD }}

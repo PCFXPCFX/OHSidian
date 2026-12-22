@@ -245,7 +245,9 @@ def build_share_block(share_url, prefix, code="", share_root=""):
     if root and prefix.startswith(root + "/"):
         shown = prefix[len(root) + 1:]
     lines += [
-        f"> 进入 `{shown}/` 下载对应文件，内容与上方 GitHub Release 完全一致。",
+        f"> 进入 `{shown}/` 下载对应文件。HAP 与上方 GitHub Release 一致；"
+        "本地安装 APP 在 OSCA 为解压后的 `.app`（GitHub 附件为 `.app.zip`），"
+        "校验文件按 OSCA 目录内实际文件生成。",
         END,
     ]
     return "\n".join(lines)

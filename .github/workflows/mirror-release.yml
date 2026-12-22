@@ -3,6 +3,10 @@
 # links: anonymous S3 reads are not supported and shares need a web session).
 # Pre-releases are uploaded for storage but never get the public share block.
 # Icon preview images are intentionally excluded from OSCA.
+# Local-install APP assets are published on GitHub as one-.app-per-.app.zip
+# because the release API rejects the .app extension. This workflow unpacks
+# those zips and mirrors the .app itself, then rewrites the OSCA checksum files
+# for the expanded HAP + .app set.
 #
 # Requires (repo Settings -> Secrets and variables -> Actions):
 #   Secrets (encrypted, never printed):
@@ -133,9 +137,41 @@ jobs:
           mkdir -p assets
           gh release download "$RELEASE_TAG" --dir assets --clobber \
             --pattern '*.hap' \
+            --pattern '*.app.zip' \
             --pattern 'SHA256SUMS.txt' \
             --pattern 'MD5SUMS.txt'
           ls -la assets
+
+      - name: Expand local-install APP zips for OSCA
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          cd assets
+          zips=(*.app.zip)
+          if [ ${#zips[@]} -eq 0 ]; then
+            echo "mirror: no .app.zip assets; keeping release checksums"
+            exit 0
+          fi
+          for z in "${zips[@]}"; do
+            mapfile -t entries < <(unzip -Z1 "$z")
+            if [ ${#entries[@]} -ne 1 ] || [[ "${entries[0]}" != *.app ]]; then
+              echo "::error::$z must contain exactly one .app file"
+              exit 1
+            fi
+            unzip -q -o "$z" -d .
+            rm -f -- "$z"
+          done
+          haps=(*.hap)
+          apps=(*.app)
+          if [ ${#haps[@]} -eq 0 ] || [ ${#apps[@]} -eq 0 ]; then
+            echo "::error::expected both .hap and .app assets after expanding .app.zip"
+            exit 1
+          fi
+          rm -f SHA256SUMS.txt MD5SUMS.txt
+          sha256sum "${haps[@]}" "${apps[@]}" > SHA256SUMS.txt
+          md5sum "${haps[@]}" "${apps[@]}" > MD5SUMS.txt
+          ls -la
 
       - name: Mirror to OSCA (S3 + WebDAV) and update release notes
         shell: bash
