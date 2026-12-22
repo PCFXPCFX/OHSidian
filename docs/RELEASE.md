@@ -230,6 +230,11 @@ APP ID / Profile，生成 release 证书与 release Profile（关联包名
 `.app` 容器，最后用同一 Developer ID 证书/Profile 对 `.app` 容器本身签名
 （`hap-sign-tool sign-app -inForm zip`）；系统同时验证容器签名和包内 HAP 签名。
 
+内层 HAP 的 `-compatibleVersion` 必须传 **API 级别**（`6.0.2(22)` → `22`），不能传
+HarmonyOS 大版本 `6`；< 8 会让 `hap-sign-tool` 写出旧版 V2 签名块，设备端只认 V3，
+表现为能安装但无法启动/白屏。CI 对每个签名后的 HAP 运行 `verify-app` 并断言
+`version: 3`，同时校验 `.app` 容器也是 V3。
+
 ## 4. 校验哈希
 
 GitHub Release 附件的 `SHA256SUMS.txt` / `MD5SUMS.txt` 覆盖 HAP 与 `.app.zip`。

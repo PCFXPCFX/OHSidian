@@ -354,7 +354,14 @@ jobs:
           hvigorw --version
           test -f "$PACKING_TOOL_JAR"
           test -f "$HAP_SIGN_TOOL_JAR"
-          COMPATIBLE_VERSION="${COMPATIBLE_SDK%%.*}"
+          # -compatibleVersion is the minimum compatible API level (22 for
+          # 6.0.2(22)), not the HarmonyOS major version. Passing 6 made
+          # hap-sign-tool emit a legacy V2 signing block; HarmonyOS NEXT only
+          # consumes V3, so native code-sign data was missing at runtime.
+          COMPATIBLE_VERSION="$(printf '%s' "$COMPATIBLE_SDK" | sed -n 's/.*(\([0-9][0-9]*\)).*/\1/p')"
+          if [ -z "$COMPATIBLE_VERSION" ]; then
+            COMPATIBLE_VERSION="${COMPATIBLE_SDK%%.*}"
+          fi
           echo "compatibleVersion: ${COMPATIBLE_VERSION}"
           mkdir -p dist
           for ICON in ohsidian obsidian; do
@@ -396,6 +403,21 @@ jobs:
                 -compatibleVersion "$COMPATIBLE_VERSION" \
                 -signCode 1
               test -s "$OUT_HAP"
+              HAP_VERIFY_DIR="$(mktemp -d)"
+              if ! HAP_VERIFY_OUT="$(java -jar "$HAP_SIGN_TOOL_JAR" verify-app \
+                -inFile "$OUT_HAP" \
+                -outCertChain "$HAP_VERIFY_DIR/cert.cer" \
+                -outProfile "$HAP_VERIFY_DIR/profile.p7b" 2>&1)"; then
+                printf '%s\n' "$HAP_VERIFY_OUT"
+                echo "::error::verify-app failed for signed HAP $OUT_HAP"
+                exit 1
+              fi
+              printf '%s\n' "$HAP_VERIFY_OUT" | grep -q 'version: 3' || {
+                printf '%s\n' "$HAP_VERIFY_OUT"
+                echo "::error::Signed HAP does not have a V3 signing block: $OUT_HAP"
+                exit 1
+              }
+              rm -rf "$HAP_VERIFY_DIR"
             done <<< "$HAPS"
 
             APP="dist/OHSidian-v${VERSION}-${ICON}-icon-local-install.app"
@@ -422,13 +444,22 @@ jobs:
               -keystorePwd "$LOCAL_SIGN_STORE_PASSWORD" \
               -outFile "$SIGNED_APP"
             test -s "$SIGNED_APP"
-            VERIFY_DIR="$(mktemp -d)"
-            java -jar "$HAP_SIGN_TOOL_JAR" verify-app \
+            OUTER_VERIFY_DIR="$(mktemp -d)"
+            if ! OUTER_VERIFY_OUT="$(java -jar "$HAP_SIGN_TOOL_JAR" verify-app \
               -inFile "$SIGNED_APP" \
               -inForm zip \
-              -outCertChain "$VERIFY_DIR/outer-cert.cer" \
-              -outProfile "$VERIFY_DIR/outer-profile.p7b"
-            rm -rf "$VERIFY_DIR"
+              -outCertChain "$OUTER_VERIFY_DIR/outer-cert.cer" \
+              -outProfile "$OUTER_VERIFY_DIR/outer-profile.p7b" 2>&1)"; then
+              printf '%s\n' "$OUTER_VERIFY_OUT"
+              echo "::error::verify-app failed for signed APP $SIGNED_APP"
+              exit 1
+            fi
+            printf '%s\n' "$OUTER_VERIFY_OUT" | grep -q 'version: 3' || {
+              printf '%s\n' "$OUTER_VERIFY_OUT"
+              echo "::error::Signed APP does not have a V3 signing block: $SIGNED_APP"
+              exit 1
+            }
+            rm -rf "$OUTER_VERIFY_DIR"
             mv -f "$SIGNED_APP" "$APP"
           done
           for ICON in ohsidian obsidian; do

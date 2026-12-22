@@ -20,15 +20,21 @@
 - **本地安装 APP 外层容器签名修复**：首次发布的 `.app` 只签了包内 HAP，真机安装提示
   “未签名 / 不知名开发者”；`build-local-app` 现在用同一 Developer ID 证书/Profile 对
   `.app` 容器再次签名，并重新生成 v2.4.0 的 `.app.zip` 与 OSCA `.app`。
+- **本地安装 HAP 签名块 V3 修复**：`-compatibleVersion` 的语义是最低兼容 API 版本，
+  此前把 `6.0.2(22)` 截成大版本 `6`，导致内层 HAP 落到设备不认的旧版 V2 签名块、
+  codesign 数据缺失；现象是能安装但白屏。现在使用 API `22`，并对每个签名后的 HAP
+  断言 `version: 3`。
+- **ACL 提示**：Developer ID Profile 的 `allowed-acls` 为空，桌面目录/剪贴板/持久化
+  读取会降级；这不是白屏原因，需在 AGC 单独申请 ACL。
 - 本地安装 APP 要求 HarmonyOS PC 7.0.0.130 SP7+、应用市场 7.10.1.300+；
   首次安装前在“设置 > 隐私和安全 > 高级”打开“允许来自非应用市场的应用”。
 - 证据状态：`STATIC_CONFIRMED`（版本号、Release 集成、`.app.zip`/OSCA 方案与门禁）；
   本地安装 APP 流水线在 rc.2 手动构建已产出 `.app`，包内 HAP 通过
   `hap-sign-tool verify-app`，仅限该产物的 `BUILD_VERIFIED`；`v2.4.0` tag 构建已产出
   HAP/APP，GitHub Release 已发布 HAP + `.app.zip` + 校验文件（发布状态经 GitHub API
-  核实）；真机尝试安装首次发布的 `.app` 失败（显示未签名/不知名开发者），根因是外层
-  `.app` 未签（该失败现象已真机复现）；外层签名修复、v2.4.0 Release/OSCA 附件重新生成
-  与真机复测待完成，未取得修复后的 `DEVICE_VERIFIED`。
+  核实）；外层容器签名修复后真机已能安装，但打开后白屏；从下载的 `.app` 抽出的内层
+  HAP 经 `verify-app` 明确显示 `version: 2`（该产物 `BUILD_VERIFIED`），与白屏根因一致；
+  V3 修复后的重建与真机复测待完成，未取得修复后的 `DEVICE_VERIFIED`。
 
 ## 2.4.0-rc.3（窗口记忆、本地安装与身份修复）
 
