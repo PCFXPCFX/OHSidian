@@ -76,6 +76,11 @@ export class WindowShapeMachine {
   private pcMode: boolean = false;
   private shape: WindowShape = WindowShape.STARTING;
   private returnShape: WindowShape = WindowShape.TOUCH_FULL;
+  // 2026-12-26: one-shot PC-mode ON->OFF migration. A FULL_SCREEN eviction
+  // right after the switch must become TOUCH_FULL, not an in-window F11
+  // immersive FULLSCREEN. Cleared by the consuming event or any explicit
+  // shape event; UNKNOWN leaves it untouched (see shapeOfEvent).
+  private pcModeLeftPending: boolean = false;
 
   // Process-wide handle for the adapters that guard WMS calls (AppWindowAdapter
   // is a singleton owned by the injector, WebAbility is one instance per
@@ -202,7 +207,9 @@ export class WindowShapeMachine {
   // E2 (observer) and the boot read: PC mode is a profile parameter, not a
   // publication input (D2). Returns the publication the caller should apply.
   setPcMode(on: boolean): PublishMode {
+    const was: boolean = this.pcMode;
     this.pcMode = on;
+    this.pcModeLeftPending = this.profile === LayoutProfile.TABLET ? (!on && was) : false;
     return this.publishValue();
   }
 
@@ -222,12 +229,18 @@ export class WindowShapeMachine {
         this.returnShape = this.shape;
       }
       this.shape = WindowShape.MINIMIZED;
+      this.pcModeLeftPending = false;
       result.current = this.shape;
       result.shapeChanged = true;
       result.publish = PublishMode.KEEP;
       result.note = 'minimize: visibility change, publication unchanged';
       return result;
     }
+    if (event === ShapeEvent.FLOATING || event === ShapeEvent.SPLIT_SCREEN ||
+      event === ShapeEvent.MAXIMIZE) {
+      this.pcModeLeftPending = false;
+    }
+    const pcModeLeftEviction: boolean = event === ShapeEvent.FULL_SCREEN && this.pcModeLeftPending;
     const next: WindowShape = this.shapeOfEvent(event, this.shape);
     this.shape = next;
     result.current = next;
@@ -241,6 +254,8 @@ export class WindowShapeMachine {
       (event === ShapeEvent.FLOATING || event === ShapeEvent.MAXIMIZE)) {
       result.correctTouchFullscreen = true;
       result.note = 'touch regime lost the display rect, re-assert';
+    } else if (pcModeLeftEviction) {
+      result.note = 'pcMode left: eviction to TOUCH_FULL';
     } else if (result.shapeChanged) {
       result.note = 'shape transition';
     }
@@ -419,6 +434,13 @@ export class WindowShapeMachine {
         }
         return WindowShape.MAXIMIZED;
       case ShapeEvent.FULL_SCREEN:
+        // A FULL_SCREEN eviction right after PC mode was turned off is the
+        // form leaving window mode, not an in-window F11 immersive. Consume
+        // the one-shot migration and land in the touch regime.
+        if (this.pcModeLeftPending) {
+          this.pcModeLeftPending = false;
+          return WindowShape.TOUCH_FULL;
+        }
         // Immersive fullscreen is a member of the free-window family (S5); from
         // the touch regime it is simply the touch fullscreen.
         if (previous === WindowShape.FREE_FLOAT || previous === WindowShape.SPLIT ||

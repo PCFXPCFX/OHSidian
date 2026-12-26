@@ -336,6 +336,20 @@ try {
       readSrc('web_engine/src/main/ets/common/WindowShapeMachine.ets')
         .includes('if (this.isTouchRegime())') &&
       abilitySrc.includes("if (this.ohsidianPcMode() || deviceInfo.deviceType === '2in1')"),
+    'pcMode-off FULL_SCREEN eviction correction + one-shot shape migration':
+      abilitySrc.includes('OH-PCMODE-EVICT') &&
+      abilitySrc.includes('ohsidianPcModeOffWithinMs(3000)') &&
+      abilitySrc.includes('this.ohsidianPcModeOffAt = pcModeNow ? 0 : Date.now();') &&
+      abilitySrc.includes('lastShapeStatus === window.WindowStatusType.FULL_SCREEN') &&
+      abilitySrc.includes('this.ohsidianShapeFedStatus = -1;') &&
+      abilitySrc.includes('this.ohsidianFeedShapeStatus(lastShapeStatus);') &&
+      abilitySrc.includes('this.ohsidianForceFullscreenWindow(data, status as number);') &&
+      readSrc('web_engine/src/main/ets/common/WindowShapeMachine.ets')
+        .includes('private pcModeLeftPending: boolean = false;') &&
+      readSrc('web_engine/src/main/ets/common/WindowShapeMachine.ets')
+        .includes('this.pcModeLeftPending = this.profile === LayoutProfile.TABLET ? (!on && was) : false;') &&
+      readSrc('web_engine/src/main/ets/common/WindowShapeMachine.ets')
+        .includes('if (this.pcModeLeftPending)'),
     'first-run Documents permission request is wired':
       readSrc('web_engine/src/main/ets/adapter/PermissionManagerAdapter.ets')
         .includes('requestDirectoryDocumentOnce') &&

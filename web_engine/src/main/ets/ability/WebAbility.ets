@@ -162,6 +162,9 @@ export class WebAbility extends WebBaseAbility {
   // machine when the WMS swallows an event - without re-running a transition on
   // every tick.
   private ohsidianShapeFedStatus: number = -2;
+  // 2026-12-26: time of the latest PC-mode ON->OFF switch. Used by the
+  // FULL_SCREEN eviction correction (3s recency); see ohsidianPcModeOffWithinMs.
+  private ohsidianPcModeOffAt: number = 0;
   // ROUND-9: HarmonyOS exposes the authoritative "am I in 自由多窗" signal as
   // window.isInFreeWindowMode() (@since 22) plus a change event. The status
   // alone cannot tell a maximized window inside 自由多窗 (MAXIMIZE/FULL_SCREEN)
@@ -465,6 +468,18 @@ export class WebAbility extends WebBaseAbility {
           // it) - re-assert it while the window still honours resize().
           if (shapeResult.correctTouchFullscreen) {
             this.ohsidianForceFullscreenWindow(data);
+          }
+          // OH-PCMODE-EVICT: pcmode-off WMS eviction correction. The FULL_SCREEN
+          // event can arrive inside the 200ms form hysteresis, where
+          // applyWindowMode takes the clamp branch (a no-op for FULL_SCREEN).
+          // Correct now, while the live status may still be FLOATING/MAXIMIZE
+          // and WMS accepts resize(); the later hysteresis replay cannot
+          // (the window is already FULL_SCREEN then).
+          if (status === window.WindowStatusType.FULL_SCREEN &&
+              !this.ohsidianPcMode() &&
+              !this.ohsidianInFreeWindowMode(data) &&
+              this.ohsidianPcModeOffWithinMs(3000)) {
+            this.ohsidianForceFullscreenWindow(data, status as number);
           }
           if (status === window.WindowStatusType.MINIMIZE || this.deviceModeChangeEvent === undefined) {
             return;
@@ -830,10 +845,30 @@ export class WebAbility extends WebBaseAbility {
           // would re-apply the OLD form factor.
           this.ohsidianTouchTabletCache = undefined;
           this.ohsidianFullscreenRetryCount = 0;
+          const pcModeNow: boolean = this.ohsidianPcMode();
+          const lastShapeStatus: number = this.ohsidianShapeFedStatus;
           // Layer 2 gets the new profile parameter first (main setPcMode).
-          this.ohsidianShape.setPcMode(this.ohsidianPcMode());
+          this.ohsidianShape.setPcMode(pcModeNow);
+          this.ohsidianPcModeOffAt = pcModeNow ? 0 : Date.now();
+          if (!pcModeNow && lastShapeStatus === window.WindowStatusType.FULL_SCREEN) {
+            // The eviction event arrived while pcMode still read true, so the
+            // shape machine took the window-mode path. Re-feed it now that
+            // pcMode is off so pcModeLeftPending is consumed and the shape
+            // lands in TOUCH_FULL.
+            this.ohsidianShapeFedStatus = -1;
+            this.ohsidianFeedShapeStatus(lastShapeStatus);
+          }
           const pcWindow: window.Window | undefined = this.ohsidianWindow;
           if (pcWindow !== undefined) {
+            if (!pcModeNow) {
+              // Observer-late ordering: the eviction may already have moved the
+              // window to FULL_SCREEN before this callback runs.
+              const forceStatus: number =
+                lastShapeStatus === window.WindowStatusType.FULL_SCREEN
+                  ? lastShapeStatus
+                  : this.ohsidianWindowStatusType(pcWindow);
+              this.ohsidianForceFullscreenWindow(pcWindow, forceStatus);
+            }
             // Layout-fullscreen must be allowed to change even if the latched
             // value looks equal (the form factor itself just changed).
             this.ohsidianLayoutFullscreenApplied = undefined;
@@ -3278,6 +3313,11 @@ export class WebAbility extends WebBaseAbility {
   // PC mode is a tablet whose pcmode switch reads 'true'.
   private ohsidianPcMode(): boolean {
     return deviceInfo.deviceType === 'tablet' && !this.ohsidianIsTouchTablet();
+  }
+
+  private ohsidianPcModeOffWithinMs(ms: number): boolean {
+    return this.ohsidianPcModeOffAt > 0 &&
+      Date.now() - this.ohsidianPcModeOffAt < ms;
   }
 
   // Pure status classification: a live FLOATING/SPLIT_SCREEN window is a free

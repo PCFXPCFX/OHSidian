@@ -380,6 +380,19 @@ E-4 FULL_SCREEN（窗口形态）：B6/B7 —— 唯一走完整四步链的切�
 注意：2in1 的发布恒 desktop 且整屏校正永不作为（I11 常量）——pcMode 与 profile 是两个正交事实
 ```
 
+**pcMode ON→OFF 迁移（2026-12-26）**：
+
+- 仅 `TABLET`：`setPcMode(false)` 在 `pcMode` 从 true 变 false 时置一次性
+  `pcModeLeftPending`；`setPcMode(true)` 清位。
+- 紧随其后的 FULL_SCREEN 驱逐事件消费该位，落位 `TOUCH_FULL`（不按窗口内 F11 解释为
+  `FULLSCREEN`）。FLOATING/SPLIT_SCREEN/MAXIMIZE/MINIMIZE 事件清位；UNKNOWN 不清位（I7）。
+- pcmode 观察者在关闭时若最后喂入状态是 `FULL_SCREEN`（驱逐先于观察者），清
+  `ohsidianShapeFedStatus` 后重喂该状态，使挂起标志被消费；`WebAbility` 同时用该事件态
+  补一次整屏校正。驱逐事件先于观察者且 live 仍 FLOATING 时，这个事件态是唯一能通过
+  `inWindowForm` 闸的校正依据。
+- 3 秒 recency：`WebAbility` 在 PC 模式关闭后 3 秒内对 FULL_SCREEN 驱逐事件做事件时
+  整屏校正；迟滞到期后的重放不能替代（此时窗口已是 FULL_SCREEN，WMS 拒绝 resize）。
+
 ### 剧本 G：布局模式 override 手动切换（触摸/桌面/auto 三态循环）
 
 ```

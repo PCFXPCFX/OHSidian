@@ -36,6 +36,18 @@
   上架（API 核实，资产 digest 更新），用户确认修复后安装正常（`USER_ACCEPTED`；未附
   hilog，未新增正式 `DEVICE_VERIFIED` 记录）。
 
+### 2026-12-26 平板窗口模式切换越界
+
+- **窗口模式关闭后小窗越界**：WMS 把 FLOATING 小窗驱逐成 FULL_SCREEN 的事件若落在
+  200ms 形态迟滞内，`ohsidianApplyWindowMode` 走 clamp（对 FULL_SCREEN 是 no-op）；
+  迟滞到期后窗口已是 FULL_SCREEN，WMS 拒绝 resize，驱逐留下的坏矩形驻留。现在
+  `WebAbility` 在 PC 模式关闭后 3 秒内对 FULL_SCREEN 驱逐事件立即做整屏校正，并在
+  pcmode 观察者侧覆盖“驱逐先于观察者”的事件序；`WindowShapeMachine` 增加一次性
+  `pcModeLeftPending`，把驱逐落位为 `TOUCH_FULL`，2in1 不受影响。
+- 证据状态：`STATIC_CONFIRMED`（源码、规格与 release 源断言）；真机复现矩阵（自由多窗
+  进出、自由多窗内 maximize、F11 沉浸、PC 模式方向切换、最小化后关模式再点开、2in1）
+  待执行，未取得 `DEVICE_VERIFIED`。
+
 ## 2.4.0-rc.3（窗口记忆、本地安装与身份修复）
 
 `versionCode 2040003` · Obsidian 1.15.1 · 渲染补丁 `rev 250` · 内核 `ink rev 64` · pandoc rev 214

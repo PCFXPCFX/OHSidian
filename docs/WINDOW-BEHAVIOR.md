@@ -31,9 +31,17 @@
 | 2in1 设备 | 窗口模式 | 立即 |
 | `isInFreeWindowMode()` 为 `true` | 窗口模式 | 立即 |
 | 状态为 FLOATING 或 SPLIT_SCREEN | 窗口模式 | 立即 |
+| 刚关闭电脑模式（3 秒内）收到 FULL_SCREEN 驱逐事件，且不在自由多窗 | 触摸全屏；事件时立即整屏校正 | 立即（不等 200 毫秒迟滞） |
 | 以上都不满足 | 触摸模式 | 延迟 200 毫秒 |
 
 离开窗口模式的延迟用来吸收过渡期多步翻转。进入窗口模式不延迟。
+
+关闭电脑模式（PC 模式）时，WMS 可能把 FLOATING 小窗驱逐成 FULL_SCREEN。该驱逐事件
+若落在离开窗口形态的 200 毫秒迟滞内，`ohsidianApplyWindowMode` 走 clamp（对
+FULL_SCREEN 是 no-op）。因此 `WebAbility` 在 PC 模式关闭后的 3 秒 recency 内，对非自由多窗的
+FULL_SCREEN 驱逐事件立即调用 `ohsidianForceFullscreenWindow`；若驱逐事件先于 pcmode
+观察者到达，观察者用最后喂入的 FULL_SCREEN 状态重喂形状机并用该状态补校正。形状机记录
+一次性 `pcModeLeftPending`，把该驱逐落位为 `TOUCH_FULL`。
 
 窗口形态下，形状机的启动种子与状态转移按窗口形状落态
 （`FREE_FLOAT`/`SPLIT`/`MAXIMIZED`/`FULLSCREEN`）。形状机的 E9 `allow*` 五守卫目前
