@@ -307,3 +307,55 @@ build-pandoc-wasm --check / check-docs。
   包内 `module.json` 版本 2.4.0/2040099，四个用户可见 Ability 的三模式声明在位；
   `ets/modules.abc` 含 `fullScreenReturnsToTouch` 与
   `OHSIDIAN_WINDOW_STATUS_FULL_SCREEN`。证据到 `BUILD_VERIFIED`，未上真机。
+
+## 第 10 轮（2026-12-27）：Obsidian 1.15.1 → 1.16.2 内核升级
+
+对《OHSidian-Obsidian内核升级 1.15.1→1.16.2 适配分析与重锚清单》做核验并按 1.16.2
+实际源码落地；逐条回应、修正与验证证据见
+[AUDIT-KERNEL-1.16.2-2026-12-27](AUDIT-KERNEL-1.16.2-2026-12-27.md)。
+
+### 核验结论
+
+- 官方件 `obsidian-1.16.2.asar.gz` 的 SHA-256（`8OQfccd…Sap/A=`）与 1.16.2 的
+  RSA-SHA256 双验证通过；原始 asar 25,644,201 B。
+- 旧 18 个锚点 15 失配 / 3 存活；重锚后脚本为 10 个 app.js + 7 个 main.js 锚点，
+  全部唯一命中。
+- **分析文档的关键错误**：1.16.2 市场安装调用 `V3e(o,t)`，`kge(o)` 只读受管插件
+  仓库（`store.read` 回调），不能按文档去改 `kge`；`bundle incomplete` 与
+  `{error}` 形态只在 `kge`，不在市场安装链。补丁改 `V3e`，保留上游 `yMe` 的抛错
+  代理重试，并对“resolve 了但解析失败”的截断体再重试一次。
+- 文档 §3.1 的三元 DST 会把 `location.reload()` 留在三元之外，打开 chooser 后仍
+  reload；实现把 setItem+reload 一起放进 fallback 分支，并在 `touch-mode.js` 的
+  `install(app)`（不是不存在的插件 `onload()`）发布 `window.__ohsidianApp`。
+- 1.15.1 官方缓存补证：pdf.js 三件 `.mjs` + `version.json` 与 1.16.2 逐字节相同；
+  `systemPreferences` 新增的一处调用受 `S.isMacOS` 守卫，不是鸿蒙新增依赖。
+
+### 落地
+
+- `scripts/obsidian-artifacts.json` 增 1.16.2 条目（保留 1.15.1/1.13.7 回滚）。
+- `scripts/update-obsidian.mjs`：重锚 vault `CS(o)`、font `ZR`、require `s/Mge`、
+  NF-015 `V3e`、install fail `ol`、load fail 的 `failedLoads` 臂、settings `m5e`、
+  main `Wi/to`、`So/F`、MIME `V`/`p,x`、frame `ot/Rt/F`、`Do`、geometry `V/le(o,u)`。
+- `scripts/patches/touch-mode.js`：发布 `window.__ohsidianApp`，rev 250 → 251。
+- `scripts/verify-asar.cjs`：同步旧混淆名断言并新增 vault 三调用点、`window.__ohsidianApp`、
+  `V3e` 补丁形态、`failedLoads` 臂、`kge` 保持上游等断言。
+- `scripts/verify-plugin-install.cjs`：NF-015 行为门禁改为驱动 `V3e`，用从 app.js
+  提取的真实 `oz/az` 常量；覆盖完整下载、代理重试一次、双重截断拒绝、普通网络错误
+  原样传播、空体拒绝、styles HTTP 错误容忍、`kge` 未被误改。
+- 文档同步：ENGINE-NOTES（1.16.2 / asar sha `2cd0ee58…48d84` / rev 251 / shim 说明）、
+  ARCHITECTURE、RELEASE、FEATURES、DEV-ENV-SETUP、README 徽标、CHANGELOG 与归档索引。
+
+### 验证
+
+- `update-obsidian.mjs 1.16.2`：哈希 + RSA 通过，重放日志无 WARNING，staged verify
+  通过；安装 asar 26,435,896 B（app.js 4,556,479 / main.js 272,957 B）。
+- 门禁：`verify-asar` 238 条 OK / 0 FAIL；`verify-plugin-install` OK；
+  `verify-safety` 35、`verify-mode-file` 19、`verify-window-machine` 69、
+  `verify-window-shape-machine` 20、`verify-workflows` 3、`verify-native-libs` 3、
+  `verify-pandoc-wasm` OK、`verify-release` 仅已声明缺口 WARN、`check-version-drift`
+  42 checks OK、`check-docs` 0 broken。
+- 本地 release HAP：`electron-default-signed.hap` 146,316,443 B，sha256
+  `e8f0bd4640b96b48a3270e68652950e13f6dc0a9935e898b0230f7abf1f8bce3`；
+  `BUILD SUCCESSFUL in 52 s 380 ms`；包内 `obsidian.asar` 与工作树逐字节一致
+  （sha256 `6f2da9de…49d5f724`），`module.json` 2.4.0/2040099，嵌入 package version 1.16.2。
+  证据到 `BUILD_VERIFIED`，未上真机（`DEVICE_VERIFIED` 待补）。

@@ -391,29 +391,29 @@ async function main() {
   // reload silently keeps the current vault. Route both to openVaultChooser,
   // which opens the starter (vault chooser) window via the working
   // desktop/createWindow path.
-  // 1.15.1 renamed the drawer pane local from `n` to `t.path` and added the
-  // async-persistence dual write `Bm(t.path),` in front of it (see the kernel
-  // notes in docs/PLATFORM-ADAPTATION.md). Keep that prefix and route only the
-  // localStorage+reload tail: `(Bm(t.path),i.app.openVaultChooser())`.
-  const drawerSwitchSrc = 'window.localStorage.setItem("mobile-selected-vault",t.path),location.reload()';
-  const drawerSwitchDst = 'i.app.openVaultChooser()';
-  const drawerSwitchApplied = '(Bm(t.path),i.app.openVaultChooser())';
-  // The settings-page vault <select> carries the SAME dead end (write the
-  // mobile key, reload, desktop shell ignores it). 1.15.1 already calls
-  // `this.app.openVaultChooser()` for its "manage-vaults" option in the same
-  // arrow handler, so `this.app` is proven in scope right at the patch site.
-  const drawerSelectSrc = 'window.localStorage.setItem("mobile-selected-vault",u),location.reload()';
-  const drawerSelectDst = 'this.app.openVaultChooser()';
-  const drawerSelectApplied = '(Bm(u),this.app.openVaultChooser())';
+  // 1.16.2 collapsed the drawer and settings vault switches into one helper
+  // `CS(o)` (called by the drawer `CS(t.path)`, the drawer-header vault role
+  // button `CS(h)` and the settings <select> `CS(d.value)`). Anchor the shared
+  // helper body once instead of the call sites: replace the mobile
+  // localStorage+reload tail with the desktop vault chooser. The reload MUST
+  // stay inside the fallback branch of the conditional - written outside it it
+  // would still run after openVaultChooser(). `mL(o)` stays in front and the
+  // untouched path keeps the stock setItem+reload behavior.
+  // The chooser is reached through window.__ohsidianApp, published by
+  // touch-mode.js rev 251 (window.app; touch-mode.js is not a plugin and has
+  // no onload()).
+  const vaultSwitchSrc = 'window.localStorage.setItem("mobile-selected-vault",o),location.reload()';
+  const vaultSwitchDst = '(window.__ohsidianApp&&typeof window.__ohsidianApp.openVaultChooser==="function"?window.__ohsidianApp.openVaultChooser():(window.localStorage.setItem("mobile-selected-vault",o),location.reload()))';
+  const vaultSwitchApplied = 'window.__ohsidianApp&&typeof window.__ohsidianApp.openVaultChooser==="function"?window.__ohsidianApp.openVaultChooser():';
   // Obsidian's font picker candidates (Zne): a hardcoded seed list plus a
   // desktop-font probe table that mostly misses on HarmonyOS, and the
   // engine does not implement the get-fonts module - so settings show
   // only Inter / Source Code Pro. Inject the full system family list
   // (published by ArkTS as cfg.systemFonts, surfaced at boot as
   // window.__ohsidianSystemFonts).
-  // 1.15.1 moved this into the lazy font loader `ele()` (seed `let o=[...]`).
-  const fontListSrc = 'let o=["Inter","Source Code Pro"];$A=o;';
-  const fontListDst = 'let o=["Inter","Source Code Pro"].concat(window.__ohsidianSystemFonts||[]);$A=o;';
+  // 1.16.2 lazy font loader `Qve()`: seed `let o=[...];ZR=o;`.
+  const fontListSrc = 'let o=["Inter","Source Code Pro"];ZR=o;';
+  const fontListDst = 'let o=["Inter","Source Code Pro"].concat(window.__ohsidianSystemFonts||[]);ZR=o;';
   // The delete confirmation dialog shows a stock "moved to your .trash
   // folder" notice on the local branch (trashOption is forced "local" by
   // the trash hook). Swap that notice for the OHSidian destination note:
@@ -449,10 +449,10 @@ async function main() {
   // "模式一换插件就坏". Force `a` to false: the whitelist still resolves first,
   // everything else falls through to the real require, and `rd.isMobile` (the
   // actual mobile LAYOUT) is untouched.
-  // 1.15.1 also rewrote loadPlugin(): the emulate-mobile flag is now `l` and
-  // the whitelist shim is `c=p=>Object.hasOwn(_oe,p)?`.
-  const pluginRequireSrc = 'l=document.body.hasClass("emulate-mobile"),c=p=>Object.hasOwn(_oe,p)?';
-  const pluginRequireDst = 'l=!1,c=p=>Object.hasOwn(_oe,p)?';
+  // 1.16.2 loadPlugin(): the node-branch flag is `s`, the whitelist shim is
+  // `l=p=>Object.hasOwn(Mge,p)?` (deprecated table `Mge`, bundled table `Sge`).
+  const pluginRequireSrc = 's=document.body.hasClass("emulate-mobile"),l=p=>Object.hasOwn(Mge,p)?';
+  const pluginRequireDst = 's=!1,l=p=>Object.hasOwn(Mge,p)?';
 
   /* -------------------------------------------------------------------------
      NF-015 (report 2026-11-22): plugin downloads used to be written to disk
@@ -463,50 +463,59 @@ async function main() {
      with SyntaxError -> the generic 563 "插件加载失败" notice, forever, with no
      trace in any log (the audit caught a deterministic truncation point at
      1,548,288 bytes; nutstore-sync 1.6.2, 4,182,455 bytes, is exactly the kind
-     that hits it). 1.13.x had this spread over the tslib state machine of
-     installPlugin (`case 1` / `case 2` / `case 12`); Obsidian 1.15.1 collapsed
-     the whole download into one helper `UEe()`, so the patch is now a single
-     function replacement: fetch the manifest, fetch main.js, PARSE it exactly
-     the way loadPlugin will (`replace(TV,"")+IV` evaluated as a function
-     body), retry once through the release proxy when the body does not parse,
-     and throw a marked "incomplete" error instead of letting a doomed plugin
-     reach disk. Parsing 4 MB costs ~100 ms, once, at install time only.
+     that hits it). 1.16.2's marketplace installPlugin() calls `V3e(o,t)`:
+     manifest via `.arrayBuffer()`, main.js via `.text()`, styles via
+     `.arrayBuffer()` (404 optional). The fetch wrapper `rr()` -> `yMe()`
+     retries through the release proxy only when the request THROWS; a body
+     that resolves truncated still reaches `vn(i.replace(oz,"")+az)` and is
+     written. `kge(o)` is NOT this path: it only reads the managed-plugin
+     store (`store.read`), has no network fetch and never installs a plugin.
+     So patch the whole `V3e` helper: keep the kernel's transforms
+     (`oz` strips sourceMappingURL data URLs, `az` appends the nosourcemap
+     marker), PARSE main.js as a function body the way loadPlugin will,
+     retry once through the release proxy when the body does not parse (the
+     upstream yMe retry never sees a resolved truncated body), and throw a
+     marked "incomplete" error before anything reaches disk. The manifest and
+     styles results stay in upstream's ArrayBuffer shape. Parsing 4 MB costs
+     ~100 ms, once, at install time only.
      ------------------------------------------------------------------------- */
-  const PLUGIN_FETCH_SRC = 'async function UEe(o,t){let e=await sr(Xm(o,t,$h)).text,i=await sr(Xm(o,t,UT)).text;i=i.replace(TV,"")+IV;let r=null;try{r=await sr(Xm(o,t,qT)).text}catch(n){if(!(n instanceof kp))throw n}return{manifest:e,main:i,styles:r}}';
+  const PLUGIN_FETCH_SRC = 'async function V3e(o,t){let e=await rr(Hb(o,t,Fn)).arrayBuffer,i=await rr(Hb(o,t,Na)).text,r=vn(i.replace(oz,"")+az),n=null;try{n=await rr(Hb(o,t,Xs)).arrayBuffer}catch(a){if(!(a instanceof Td))throw a}return{manifest:e,main:r,styles:n}}';
   /* The sentinels let scripts/verify-plugin-install.cjs slice this function out
      of the shipped app.js and drive it against synthetic downloads, so a patch
      that is present but inert fails the gate instead of shipping. */
   const PLUGIN_FETCH_DST = [
     '/*OHSIDIAN-PLUGIN-FETCH*/',
-    'async function UEe(o,t){',
-    'let e=await sr(Xm(o,t,$h)).text;',
-    'var ohParses=function(v){try{new Function(String(v).replace(TV,"")+IV);return true}catch(err){return false}};',
+    'async function V3e(o,t){',
+    'var ohParses=function(v){try{new Function(String(v).replace(oz,"")+az);return true}catch(err){return false}};',
     'var ohIncomplete=function(v){var err=new Error("plugin main.js incomplete ("+(v?String(v).length:0)+" chars)");err.__ohsidianPluginDownloadIncomplete=true;return err};',
-    'var ohUrl=Xm(o,t,UT);',
-    'var ohMain=await sr(ohUrl).text;',
+    'let e=await rr(Hb(o,t,Fn)).arrayBuffer;',
+    'var ohUrl=Hb(o,t,Na);',
+    'let i=await rr(ohUrl).text;',
+    'var ohMain=i;',
     'if(!ohParses(ohMain)||String(ohMain).length<64){',
     'try{console.warn("[OHSidian] plugin main.js looks truncated, retrying through the release proxy:",ohUrl)}catch(eW){}',
     'var ohRetry=null;',
-    'try{ohRetry=await sr("https://releases.obsidian.md/proxy?url="+encodeURIComponent(ohUrl)).text}catch(eR){throw ohIncomplete(ohMain)}',
+    'try{ohRetry=await rr("https://releases.obsidian.md/proxy?url="+encodeURIComponent(ohUrl)).text}catch(eR){throw ohIncomplete(ohMain)}',
     'if(!ohParses(ohRetry)||String(ohRetry).length<64)throw ohIncomplete(ohRetry);',
     'ohMain=ohRetry;',
     '}',
-    'var i=ohMain.replace(TV,"")+IV;',
-    'let r=null;try{r=await sr(Xm(o,t,qT)).text}catch(n){if(!(n instanceof kp))throw n}',
-    'return{manifest:e,main:i,styles:r}}',
+    'let r=vn(ohMain.replace(oz,"")+az),n=null;',
+    'try{n=await rr(Hb(o,t,Xs)).arrayBuffer}catch(a){if(!(a instanceof Td))throw a}',
+    'return{manifest:e,main:r,styles:n}}',
     '/*OHSIDIAN-PLUGIN-FETCH-END*/',
   ].join('\n');
-  /* installPlugin() failure surface (1.15.1 shape):
-     `catch(d){return console.error(d),l(zo.msgFailedToInstallPlugin({name:a}))}`
+  /* installPlugin() failure surface (1.16.2 shape):
+     `catch(d){return console.error(d),l(ol.msgFailedToInstallPlugin({name:a}))}`
      where `l()` is the local notice helper (drop is-loading, auto-hide 3 s). */
-  const pluginInstallFailSrc = 'catch(d){return console.error(d),l(zo.msgFailedToInstallPlugin({name:a}))}';
-  const pluginInstallFailDst = 'catch(d){return console.error(d),l((d&&(d.__ohsidianPluginDownloadIncomplete===true||d instanceof SyntaxError))?"安装失败：插件文件下载不完整（疑似网络截断），请更换网络后重试":zo.msgFailedToInstallPlugin({name:a}))}';
+  const pluginInstallFailSrc = 'catch(d){return console.error(d),l(ol.msgFailedToInstallPlugin({name:a}))}';
+  const pluginInstallFailDst = 'catch(d){return console.error(d),l((d&&(d.__ohsidianPluginDownloadIncomplete===true||d instanceof SyntaxError))?"安装失败：插件文件下载不完整（疑似网络截断），请更换网络后重试":ol.msgFailedToInstallPlugin({name:a}))}';
   /* A plugin that is ALREADY broken on disk (installed before this fix) keeps
      failing at loadPlugin's eval with SyntaxError. Give that failure its own
      actionable notice instead of the generic 563 so support can tell the two
      apart: 563 + SyntaxError = the file itself is incomplete. */
-  const pluginLoadSyntaxSrc = 'catch(n){return this.loadingPluginId=null,new R(w.interface.msgFailedToLoadPlugin({plugin:e})),console.error("Plugin failure: "+e,n),!1}';
-  const pluginLoadSyntaxDst = 'catch(n){return this.loadingPluginId=null,new R(w.interface.msgFailedToLoadPlugin({plugin:e})),(n instanceof SyntaxError)&&(new R("插件「"+e+"」的 main.js 无法解析：文件可能下载不完整。请在插件市场卸载后更换网络重新安装。",12e3),console.error("[OHSidian] plugin file unparsable (truncated download?): "+e+" :: "+(n&&n.message))),console.error("Plugin failure: "+e,n),!1}';
+  /* 1.16.2 added the failedLoads bookkeeping arm; keep it verbatim. */
+  const pluginLoadSyntaxSrc = 'catch(a){return this.loadingPluginId=null,Object.hasOwn(this.plugins,e)&&this.failedLoads.add(e),new O(w.interface.msgFailedToLoadPlugin({plugin:e})),console.error("Plugin failure: "+e,a),!1}';
+  const pluginLoadSyntaxDst = 'catch(a){return this.loadingPluginId=null,Object.hasOwn(this.plugins,e)&&this.failedLoads.add(e),new O(w.interface.msgFailedToLoadPlugin({plugin:e})),(a instanceof SyntaxError)&&(new O("插件「"+e+"」的 main.js 无法解析：文件可能下载不完整。请在插件市场卸载后更换网络重新安装。",12e3),console.error("[OHSidian] plugin file unparsable (truncated download?): "+e+" :: "+(a&&a.message))),console.error("Plugin failure: "+e,a),!1}';
   /* NF-018 (report 2026-11-22): the kernel's desktop secretStorage adapter
      reads window.electron.remote.safeStorage, which this engine does not
      implement (0 hits in the wrapper main.js and the ArkTS tree). Giving it
@@ -528,17 +537,14 @@ async function main() {
      may reuse one group's DOM for the other. Append the position index to the
      heading / plain branches so every key is unique and still stable across
      re-renders (re-renders keep the definition order); id-keyed definitions
-     are already unique and keep their upstream key. 1.15.1 minified the helper
-     to `AEe`. */
-  const settingsDefKeySrc = 'function AEe(o,t){return o.id?o.type+":id:"+o.id:o.heading?o.type+":"+o.heading:o.type+"#"+t}';
-  const settingsDefKeyDst = 'function AEe(o,t){return o.id?o.type+":id:"+o.id:(o.heading?o.type+":"+o.heading:o.type)+"#"+t}';
+     are already unique and keep their upstream key. 1.16.2 minifies the helper
+     to `m5e`. */
+  const settingsDefKeySrc = 'function m5e(o,t){return o.id?o.type+":id:"+o.id:o.heading?o.type+":"+o.heading:o.type+"#"+t}';
+  const settingsDefKeyDst = 'function m5e(o,t){return o.id?o.type+":id:"+o.id:(o.heading?o.type+":"+o.heading:o.type)+"#"+t}';
   const APP_BODY_PATCHES = [
-    [drawerSwitchSrc, drawerSwitchDst, drawerSwitchApplied, 'vault drawer switch routed to openVaultChooser',
-      'vault drawer switch site not found (app.js layout changed?); ' +
-      'drawer vault switching will silently no-op in touch mode'],
-    [drawerSelectSrc, drawerSelectDst, drawerSelectApplied, 'settings-page vault switch routed to openVaultChooser',
-      'settings vault-select site not found (app.js layout changed?); ' +
-      'switching vault from the settings dropdown will silently no-op'],
+    [vaultSwitchSrc, vaultSwitchDst, vaultSwitchApplied, 'vault switch helper CS() routed to openVaultChooser (drawer/header/settings)',
+      'vault switch helper CS() site not found (app.js layout changed?); ' +
+      'vault switching will silently no-op in touch mode'],
     [fontListSrc, fontListDst, fontListDst, 'system font list injected into the settings font picker',
       'font picker seed site not found (app.js layout changed?); ' +
       'settings will show only Inter / Source Code Pro'],
@@ -551,11 +557,11 @@ async function main() {
     [pluginRequireSrc, pluginRequireDst, pluginRequireDst, 'plugin require() no longer gated by EmulateMobile (touch mode)',
       'loadPlugin require-shim site not found (app.js layout changed?); ' +
       'touch mode will keep failing every plugin that requires a Node module'],
-    // NF-015: plugin install integrity (report 2026-11-22). 1.15.1's single
-    // download helper UEe() carries the whole defence in one replacement.
+    // NF-015: plugin install integrity (report 2026-11-22). 1.16.2's install
+    // download helper V3e() carries the whole defence in one replacement.
     [PLUGIN_FETCH_SRC, PLUGIN_FETCH_DST, '/*OHSIDIAN-PLUGIN-FETCH*/',
       'plugin install: manifest+main.js parsed and retried before any write',
-      'plugin download helper UEe() site not found (app.js layout changed?); ' +
+      'plugin download helper V3e() site not found (app.js layout changed?); ' +
       'a truncated plugin main.js will still be written unchecked'],
     [pluginInstallFailSrc, pluginInstallFailDst, '插件文件下载不完整（疑似网络截断）',
       'plugin install: incomplete download gets an explicit message',
@@ -601,14 +607,15 @@ async function main() {
        process.versions shim may be silently ignored if the engine made the
        object read-only, so also patch the gate's definition textually. The
        parsed major has exactly two consumers (verified by string search:
-       `$t>=29` for plugin-script-root, `$t<21` for the gate), so flooring it
-       at 28 is safe and keeps every later logic branch on the same side.
-       1.15.1 renamed the minified pair (fo/bo -> fi/$t); the value `28.2.3`
+       `to>=29` for plugin-script-root, `to<21` for the gate, and the new
+       `to>=37` webview input-throttle branch), so flooring it at 28 is safe
+       and keeps every later logic branch on the same side.
+       1.16.2 renamed the minified pair (fi/$t -> Wi/to); the value `28.2.3`
        and the gate semantics are unchanged - do NOT raise the shim. */
-    const GATE_DEF = '$t=parseInt(fi.split(".")[0])';
+    const GATE_DEF = 'to=parseInt(Wi.split(".")[0])';
     if (mainSrc.includes(GATE_DEF)) {
-      mainSrc = mainSrc.replace(GATE_DEF, '$t=Math.max(parseInt(fi.split(".")[0]),28)');
-      log('version-floor gate patched ($t floored at 28)');
+      mainSrc = mainSrc.replace(GATE_DEF, 'to=Math.max(parseInt(Wi.split(".")[0]),28)');
+      log('version-floor gate patched (to floored at 28)');
     } else if (mainSrc.includes('no longer supported')) {
       log('WARNING: version-floor gate pattern not found - upstream may have changed it; investigate manually');
     }
@@ -617,13 +624,13 @@ async function main() {
        updater would only burn battery checking obsidian.md. main.js gates
        the updater on (workBuild || config.updateDisabled) and emits "disable"
        when set - force the flag so every boot starts with updates off,
-       regardless of what the global config says. 1.15.1 renamed the minified
-       pair (at/D -> no/k) and the flag now lives on the config object `k`. */
-    const UPDATER_DISABLE_SRC = '(no||k.updateDisabled)&&(e.emit("disable",!0)';
+       regardless of what the global config says. 1.16.2 renamed the minified
+       pair (no/k -> So/F) and the flag now lives on the config object `F`. */
+    const UPDATER_DISABLE_SRC = '(So||F.updateDisabled)&&(e.emit("disable",!0)';
     // NOTE: `||` binds tighter than `=`, so the assignment MUST get its own
-    // parens - `(no||k.updateDisabled=!0)` would parse as
-    // `(no||k.updateDisabled)=!0` and fail with "Invalid left-hand side".
-    const UPDATER_DISABLE_DST = '(no||(k.updateDisabled=!0))&&(e.emit("disable",!0)';
+    // parens - `(So||F.updateDisabled=!0)` would parse as
+    // `(So||F.updateDisabled)=!0` and fail with "Invalid left-hand side".
+    const UPDATER_DISABLE_DST = '(So||(F.updateDisabled=!0))&&(e.emit("disable",!0)';
     if (mainSrc.includes(UPDATER_DISABLE_SRC)) {
       mainSrc = mainSrc.replace(UPDATER_DISABLE_SRC, UPDATER_DISABLE_DST);
       log('auto-updater force-disabled (updateDisabled latched true)');
@@ -636,14 +643,14 @@ async function main() {
        without a JavaScript MIME type; pdf.js then silently falls back to a
        "fake worker" on the UI thread, which is exactly the slow/white PDF
        loading path. Set a small extension->MIME map on the same response.
-       1.15.1 handle branch: path variable `s`, header object `E` (Headers). */
-    const APP_MIME_SRC = 'return E.set("Access-Control-Allow-Origin","*")';
-    const APP_MIME_DST = 'let _ohExt=String(s).toLowerCase();let _ohDot=_ohExt.lastIndexOf(".");_ohExt=_ohDot>=0?_ohExt.slice(_ohDot):"";let _ohMap={".mjs":"text/javascript; charset=utf-8",".js":"text/javascript; charset=utf-8",".wasm":"application/wasm",".css":"text/css; charset=utf-8",".json":"application/json",".html":"text/html; charset=utf-8",".pdf":"application/pdf",".svg":"image/svg+xml",".ttf":"font/ttf",".otf":"font/otf",".woff":"font/woff",".woff2":"font/woff2"};if(_ohMap[_ohExt])E.set("Content-Type",_ohMap[_ohExt]);return E.set("Access-Control-Allow-Origin","*")';
+       1.16.2 handle branch: path variable `s`, header object `V` (Headers). */
+    const APP_MIME_SRC = 'return V.set("Access-Control-Allow-Origin","*")';
+    const APP_MIME_DST = 'let _ohExt=String(s).toLowerCase();let _ohDot=_ohExt.lastIndexOf(".");_ohExt=_ohDot>=0?_ohExt.slice(_ohDot):"";let _ohMap={".mjs":"text/javascript; charset=utf-8",".js":"text/javascript; charset=utf-8",".wasm":"application/wasm",".css":"text/css; charset=utf-8",".json":"application/json",".html":"text/html; charset=utf-8",".pdf":"application/pdf",".svg":"image/svg+xml",".ttf":"font/ttf",".otf":"font/otf",".woff":"font/woff",".woff2":"font/woff2"};if(_ohMap[_ohExt])V.set("Content-Type",_ohMap[_ohExt]);return V.set("Access-Control-Allow-Origin","*")';
     // Electron still exposes registerFileProtocol; when that branch wins the
     // handler builds a callback object instead of a Response. Patch both.
-    // 1.15.1 file-protocol branch: path `d`, headers object `T`.
-    const APP_MIME_FILE_SRC = 's({path:d,headers:T})';
-    const APP_MIME_FILE_DST = '(function(){let _ohExt=String(d).toLowerCase();let _ohDot=_ohExt.lastIndexOf(".");_ohExt=_ohDot>=0?_ohExt.slice(_ohDot):"";let _ohMap={".mjs":"text/javascript; charset=utf-8",".js":"text/javascript; charset=utf-8",".wasm":"application/wasm",".css":"text/css; charset=utf-8",".json":"application/json",".html":"text/html; charset=utf-8",".pdf":"application/pdf",".svg":"image/svg+xml",".ttf":"font/ttf",".otf":"font/otf",".woff":"font/woff",".woff2":"font/woff2"};if(_ohMap[_ohExt])T["Content-Type"]=_ohMap[_ohExt]})(),s({path:d,headers:T})';
+    // 1.16.2 file-protocol branch: path `p`, headers object `x`.
+    const APP_MIME_FILE_SRC = 's({path:p,headers:x})';
+    const APP_MIME_FILE_DST = '(function(){let _ohExt=String(p).toLowerCase();let _ohDot=_ohExt.lastIndexOf(".");_ohExt=_ohDot>=0?_ohExt.slice(_ohDot):"";let _ohMap={".mjs":"text/javascript; charset=utf-8",".js":"text/javascript; charset=utf-8",".wasm":"application/wasm",".css":"text/css; charset=utf-8",".json":"application/json",".html":"text/html; charset=utf-8",".pdf":"application/pdf",".svg":"image/svg+xml",".ttf":"font/ttf",".otf":"font/otf",".woff":"font/woff",".woff2":"font/woff2"};if(_ohMap[_ohExt])x["Content-Type"]=_ohMap[_ohExt]})(),s({path:p,headers:x})';
     if (mainSrc.includes(APP_MIME_DST)) {
       log('app:// MIME map already present (module worker can load)');
     } else if (mainSrc.includes(APP_MIME_SRC)) {
@@ -661,8 +668,8 @@ async function main() {
       log('WARNING: app:// file-protocol anchor not found');
     }
     /* Round 93 (93e): default the window frame to NATIVE. Upstream reads
-       the GLOBAL config (1.13.x `D`, 1.15.1 `k` = <userData>/obsidian.json)
-       once at startup: `Ke=k.frame==="native"` -> every unset value (the stock
+       the GLOBAL config (1.13.x `D`, 1.16.2 `F` = <userData>/obsidian.json)
+       once at startup: `ot=F.frame==="native"` -> every unset value (the stock
        "hidden" frameless) creates frameless windows whose WMS min/max/close
        buttons float over the content and collide with Obsidian's own top-right
        controls on this device (hidden was unverifiable-by-settings too:
@@ -671,8 +678,8 @@ async function main() {
        migrations 93b/93d wrote the wrong file and were inert). Reversing
        the default keeps explicit choices intact: "hidden"/"custom" still
        produce frameless windows, an unset value now means native. */
-    const FRAME_DEFAULT_SRC = 'Ke=k.frame==="native",vt=Ke?"default":"hidden"';
-    const FRAME_DEFAULT_DST = 'Ke=k.frame==="native"||k.frame==null,vt=Ke?"default":"hidden"';
+    const FRAME_DEFAULT_SRC = 'ot=F.frame==="native",Rt=ot?"default":"hidden"';
+    const FRAME_DEFAULT_DST = 'ot=F.frame==="native"||F.frame==null,Rt=ot?"default":"hidden"';
     if (mainSrc.includes(FRAME_DEFAULT_DST)) {
       log('frame default already patched (unset -> native)');
     } else if (mainSrc.includes(FRAME_DEFAULT_SRC)) {
@@ -682,7 +689,7 @@ async function main() {
       log('WARNING: frame default pattern not found - windows keep the hidden-frameless default; ' +
         'set 窗口边框样式 = 原生 manually in settings if the caption collides');
     }
-    /* R1 (kernel-upgrade audit 2026-11-23): 1.15.1 main.js reads
+    /* R1 (kernel-upgrade audit 2026-11-23): 1.16.2 main.js reads
        `r.nativeTheme.shouldUseDarkColors` on the window-creation path (starter
        window `systemTheme`, appearance following). The engine's main-process
        shim does not implement a nativeTheme module, so an unguarded dereference
@@ -690,8 +697,8 @@ async function main() {
        screen). One-line guard: an absent module simply means "not dark".
        The long-term fix belongs in the engine (NativeThemeAdapter already
        exists renderer-side); this keeps the app bootable until then. */
-    const NATIVE_THEME_SRC = 'ro=()=>r.nativeTheme.shouldUseDarkColors?"theme-dark":"theme-light"';
-    const NATIVE_THEME_DST = 'ro=()=>((r.nativeTheme&&r.nativeTheme.shouldUseDarkColors)?"theme-dark":"theme-light")';
+    const NATIVE_THEME_SRC = 'Do=()=>r.nativeTheme.shouldUseDarkColors?"theme-dark":"theme-light"';
+    const NATIVE_THEME_DST = 'Do=()=>((r.nativeTheme&&r.nativeTheme.shouldUseDarkColors)?"theme-dark":"theme-light")';
     if (mainSrc.includes(NATIVE_THEME_DST)) {
       log('nativeTheme guard already present');
     } else if (mainSrc.includes(NATIVE_THEME_SRC)) {
@@ -707,12 +714,13 @@ async function main() {
        though the shell restores the old `<vaultId>.json` on next launch.
        Device evidence (BKY-W10, 2026-12-21): dragging a PC/free window to a
        new position and force-stopping reopened at the previous saved rect.
-       Persist the in-memory state after the existing 100 ms E() update
+       Persist the in-memory state after the existing 100 ms V() update
        settles; the 250 ms trailing timer coalesces drag events. The upstream
        close handler still saves synchronously on a clean close. The anchor is
-       the vault BrowserWindow's resize/move debounce in Obsidian 1.15.1. */
-    const WINDOW_GEOMETRY_SRC = 'let j;function $(){clearTimeout(j),j=setTimeout(E,100)}';
-    const WINDOW_GEOMETRY_DST = 'let j,jg;/*OHSIDIAN-GEOMETRY-PERSIST*/function $(){clearTimeout(j),j=setTimeout(E,100),clearTimeout(jg),jg=setTimeout(function(){re(o,u)},250)}';
+       the vault BrowserWindow's resize/move debounce in Obsidian 1.16.2
+       (`le(o,u)` is the save helper the close handler already calls). */
+    const WINDOW_GEOMETRY_SRC = 'let j;function $(){clearTimeout(j),j=setTimeout(V,100)}';
+    const WINDOW_GEOMETRY_DST = 'let j,jg;/*OHSIDIAN-GEOMETRY-PERSIST*/function $(){clearTimeout(j),j=setTimeout(V,100),clearTimeout(jg),jg=setTimeout(function(){le(o,u)},250)}';
     if (mainSrc.includes('/*OHSIDIAN-GEOMETRY-PERSIST*/')) {
       log('window geometry persistence already patched');
     } else if (mainSrc.includes(WINDOW_GEOMETRY_SRC)) {

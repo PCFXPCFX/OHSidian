@@ -18,3 +18,4 @@
 | [HEVC-HARDWARE-DECODE-ANALYSIS](HEVC-HARDWARE-DECODE-ANALYSIS.md) | HEVC 硬解可行性取证 | 结论一句话：引擎解码桥缺像素格式，等上游修复 |
 | [B-NATIVE-OVERLAY](B-NATIVE-OVERLAY.md) | 内联原生视频覆盖层设计 | 已改为引擎感知设置项，默认关闭 |
 | [AUDIT-ISSUE3-2026-12-27](AUDIT-ISSUE3-2026-12-27.md) | Issue #3 两份分屏分析文档核验、取舍与改动审计 | 根因与分屏 pane 语义仍待真机验证 |
+| [AUDIT-KERNEL-1.16.2-2026-12-27](AUDIT-KERNEL-1.16.2-2026-12-27.md) | Obsidian 1.15.1 → 1.16.2 分析文档核验、重锚实现与验证证据 | 结论已并入代码与顶层文档，真机回归待补 |

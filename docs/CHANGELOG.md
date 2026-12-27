@@ -6,9 +6,38 @@
 
 ## 2.4.0（正式版）
 
-`versionCode 2040099` · Obsidian 1.15.1 · 渲染补丁 `rev 250` · 内核 `ink rev 64` · pandoc rev 214
+`versionCode 2040099` · Obsidian 1.16.2 · 渲染补丁 `rev 251` · 内核 `ink rev 64` · pandoc rev 214
 
 ---
+
+### 2026-12-27 Obsidian 内核 1.15.1 → 1.16.2
+
+- **内核升级**：官方 `obsidian-1.16.2.asar.gz` 经 SHA-256 与钉住证书的 RSA-SHA256
+  双验证；原始 asar 25,644,201 B，app.js 3,805,469 B、main.js 232,328 B。1.15.1
+  回滚条目继续保留在 `scripts/obsidian-artifacts.json`。
+- **全锚点重锚**：18 个文本锚点中 15 个失配、3 个存活（删除对话框文案、PDF 画布上限、
+  secretStorage 兜底）。vault 换仓改为 1.16.2 的共享 `CS(o)` 单点补丁，覆盖 drawer、
+  drawer header 新按钮与 settings 下拉三处；`app://` MIME 补丁与 PDF 模块 worker 按新
+  混淆名重锚。`pdf.js` 三件及 `version.json` 经逐字节比对仍为 5.3.34，与 1.15.1 相同。
+- **插件安装完整性（NF-015）**：1.16.2 市场安装走 `V3e(o,t)`；`kge()` 只是受管插件
+  仓库的读取（`store.read`），不改它。补丁保留上游 `rr()/yMe()` 对抛错请求的代理重试，
+  并在 `V3e` 内按真实 `oz/az` 变换解析校验 main.js；解析失败再经 release proxy 重试
+  一次，仍失败则抛带标记的“下载不完整”错误，不写盘。加载失败臂保留 1.16.2 新增的
+  `failedLoads.add(e)` 记账。
+- **渲染补丁 rev 250 → 251**：`touch-mode.js` 发布 `window.__ohsidianApp` 供 vault 路由
+  使用；引擎版本 shim 保持 28.2.3，新增的 `to>=37` 分支与既有 `to>=29` 分支在引擎上
+  恒 false，不抬高。
+- **门禁**：`verify-asar` 同步全部重锚点；`verify-plugin-install` 的 NF-015 行为门禁改为
+  驱动 `V3e`（真实 `oz/az` 常量、代理重试一次、截断拒绝、styles HTTP 错误容忍、普通
+  网络错误原样传播）；新增 `failedLoads` 臂、安装失败文案与 `kge` 未被误改的断言。
+- **验证**：`STATIC_CONFIRMED`（旧表 18 个锚点中 15 失配、3 存活；重锚后新脚本为
+  10 个 app.js + 7 个 main.js 锚点，全部命中且唯一；pdf.js 三件与 1.15.1 逐字节相同）+
+  `UNIT_TESTED`（`verify-asar` 238 条 OK、0 FAIL；`verify-plugin-install` 全绿）+
+  `BUILD_VERIFIED`（本地 release HAP 146,316,443 B，sha256
+  `e8f0bd4640b96b48a3270e68652950e13f6dc0a9935e898b0230f7abf1f8bce3`；包内
+  `obsidian.asar` 与工作树逐字节一致，versionName/versionCode 为 2.4.0/2040099）；
+  `DEVICE_VERIFIED` 待真机按
+  [内核升级审计](archive/AUDIT-KERNEL-1.16.2-2026-12-27.md) 的回归清单执行。
 
 ### 2026-12-22 正式版
 

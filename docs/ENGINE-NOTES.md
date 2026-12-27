@@ -14,8 +14,13 @@
 | `libelectron.so` | 186,990,528 B，sha256 `3afb8387…de46` | `electron/libs/arm64-v8a` |
 | `libadapter.so` | 7,807,136 B，sha256 `d6ab5617…d687` | 同上 |
 | `libffmpeg.so` | 2,206,464 B，sha256 `9e1d6a49…b1b8` | 同上 |
-| Obsidian | 1.15.1，asar sha256 `42bf7f34…bb2eb` | `scripts/obsidian-artifacts.json` |
-| 渲染补丁 | rev 250 | `scripts/patches/touch-mode.js` |
+| Obsidian | 1.16.2，asar sha256 `2cd0ee58…48d84` | `scripts/obsidian-artifacts.json` |
+| 渲染补丁 | rev 251 | `scripts/patches/touch-mode.js` |
+
+JS 侧 `process.versions.electron` 由 `main-process.js` 与 `touch-mode.js` 的 shim 统一为
+`28.2.3`（引擎原生值 `v40.0.1-release` 的 major 解析为非数，shim 走兜底）。主进程
+`to=parseInt(Wi.split(".")[0])` 因此为 28：`to<21`、`to>=29`、1.16.2 新增的 `to>=37`
+三个分支都为 false。不要把 shim 或文本 floor 抬高。
 
 原生库的唯一事实来源是 `scripts/native-libs-manifest.json`：`verify-native-libs.cjs`
 按它校验 ELF 魔数 / 尺寸 / sha256，`check-version-drift.cjs` 再把它与本表、

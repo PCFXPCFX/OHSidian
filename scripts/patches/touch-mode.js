@@ -6996,7 +6996,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="250";
+var OHSIDIAN_PATCH_REV="251";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the
@@ -7111,6 +7111,11 @@ function ohsidianBuildStatusLines(){
 }
 var install=function(app){
   if(!app||!app.commands||typeof app.commands.addCommand!=="function")return false;
+  /* rev251: the 1.16.2 vault-switch helper CS(o) is patched to call
+     window.__ohsidianApp.openVaultChooser() instead of the mobile
+     localStorage+reload dead end. Publish the app handle here (this block is
+     a plain injected script, not a plugin - there is no onload()). */
+  try{window.__ohsidianApp=app}catch(e){}
   /* Round 93 (93e): the frame default is enforced by the MAIN-PROCESS body
      patch (update-obsidian.mjs main(): Ae=D.frame==="native" becomes
      "unset counts as native"). The renderer-side migration (93b/93c/93d)

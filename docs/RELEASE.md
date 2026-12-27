@@ -35,9 +35,9 @@
 - [ ] 内置 Pandoc 的三份许可证与源码声明随包：`node scripts/build-pandoc-wasm.mjs --check`
       输出 `licenses present`，`node scripts/verify-pandoc-wasm.cjs` 的许可断言（GPL 全文 /
       shim MIT / 声明含 sha256 / 项目 LICENSE 已登记）全过。
-- [ ] 内核 pin 与锚点：`resfile/resources/app/package.json` version = `1.15.1`
-      （`scripts/obsidian-artifacts.json` 有该条目），`--repatch` 日志 **无 `WARNING:`**，
-      `verify-asar` 的 nativeTheme / `Ix="28.2.3"` / `if($t<21)` 断言通过。
+- [ ] 内核 pin 与锚点：`resfile/resources/app/package.json` version = `1.16.2`
+       （`scripts/obsidian-artifacts.json` 有该条目），`--repatch` 日志 **无 `WARNING:`**，
+      `verify-asar` 的 nativeTheme / `QM="28.2.3"` / `if(to<21)` 断言通过。
 - [ ] 引擎原生库不是 LFS 指针：`node scripts/verify-native-libs.cjs` 输出
       `NATIVE-LIBS VERIFY: OK`（当前基座 3 只 `.so` 的 ELF 魔数 / 尺寸 / sha256，
       清单来自 `scripts/native-libs-manifest.json`；换引擎时 manifest、ENGINE-NOTES、
@@ -113,9 +113,9 @@ hvigorw assembleHap --mode module -p product=default -p buildMode=debug --no-dae
       （`verify-asar` 的 PluginManager 工厂门禁已覆盖"压缩类被补丁截断"这类回归）；
 - [ ] 设置 → 手写笔可打开，笔能出墨，关闭后 PDF 叠层为 0；
 - [ ] 打开 PDF 写一笔，离开后注释位置正确（不整体左下偏移）；
-- [ ] 关于页显示与 `AppScope/app.json5` 一致的版本、内核 `1.15.1`；弹窗/深浅色跟随/PDF 打开/删除文案/换仓/字体列表冒烟正常。
+- [ ] 关于页显示与 `AppScope/app.json5` 一致的版本、内核 `1.16.2`；弹窗/深浅色跟随/PDF 打开/删除文案/换仓/字体列表冒烟正常。
 - [ ] 微信输入法：前缀 + 手写候选 + 退格一次，正文不被吞（清单见 [IME-BRIDGE](IME-BRIDGE.md) §4）。
-- [ ] 出货 HAP 归档：记录构建提交（须含 `ink rev 64`、touch rev 250）、HAP sha256、`asar-fingerprint` 的
+- [ ] 出货 HAP 归档：记录构建提交（须含 `ink rev 64`、touch rev 251）、HAP sha256、`asar-fingerprint` 的
       app.js / main.js 内容指纹，写入 Release 说明；tag 指向该构建提交，避免"tag ≠ 实际出货"。
 
 本地 HAP 只用于冒烟；对外发布包由 CI 以 tag 重新构建。

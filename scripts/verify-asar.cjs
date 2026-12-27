@@ -100,7 +100,7 @@ try {
     'app settings engine diagnostics':
       app.includes('Obsidian 内核') && app.includes('Chromium 内核') &&
       app.includes('Electron 版本') && app.includes('Node 版本'),
-    'app touch patch rev 250': app.includes('var OHSIDIAN_PATCH_REV="250";'),
+    'app touch patch rev 251': app.includes('var OHSIDIAN_PATCH_REV="251";'),
     // rev245/246 identity guards (audit B-02 + Round-21): the resolved entry
     // must pass the trust table (focus / single entry / unique size match), a
     // size-gate miss must not echo a sibling's identity, and the push report
@@ -216,8 +216,10 @@ try {
     // JavaScript Content-Type the module worker is rejected and pdf.js
     // silently runs parsing on the UI thread (slow/white PDF pages).
     'main app:// MIME map (pdf worker)': main.includes('".mjs":"text/javascript; charset=utf-8"') &&
-      main.includes('E.set("Content-Type",_ohMap[_ohExt])') &&
-      main.includes('T["Content-Type"]=_ohMap[_ohExt]'),
+      main.includes('V.set("Content-Type",_ohMap[_ohExt])') &&
+      main.includes('x["Content-Type"]=_ohMap[_ohExt]') &&
+      main.includes('return V.set("Access-Control-Allow-Origin","*")') &&
+      main.includes('s({path:p,headers:x})'),
     'app media hang watchdog (round 95c)': app.includes('loadedmetadata') && app.includes('__ohsidianWatched'),
     'app back-press consumer (round 96)': app.includes('applyBackPress'),
     // Round 104: back press must close the mobile drawer / tab switcher, and
@@ -242,7 +244,7 @@ try {
       app.includes('fsMod.renameSync(tmp,p);'),
     'app trash meta sidecar (F2)': app.includes('.ohsidian-trash-meta.json'),
     'main trash purge will-quit pass (F-N16)': main.includes('__ohTrashPurgeOnce'),
-    'main frame default unset=native (round 93e)': main.includes('k.frame==null'),
+    'main frame default unset=native (round 93e)': main.includes('ot=F.frame==="native"||F.frame==null'),
     'app per-window geometry match (round 87 B2)': app.includes('resolveGeometry'),
     'app event-driven keyboard (modePollMs=200)': app.includes('modePollMs=200'),
     'app system fonts style': app.includes('ohsidian-system-fonts'),
@@ -447,7 +449,7 @@ try {
     'app delete dialog uses the trash-note hook':
       app.includes('window.__ohsidianTrashNote?window.__ohsidianTrashNote()'),
     'kernel settings definition keys unique':
-      app.includes('function AEe(o,t){return o.id?o.type+":id:"+o.id:(o.heading?o.type+":"+o.heading:o.type)+"#"+t}'),
+      app.includes('function m5e(o,t){return o.id?o.type+":id:"+o.id:(o.heading?o.type+":"+o.heading:o.type)+"#"+t}'),
     // rev205: built-in pandoc (WebAssembly) - renderer loader + child_process
     // shim + settings/status/command surface.
     'app built-in pandoc wasm patched in':
@@ -514,7 +516,7 @@ try {
     'app round-88 body pad (titlebar avoidance)': app.includes('data-ohsidian-pad'),
     'app round-88 float-root pad': app.includes('.suggestion-bg{padding-top'),
     'main documents vault default': main.includes('__ohDvResolve'),
-    'app font picker list injection': app.includes('window.__ohsidianSystemFonts||[]'),
+    'app font picker list injection': app.includes('let o=["Inter","Source Code Pro"].concat(window.__ohsidianSystemFonts||[]);ZR=o;'),
     'app theme font face bridge': app.includes('applyThemeFontFace'),
     'app no adaptive keyboard poll': !app.includes('isEditing()?'),
     'main IPC guard': main.includes('__ohsidianIpcGuard'),
@@ -525,7 +527,7 @@ try {
     'main pandoc utility host': main.includes('--no-jitless') &&
       main.includes('pandoc-host.cjs') && main.includes('utilityProcess') &&
       main.includes('__ohPandocUtil'),
-    'main updater disabled': main.includes('(no||(k.updateDisabled=!0))'),
+    'main updater disabled': main.includes('(So||(F.updateDisabled=!0))'),
     // R1 (kernel-upgrade audit 2026-11-23): 1.15.1 reads
     // r.nativeTheme.shouldUseDarkColors on the first-window path, but this
     // engine's main-process shim has no nativeTheme module. The guard must stay
@@ -534,21 +536,25 @@ try {
     // The renderer gate constant must stay exactly 28.2.3: raising it switches
     // 1.15.x onto engine-untested plugin-script-root / clipboard branches, and
     // the main-process floor must stay below the gate (28 >= 21).
-    'app renderer floor const intact': app.includes('Ix="28.2.3"'),
-    'main gate floor 21 intact': main.includes('if($t<21)'),
+    'app renderer floor const intact': app.includes('QM="28.2.3"'),
+    'main gate floor 21 intact': main.includes('if(to<21)'),
     // The two most load-bearing textual patches: if upstream re-minifies and
     // these go silently unmatched, the app crashes at startup (version gate)
     // or touch-mode vault switching dead-ends (drawer). Verify the patched
     // forms explicitly instead of trusting update-obsidian.mjs warnings.
-    'main version-floor gate patched': main.includes('$t=Math.max(parseInt(fi.split(".")[0]),28)'),
-    // src-first body patch: 'openVaultChooser()' alone also occurs in
-    // upstream's "manage-vaults" branch, so assert the patched call sites
-    // (drawer + settings select) and that the unpatched reload handlers are gone.
-    'app drawer switch routed': app.includes('(Bm(t.path),i.app.openVaultChooser())'),
-    'app settings vault select routed': app.includes('(Bm(u),this.app.openVaultChooser())'),
-    'app drawer switch source replaced':
+    'main version-floor gate patched': main.includes('to=Math.max(parseInt(Wi.split(".")[0]),28)'),
+    // 1.16.2 merged drawer + settings vault switching into one helper CS(o);
+    // the drawer has a third call site (header vault-role button CS(h)). Assert
+    // the shared helper is patched, all three call sites still call CS(), the
+    // old reload tail is gone, and the fallback still reloads.
+    'app vault switch helper routed':
+      app.includes('function CS(o){mL(o),(window.__ohsidianApp&&typeof window.__ohsidianApp.openVaultChooser==="function"?window.__ohsidianApp.openVaultChooser():(window.localStorage.setItem("mobile-selected-vault",o),location.reload()))}') &&
+      app.includes('CS(t.path)') && app.includes('CS(h)') && app.includes('CS(d.value)'),
+    'app vault switch source replaced':
       !app.includes('setItem("mobile-selected-vault",t.path),location.reload()') &&
       !app.includes('setItem("mobile-selected-vault",u),location.reload()'),
+    'app vault switch handle published by touch-mode':
+      app.includes('try{window.__ohsidianApp=app}catch(e){}'),
     'main deeplink cursor file (no main-file rewrite)': main.includes('.cursor.json'),
     'main default vault fix': main.includes('__ohsidianDefaultVault'),
     'main deeplink bridge': main.includes('__ohsidianDeepLink'),
@@ -557,7 +563,8 @@ try {
     // fires close, so without this the shell restored the stale rect.
     'main window geometry persisted after move/resize':
       main.includes('/*OHSIDIAN-GEOMETRY-PERSIST*/') &&
-      main.includes('jg=setTimeout(function(){re(o,u)},250)'),
+      main.includes('jg=setTimeout(function(){le(o,u)},250)') &&
+      main.includes('let j,jg;/*OHSIDIAN-GEOMETRY-PERSIST*/function $(){clearTimeout(j),j=setTimeout(V,100),clearTimeout(jg),jg=setTimeout(function(){le(o,u)},250)}'),
     // Audit NF-010: the mode file is a read-modify-write shared with ArkTS. Only
     // a field-preserving merge keeps the renderer from rolling back the native
     // keyboard/geometry fields it does not own.
@@ -600,16 +607,27 @@ try {
     // in touch mode only). Assert the patched form positively AND the upstream
     // test negatively, so a skipped body patch is loud instead of silent.
     'app plugin require not gated by emulate-mobile':
-      app.includes('l=!1,c=p=>Object.hasOwn(_oe,p)?') &&
-      !app.includes('l=document.body.hasClass("emulate-mobile"),c=p=>Object.hasOwn(_oe,p)?'),
-    // NF-015 on the 1.15.1 shape: the whole download lives in the single
-    // helper UEe(); the patch replaces it and marks the sentinels the
-    // behavioural gate in verify-plugin-install.cjs slices out.
+      app.includes('s=!1,l=p=>Object.hasOwn(Mge,p)?') &&
+      !app.includes('s=document.body.hasClass("emulate-mobile"),l=p=>Object.hasOwn(Mge,p)?'),
+    // NF-015 on the 1.16.2 shape: marketplace installPlugin() downloads through
+    // the single helper V3e() (kge() only reads the managed-plugin store), so
+    // the patch replaces V3e and the sentinels are sliced out by
+    // verify-plugin-install.cjs. kge stays upstream-shaped on purpose.
     'app plugin download helper patched':
       app.includes('/*OHSIDIAN-PLUGIN-FETCH*/') &&
       app.includes('/*OHSIDIAN-PLUGIN-FETCH-END*/') &&
+      app.includes('async function V3e(o,t){\nvar ohParses=') &&
+      app.includes('new Function(String(v).replace(oz,"")+az)') &&
       app.includes('__ohsidianPluginDownloadIncomplete=true') &&
-      app.includes('releases.obsidian.md/proxy?url='),
+      app.includes('releases.obsidian.md/proxy?url=') &&
+      app.includes('async function kge(o){let t=await o(Fn);'),
+    'app plugin install failure names truncation':
+      app.includes('插件文件下载不完整（疑似网络截断）') && app.includes('ol.msgFailedToInstallPlugin({name:a})'),
+    'app plugin load failure keeps failedLoads arm':
+      app.includes('Object.hasOwn(this.plugins,e)&&this.failedLoads.add(e),new O(w.interface.msgFailedToLoadPlugin({plugin:e})),(a instanceof SyntaxError)'),
+    'app secretStorage fallback still installed':
+      app.includes('secretStorage uses plaintext passthrough (NF-018)') &&
+      app.includes('window.__ohsidianSafeStorageFallback'),
   };
   let ok = true;
   for (const [k, v] of Object.entries(checks)) {

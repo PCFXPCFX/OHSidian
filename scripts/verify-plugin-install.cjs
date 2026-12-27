@@ -36,13 +36,17 @@ try {
   process.exit(1);
 }
 
-/* ---- NF-015: the 1.15.1 download helper as shipped -----------------------
-   Obsidian 1.15.1 collapsed plugin download into one helper (`UEe()`) that
-   fetches manifest + main.js + styles. Our patch replaces that whole function,
-   so the gate slices it out between sentinels and drives it with a synthetic
-   `sr()` / `Xm()` pair: a truncated body must be re-fetched through the
-   release proxy, a doubly-truncated body must reject with the marked
-   "incomplete" error, and a plain network error must propagate untouched. */
+/* ---- NF-015: the 1.16.2 marketplace-install helper as shipped -------------
+   Obsidian 1.16.2 installPlugin() downloads through `V3e(o,t)`; `kge(o)` is
+   the managed-plugin store reader (store.read callback), not a network
+   install path - patching it would be inert. Our patch replaces V3e and keeps
+   the kernel transforms `oz`/`az` plus upstream's ArrayBuffer return shape.
+   The gate slices V3e out between sentinels and drives it with synthetic
+   `rr()` / `Hb()` / `Fn` / `Na` / `Xs` / `oz` / `az` / `Td` / `vn`: returned
+   main must be the transformed bytes, a truncated body must be re-fetched
+   through the release proxy, a doubly-truncated body must reject with the
+   marked "incomplete" error, and a plain network error must propagate
+   untouched. `kge` must still be upstream-shaped (patch targeted V3e). */
 const FETCH_START = '/*OHSIDIAN-PLUGIN-FETCH*/';
 const FETCH_END = '/*OHSIDIAN-PLUGIN-FETCH-END*/';
 const fetchStart = app.indexOf(FETCH_START);
@@ -51,17 +55,23 @@ const fetchSrc = fetchStart >= 0 && fetchEnd > fetchStart
   ? app.slice(fetchStart + FETCH_START.length, fetchEnd) : null;
 check('plugin download helper patch present in app.js', !!fetchSrc);
 check('patched helper parses the body exactly like loadPlugin',
-  !!fetchSrc && fetchSrc.includes('new Function(String(v).replace(TV,"")+IV)'));
+  !!fetchSrc && fetchSrc.includes('new Function(String(v).replace(oz,"")+az)'));
 check('patched helper retries through the release proxy',
   !!fetchSrc && fetchSrc.includes('releases.obsidian.md/proxy?url='));
 check('patched helper marks the rejection as incomplete',
   !!fetchSrc && fetchSrc.includes('__ohsidianPluginDownloadIncomplete=true'));
 check('patched helper is a standalone function (no class-body injection)',
-  app.includes('async function UEe(o,t){') && !app.includes('},t.prototype.__ohsidianFetchPluginBundle='));
+  app.includes('async function V3e(o,t){\nvar ohParses=') && !app.includes('},t.prototype.__ohsidianFetchPluginBundle='));
+check('patched helper is the marketplace V3e helper, not the managed-store kge',
+  app.includes('/*OHSIDIAN-PLUGIN-FETCH*/\nasync function V3e(o,t){') &&
+  app.includes('async function kge(o){let t=await o(Fn);') &&
+  !app.includes('/*OHSIDIAN-PLUGIN-FETCH*/\nasync function kge('));
 check('install failure surface names the truncation',
   app.includes('插件文件下载不完整（疑似网络截断）'));
 check('load failure names a truncated main.js',
   app.includes('插件文件下载不完整') && app.includes('plugin file unparsable'));
+check('load failure keeps the 1.16.2 failedLoads arm',
+  app.includes('Object.hasOwn(this.plugins,e)&&this.failedLoads.add(e),new O(w.interface.msgFailedToLoadPlugin({plugin:e})),(a instanceof SyntaxError)'));
 check('installPlugin is still a class method (patch did not unbalance the class)',
   app.includes('async installPlugin(e,i,r){') && app.includes('async writePluginFiles(e,i){'));
 
@@ -115,29 +125,29 @@ check('diagnostic detects a plugin file replaced after boot',
 /* ---- Behaviour: synthetic downloads ------------------------------------- */
 if (fetchSrc) {
   /* Rebuild the kernel's REAL transform constants from the shipped app.js:
-     TV strips sourceMappingURL data URLs, IV appends the nosourcemap marker
+     oz strips sourceMappingURL data URLs, az appends the nosourcemap marker
      that loadPlugin expects. Feeding our own copies would let a future kernel
      rename make every market install "download incomplete" while this gate
      stayed green (audit 2026-11-22, P2-1). */
-  let TV = null;
-  let IV = null;
-  const tvIdx = app.indexOf('TV=/^');
-  if (tvIdx >= 0) {
-    const tvEnd = app.indexOf('/gm', tvIdx);
-    if (tvEnd > tvIdx) {
-      try { TV = eval(app.slice(tvIdx + 3, tvEnd + 3)); } catch (e) { TV = null; }
+  let oz = null;
+  let az = null;
+  const ozIdx = app.indexOf('oz=/^');
+  if (ozIdx >= 0) {
+    const ozEnd = app.indexOf('/gm', ozIdx);
+    if (ozEnd > ozIdx) {
+      try { oz = eval(app.slice(ozIdx + 3, ozEnd + 3)); } catch (e) { oz = null; }
     }
   }
-  const ivIdx = app.indexOf('IV=`');
-  if (ivIdx >= 0) {
-    const ivEnd = app.indexOf('`', ivIdx + 4);
-    if (ivEnd > ivIdx) {
-      try { IV = eval(app.slice(ivIdx + 3, ivEnd + 1)); } catch (e) { IV = null; }
+  const azIdx = app.indexOf('az=`');
+  if (azIdx >= 0) {
+    const azEnd = app.indexOf('`', azIdx + 4);
+    if (azEnd > azIdx) {
+      try { az = eval(app.slice(azIdx + 3, azEnd + 1)); } catch (e) { az = null; }
     }
   }
-  check('kernel TV/IV transform constants extractable', TV instanceof RegExp && typeof IV === 'string');
-  check('kernel transform: TV is the sourcemap regex, IV the nosourcemap marker',
-    TV instanceof RegExp && /nosourcemap/.test(IV));
+  check('kernel oz/az transform constants extractable', oz instanceof RegExp && typeof az === 'string');
+  check('kernel transform: oz is the sourcemap regex, az the nosourcemap marker',
+    oz instanceof RegExp && /nosourcemap/.test(az));
   const body = Array.from({ length: 4000 }, (_, i) => 'var v' + i + '=' + i + ';').join('\n') +
     '\n;(function(){return 1;})();';
   /* Deterministic truncation: the final construct is left unclosed, exactly the
@@ -148,42 +158,52 @@ if (fetchSrc) {
   const manifest = JSON.stringify({ id: 'fixture-plugin', name: 'Fixture', version: '1.0.0' });
   const REPO = 'fixture/repo';
   const VER = '1.0.0';
-  const Xm = (repo, ver, file) =>
+  const Hb = (repo, ver, file) =>
     'https://github.com/' + repo + '/releases/download/' + ver + '/' + file;
-  const MURL = Xm(REPO, VER, 'manifest.json');
-  const JURL = Xm(REPO, VER, 'main.js');
-  const SURL = Xm(REPO, VER, 'styles.css');
+  const MURL = Hb(REPO, VER, 'manifest.json');
+  const JURL = Hb(REPO, VER, 'main.js');
+  const SURL = Hb(REPO, VER, 'styles.css');
   const PROXY = 'https://releases.obsidian.md/proxy?url=' + encodeURIComponent(JURL);
-  class Kp extends Error { }
+  class Td extends Error { constructor(message, status) { super(message); this.status = status; } }
+  const enc = (s) => new TextEncoder().encode(s).buffer;
+  const dec = (b) => new TextDecoder().decode(b instanceof ArrayBuffer ? new Uint8Array(b) : b);
+  const stylesBody = 'body{color:red}';
   function baseRoutes() {
-    return { [MURL]: { body: manifest }, [JURL]: { body }, [SURL]: { body: 'body{color:red}' } };
+    return { [MURL]: { body: manifest }, [JURL]: { body }, [SURL]: { body: stylesBody } };
   }
   /* The shipped helper is evaluated with the SAME kernel constants and the
-     same `sr`/`Xm` contract (sr returns an object whose .text is a promise). */
-  function makeUEe(routes, calls) {
-    const sr = (url) => {
+     same rr()/Hb() contract (rr returns an object whose .arrayBuffer/.text are
+     promises; vn() is the kernel's string->ArrayBuffer encoder). */
+  function makeV3e(routes, calls) {
+    const rr = (url) => {
       calls.push(url);
       const r = routes[url];
-      const p = !r ? Promise.reject(new Kp('Request failed, status 404', 404))
-        : r.err ? Promise.reject(r.err) : Promise.resolve(r.body);
-      return { text: p };
+      const err = !r ? new Td('Request failed, status 404', 404) : (r.err || null);
+      /* Getters like the kernel's aoe(): only the property the helper actually
+         reads creates a promise, so an error route never leaves an unread
+         rejected promise behind (Node treats that as an unhandled rejection). */
+      return {
+        get arrayBuffer() { return err ? Promise.reject(err) : Promise.resolve(enc(r.body)); },
+        get text() { return err ? Promise.reject(err) : Promise.resolve(r.body); },
+      };
     };
+    const vn = (s) => enc(s);
     const quiet = { warn() { }, error() { }, log() { } };
-    return new Function('sr', 'Xm', '$h', 'UT', 'qT', 'TV', 'IV', 'kp', 'console',
-      fetchSrc + '\nreturn UEe;')(sr, Xm, 'manifest.json', 'main.js', 'styles.css', TV, IV, Kp, quiet);
+    return new Function('rr', 'Hb', 'Fn', 'Na', 'Xs', 'oz', 'az', 'Td', 'vn', 'console',
+      fetchSrc + '\nreturn V3e;')(rr, Hb, 'manifest.json', 'main.js', 'styles.css', oz, az, Td, vn, quiet);
   }
-  const run = (UEe) => UEe(REPO, VER).then(
+  const run = (V3e) => V3e(REPO, VER).then(
     (v) => ({ ok: true, v }),
     (e) => ({ ok: false, e }));
 
   Promise.resolve()
     .then(() => {
       const calls = [];
-      const UEe = makeUEe(baseRoutes(), calls);
-      return run(UEe).then((r) => {
+      const V3e = makeV3e(baseRoutes(), calls);
+      return run(V3e).then((r) => {
         check('behaviour: complete download accepted',
-          r.ok && r.v.manifest === manifest && r.v.main === body.replace(TV, '') + IV &&
-          r.v.styles === 'body{color:red}');
+          r.ok && dec(r.v.manifest) === manifest && dec(r.v.main) === body.replace(oz, '') + az &&
+          dec(r.v.styles) === stylesBody);
         check('behaviour: complete download is not re-fetched', calls.indexOf(PROXY) === -1);
       });
     })
@@ -192,10 +212,10 @@ if (fetchSrc) {
       const routes = baseRoutes();
       routes[JURL] = { body: truncated };
       routes[PROXY] = { body };
-      const UEe = makeUEe(routes, calls);
-      return run(UEe).then((r) => {
+      const V3e = makeV3e(routes, calls);
+      return run(V3e).then((r) => {
         check('behaviour: truncated body is retried through the proxy',
-          r.ok && r.v.main === body.replace(TV, '') + IV);
+          r.ok && dec(r.v.main) === body.replace(oz, '') + az);
         check('behaviour: proxy retried exactly once',
           calls.filter((u) => u === PROXY).length === 1);
       });
@@ -204,7 +224,7 @@ if (fetchSrc) {
       const routes = baseRoutes();
       routes[JURL] = { body: truncated };
       routes[PROXY] = { body: truncated };
-      return run(makeUEe(routes, [])).then((r) => {
+      return run(makeV3e(routes, [])).then((r) => {
         check('behaviour: doubly truncated download is rejected',
           !r.ok && r.e && r.e.__ohsidianPluginDownloadIncomplete === true);
       });
@@ -213,7 +233,7 @@ if (fetchSrc) {
       const calls = [];
       const routes = baseRoutes();
       routes[JURL] = { err: new Error('connection reset') };
-      return run(makeUEe(routes, calls)).then((r) => {
+      return run(makeV3e(routes, calls)).then((r) => {
         check('behaviour: plain network error propagates untouched',
           !r.ok && /connection reset/.test(r.e && r.e.message) &&
           r.e.__ohsidianPluginDownloadIncomplete !== true && calls.indexOf(PROXY) === -1);
@@ -222,9 +242,25 @@ if (fetchSrc) {
     .then(() => {
       const routes = baseRoutes();
       routes[JURL] = { body: '' };
-      return run(makeUEe(routes, [])).then((r) => {
+      return run(makeV3e(routes, [])).then((r) => {
         check('behaviour: empty body is rejected as incomplete',
           !r.ok && r.e && r.e.__ohsidianPluginDownloadIncomplete === true);
+      });
+    })
+    .then(() => {
+      const routes = baseRoutes();
+      routes[SURL] = { err: new Td('Request failed, status 404', 404) };
+      return run(makeV3e(routes, [])).then((r) => {
+        check('behaviour: missing styles (404) tolerated with styles null',
+          r.ok && r.v.styles === null && dec(r.v.main) === body.replace(oz, '') + az);
+      });
+    })
+    .then(() => {
+      const routes = baseRoutes();
+      routes[SURL] = { err: new Td('Request failed, status 500', 500) };
+      return run(makeV3e(routes, [])).then((r) => {
+        check('behaviour: styles HTTP error (Td, any status) tolerated with styles null',
+          r.ok && r.v.styles === null && dec(r.v.main) === body.replace(oz, '') + az);
       });
     })
     .catch((e) => {

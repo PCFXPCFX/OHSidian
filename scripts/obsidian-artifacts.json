@@ -1,5 +1,11 @@
 {
   "_comment": "Official Obsidian artifacts pinned per kernel version. The upstream desktop-releases.json only carries the current stable entry, so a pinned (older) kernel is resolved from here instead of silently downloading latest. Keep this in sync with web_engine/src/main/resources/resfile/resources/app/package.json; values are copied from obsidian-releases/desktop-releases.json at that version's release commit.",
+  "1.16.2": {
+    "downloadUrl": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/obsidian-1.16.2.asar.gz",
+    "hash": "8OQfccdEdt7jjNLxDN+babJ+LCSCiFAHrNnLj3Sap/A=",
+    "signature": "WHxUZPT7jHIxwgVTpsCH5A5zt/l0PrhROGbR1cOYapSfQukycWbGb//VxcQkTPyuq8xMmlKTVcf45WGjVMETVlk1ArT33x/3cjo70vvoAIrdxmptD/2PF1zNdZ++mjvODtv/MtJ+jX7Hawp5cKz1/CZJ2BoC90MQpjb3JDv0smDovSogqk7DdI5DZe2M41HUOCkkyl8Ab9eVqMSYgkgr63lIEKDDCz76vGQhYdoBP4RxYITT3OCenLMNtRSeT4T2LXMRlBqS2uTHsXwYQBGxkh8anoHrQEgJVYkHewl4xPOHTICyGZapFQGSUcR7CaU7XzEDEwgZWsh6Sb0rllTh6Q==",
+    "source": "obsidian-releases@83418170eb61197cd5184f54be6b46657cc6b2c5 desktop-releases.json (latestVersion 1.16.2, fetched 2026-12-27; hash + RSA-SHA256 verified against the downloaded artifact with scripts/cert-obsidian.pem)"
+  },
   "1.15.1": {
     "downloadUrl": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.15.1/obsidian-1.15.1.asar.gz",
     "hash": "P2gIwUIEBjNJ1aelm58vY3lYBj+oXu6+dn4T4G0xTA8=",
