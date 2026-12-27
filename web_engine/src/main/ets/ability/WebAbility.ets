@@ -4290,6 +4290,15 @@ export class WebAbility extends WebBaseAbility {
       const publishedStatus: number = status >= 0 ? status
         : this.ohsidianWindowStatusType(this.ohsidianWindow);
       const publishedWindowPlacement: boolean = this.ohsidianHasLiveWindowPlacement(publishedStatus);
+      // A live FLOATING/SPLIT window still hosts the touch layout on an ordinary
+      // tablet. Its windowRect no longer covers the display, but the system
+      // status strip is drawn OVER the window (observed 87px floating / 72px
+      // split). Publish those avoid insets just like the touch-fullscreen case;
+      // otherwise the renderer receives 0 and its top content sits under the
+      // strip. Only the touch presentation takes this path: a desktop-mode
+      // floating window keeps its own caption and must not receive mobile
+      // safe-area padding.
+      const touchWindowed: boolean = touchLayout && publishedWindowPlacement;
       const layoutFullscreen: boolean = touchDevice &&
         (this.ohsidianInWindowForm(status) ? this.ohsidianWindowFullscreenShape(publishedStatus) :
           !publishedWindowPlacement);
@@ -4363,7 +4372,11 @@ export class WebAbility extends WebBaseAbility {
             //   bars hidden  -> only the gesture pill still floats (main round 90
             //                   device finding), so bottom-only;
             //   bars shown   -> the real status-bar + pill heights;
-            //   not covering the display (floating window) -> nothing overlaps.
+            //   not covering the display (desktop floating window) -> nothing
+            //                   overlaps;
+            //   FLOATING/SPLIT touch presentation -> the status strip still
+            //                   overlaps the window and its real height must be
+            //                   published (Issue #3 follow-up).
             // S1 (audit B-02): the gesture pill is reported through
             // TYPE_NAVIGATION_INDICATOR on this platform; TYPE_SYSTEM only
             // carries the three-button bar. Take the max of both.
@@ -4372,8 +4385,8 @@ export class WebAbility extends WebBaseAbility {
             // drawableRect.top - publishing the full bar height double-pads the
             // top. Subtract the drawable offset and clamp at 0.
             const bottomPx: number = this.ohsidianBottomBarPx(frameWindow, prop);
-            if (fullscreenLike) {
-              if (this.ohsidianBarsHidden) {
+            if (fullscreenLike || touchWindowed) {
+              if (fullscreenLike && this.ohsidianBarsHidden) {
                 bottomInset = bottomPx / density;
               } else {
                 const topPx: number = Math.max(0, this.ohsidianTopBarPx(frameWindow) -

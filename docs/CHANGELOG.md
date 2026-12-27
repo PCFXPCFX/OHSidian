@@ -23,9 +23,17 @@
   通过；真机普通模式验证浮窗 `systemMode=touch windowDecor=none`、最大化回触摸全屏、
   分屏 `Mode=105 width=1391` 仍为触摸排版、退出分屏回触摸全屏。详见
   [多窗内触摸呈现审计](archive/AUDIT-ISSUE3-TOUCH-IN-MULTIWINDOW-2026-12-27.md)。
-- **已知未解**：浮窗/分屏顶部 AvoidArea 为 87/72px、底部 API 报 0；预览路径尚未发布
-  这组触摸安全区。原始浮窗 windowRect 下沿到 1938px 超过显示 1840px，且系统有缩放，
-  上下裁切需下一轮按审计中的原始数据单独适配。
+- **安全区续修（DEVICE_VERIFIED）**：触摸呈现的 FLOATING/SPLIT 现在也读取
+  `getWindowAvoidArea()` 并发布真实上/下 inset，不再因 `windowRect` 不整屏而发布 0。
+  真机实测浮窗 `insetsTop=38.67`、分屏 `insetsTop=32`；分屏稳定后 `insetsBottom=28`。
+- **真机复测（完整流程：选择第二个应用并等动画结束）**：浮窗顶部工具区完整可见；
+  分屏 619×818 CSS 中 `.mod-root` 实际 `padding-top=32px`，标签栏位于 32–72、
+  工具栏位于 72–124、正文从 124 开始，顶部标签/工具栏完整显示；滚到底部时正文在窗内
+  结束并留有空白，不存在底部不可达内容。此前把“已进分屏但尚未选第二个应用”的过渡帧
+  和 Obsidian 自动隐藏导航的帧误判为最终裁切，已在审计中更正。
+- **证据边界**：`STATIC_CONFIRMED` + `UNIT_TESTED` + `BUILD_VERIFIED` +
+  `DEVICE_VERIFIED`（普通平板触摸悬浮/分屏）；未做 PC/自由多窗真机回归，尚无
+  `USER_ACCEPTED`。
 
 ### 2026-12-27 Obsidian 内核 1.15.1 → 1.16.2
 

@@ -73,3 +73,24 @@ WMS 的 FLOATING/SPLIT 进入原状态机，而原 `publishValue()` 把平板窗
 4. `layoutFullscreen=false` 时不能沿用触摸全屏的 insets=0；应在物理摆放为
    FLOATING/SPLIT 时按 AvoidArea 计算并发布触摸布局的上下 inset，再验证底部是否仍有
    50–100px 被裁。此项需要下一轮单独单变量修改与真机回归，不与本次形态修复混在一起。
+
+## 5. 后续实现与真机结果（2026-12-27）
+
+- `ohsidianPublishSystemMode` 新增 `touchWindowed = touchLayout && publishedWindowPlacement`；
+  `fullscreenLike || touchWindowed` 时按原有公式发布 inset。桌面/自由多窗浮窗不进入该分支。
+- 真机发布值：浮窗 `insetsTop=38.6667, insetsBottom=0`；分屏稳定后
+  `insetsTop=32, insetsBottom=28`（分屏中底部会从 0 变为 28，须等系统栏与动画都稳定）。
+  状态均为 `systemMode=touch, windowDecor=none`。
+- 复测曾把两种非最终画面误判为裁切：①只点了“分屏”但左侧出现窄条时，系统还在等选择
+  第二个应用；此时应用上报的 l=-562 是系统过渡值，继续 `aa start` 打开设置后恢复 l=0。
+  ②该中间态截图中只剩标签栏边框，是 Obsidian 自动隐藏导航的过渡帧；重启后按完整流程
+  （选择第二个应用并等待稳定）截图，顶部标签栏图标、标题、关闭和加号均完整可见。
+- 最终渲染层实测（稳定分屏）：`innerWidth=619, innerHeight=818, dpr=2.25`，
+  `.workspace-split.mod-root` `padding-top=32px`，标签栏 32–72、工具栏 72–124、
+  `.view-content` 124–818.2；DOM 无裁切、无负偏移。向上/向下滚动到底后正文在窗内
+  结束并留有空白，没有不可达的底部内容。浮窗 `424×754`，`is-phone` 布局下
+  `.view-header` 为 `top=38.7, h=44.4`，`mobile-navbar` 为 `top=683.2, h=52`，
+  顶部工具区完整（`mobile-navbar` 在平板宽度拓扑下不可见，但也不遮挡内容）。
+- 结论：inset 发布缺口已修，普通平板触摸悬浮/分屏的上下裁切在完整流程下已消失
+  （STATIC_CONFIRMED + UNIT_TESTED + BUILD_VERIFIED + DEVICE_VERIFIED）。尚无
+  USER_ACCEPTED；PC/自由多窗真机回归未在本轮进行。
