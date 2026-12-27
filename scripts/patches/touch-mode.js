@@ -708,10 +708,30 @@ function readInsets(){
   return {top:0,bottom:0};
 }
 /* OH-WINDOW-ID-END */
+function ohsidianPinTabletTabFocus(){
+  try{
+    var b=document.body;
+    if(!b||!b.classList||!b.classList.contains("is-tablet")||
+      !b.classList.contains("is-mobile"))return;
+    var cfg=readMode();
+    if(cfg&&cfg.systemMode==="touch"&&!b.classList.contains("is-focused")){
+      b.classList.add("is-focused");
+    }
+  }catch(eFocusPin){}
+}
 function applySafeArea(){
   try{
     var b=document.body;
     if(!b)return;
+    /* OHSIDIAN-TAB-FOCUS-PIN: Obsidian removes is-focused from <body> when
+       another split-screen app has input focus. In the tablet/mobile layout
+       that dims the tab titles and icons to near-black on our dark theme, so
+       only the tab outlines remain visible and the top chrome looks covered.
+       The ordinary-tablet touch presentation is still one logical touch UI;
+       keep its focused tab styling on while it is in touch layout. Re-assert
+       here because Obsidian's own focus/blur listener also toggles the class,
+       and watchBodyStyles() observes class mutations and calls us again. */
+    ohsidianPinTabletTabFocus();
     var ins=readInsets();
     var want={"--safe-area-inset-top":ins.top+"px","--safe-area-inset-bottom":ins.bottom+"px",
       "--safe-area-inset-left":"0px","--safe-area-inset-right":"0px"};
@@ -1168,6 +1188,9 @@ function readPushSignal(id){
 }
 function pollTick(){
   try{
+    /* Focus can be taken by the sibling split app without any mode-file
+       change. Re-check every tick as well as on body-class mutations/blur. */
+    ohsidianPinTabletTabFocus();
     /* Round 100: a hidden window used to SKIP the read entirely and wait for
        a visibilitychange to resume. That assumed the engine always reports
        visibility correctly; after a vault switch the new window can stay
@@ -1226,6 +1249,7 @@ try{
     try{applyKeyboard()}catch(e){}
   });
   window.addEventListener("blur",function(){
+    try{ohsidianPinTabletTabFocus()}catch(eFocusPin){}
     try{applyKeyboard()}catch(e){}
   });
 }catch(e){}
@@ -6996,7 +7020,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="251";
+var OHSIDIAN_PATCH_REV="253";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

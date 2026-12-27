@@ -380,10 +380,13 @@ try {
       abilitySrc.includes('if (status === window.WindowStatusType.MAXIMIZE && inWindowForm)') &&
       abilitySrc.includes('if (this.ohsidianHasLiveWindowPlacement(placementStatus))') &&
       abilitySrc.includes('this.ohsidianInFreeWindowMode(winObj))'),
-    'Issue #3 touch floating/split publishes real avoid-area insets':
+    'Issue #3 touch floating/split publishes real avoid-area insets without split top blank':
       abilitySrc.includes('const touchWindowed: boolean = touchLayout && publishedWindowPlacement;') &&
       abilitySrc.includes('if (fullscreenLike || touchWindowed) {') &&
-      abilitySrc.includes('if (fullscreenLike && this.ohsidianBarsHidden) {'),
+      abilitySrc.includes('if (fullscreenLike && this.ohsidianBarsHidden) {') &&
+      abilitySrc.includes('const skipSplitTop: boolean = touchWindowed && !fullscreenLike &&') &&
+      abilitySrc.includes('publishedStatus === window.WindowStatusType.SPLIT_SCREEN;') &&
+      abilitySrc.includes('if (!skipSplitTop) {'),
     'first-run Documents permission request is wired':
       readSrc('web_engine/src/main/ets/adapter/PermissionManagerAdapter.ets')
         .includes('requestDirectoryDocumentOnce') &&

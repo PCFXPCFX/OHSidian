@@ -94,3 +94,27 @@ WMS 的 FLOATING/SPLIT 进入原状态机，而原 `publishValue()` 把平板窗
 - 结论：inset 发布缺口已修，普通平板触摸悬浮/分屏的上下裁切在完整流程下已消失
   （STATIC_CONFIRMED + UNIT_TESTED + BUILD_VERIFIED + DEVICE_VERIFIED）。尚无
   USER_ACCEPTED；PC/自由多窗真机回归未在本轮进行。
+
+## 6. 续修（2026-12-28）：分屏失焦标签消失与顶部过避让
+
+- 用户反馈“上面都被遮挡了”属实。分屏右侧应用（实测 Miju，打开 PM2.5 弹窗取得焦点）
+  激活后，Obsidian 从 `body` 移除 `is-focused`；暗色主题下 tablet/mobile 的标签标题
+  与图标颜色接近背景色，只剩标签轮廓，看起来像顶部被遮挡。此前只截到 Obsidian 仍然
+  focused 的帧，漏掉该状态，结论不成立。
+- 第一次补 `is-focused`（rev252）后用户又指出“避让多了，有空白”，随后反馈“又没有避让
+  了”：一是分屏触摸标签栏已自行避开系统拖动点，我们额外发布 72px 顶 inset 造成大块
+  空白；二是最初的 pin 只在 `applySafeArea()` 中调用一次且依赖 `resolveSystemMode`，
+  在某些失焦/重排后没有持续生效，标签再次只剩轮廓。
+- rev253 的修复分两处：
+  1. 渲染补丁新增 `ohsidianPinTabletTabFocus()`，直接用 `cfg.systemMode==="touch"`
+     判断，在 `applySafeArea()`、`window.blur` 和 200ms `pollTick` 三处调用，仅作用于
+     `body.is-tablet.is-mobile`，持续补回 `is-focused`；桌面/自由多窗分支不干预。
+  2. ArkTS 在触摸 FLOATING/SPLIT 的 inset 发布中新增 `skipSplitTop`：稳定 SPLIT
+     不发布顶部 inset（最终 `insetsTop=0`），仍发布真实底部 `insetsBottom=28`；FLOATING
+     维持顶部真实值，整屏 fullscreenLike 路径不变。
+- 最终 rev253 包真机验证：安装后保留原分屏/右侧 Miju 弹窗状态，等 3 秒再截图。左侧顶部
+  标签图标、标题、关闭、加号与工具栏完整可见；亮度行带为标签 `92–141px`、工具栏
+  `198–241px`（全屏正常态为 `107–156px`），不再像 rev252 那样把标签推到 `164–213px`
+  留下额外 72px 空白。发布文件同时为 `systemMode=touch, insetsTop=0, insetsBottom=28`。
+  该结果证明本轮这两个已复现问题在最终包上消失；`USER_ACCEPTED` 仍待用户确认，未做
+  PC/自由多窗真机回归。

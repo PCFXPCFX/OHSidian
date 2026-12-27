@@ -100,7 +100,13 @@ try {
     'app settings engine diagnostics':
       app.includes('Obsidian 内核') && app.includes('Chromium 内核') &&
       app.includes('Electron 版本') && app.includes('Node 版本'),
-    'app touch patch rev 251': app.includes('var OHSIDIAN_PATCH_REV="251";'),
+    'app touch patch rev 253': app.includes('var OHSIDIAN_PATCH_REV="253";'),
+    'app touch patch keeps tablet tab chrome visible after split-pane blur':
+      app.includes('OHSIDIAN-TAB-FOCUS-PIN') &&
+      app.includes('function ohsidianPinTabletTabFocus(){') &&
+      app.includes('cfg&&cfg.systemMode==="touch"&&!b.classList.contains("is-focused")') &&
+      app.includes('b.classList.add("is-focused");') &&
+      app.includes('try{ohsidianPinTabletTabFocus()}catch(eFocusPin){}'),
     // rev245/246 identity guards (audit B-02 + Round-21): the resolved entry
     // must pass the trust table (focus / single entry / unique size match), a
     // size-gate miss must not echo a sibling's identity, and the push report

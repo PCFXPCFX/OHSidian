@@ -6,7 +6,7 @@
 
 ## 2.4.0（正式版）
 
-`versionCode 2040099` · Obsidian 1.16.2 · 渲染补丁 `rev 251` · 内核 `ink rev 64` · pandoc rev 214
+`versionCode 2040099` · Obsidian 1.16.2 · 渲染补丁 `rev 253` · 内核 `ink rev 64` · pandoc rev 214
 
 ---
 
@@ -25,15 +25,32 @@
   [多窗内触摸呈现审计](archive/AUDIT-ISSUE3-TOUCH-IN-MULTIWINDOW-2026-12-27.md)。
 - **安全区续修（DEVICE_VERIFIED）**：触摸呈现的 FLOATING/SPLIT 现在也读取
   `getWindowAvoidArea()` 并发布真实上/下 inset，不再因 `windowRect` 不整屏而发布 0。
-  真机实测浮窗 `insetsTop=38.67`、分屏 `insetsTop=32`；分屏稳定后 `insetsBottom=28`。
+  真机实测浮窗 `insetsTop=38.67`；分屏底部稳定后 `insetsBottom=28`。分屏顶部随后证伪为
+  过避让（见下面的 rev253 修复），最终发布 `insetsTop=0`。
 - **真机复测（完整流程：选择第二个应用并等动画结束）**：浮窗顶部工具区完整可见；
-  分屏 619×818 CSS 中 `.mod-root` 实际 `padding-top=32px`，标签栏位于 32–72、
-  工具栏位于 72–124、正文从 124 开始，顶部标签/工具栏完整显示；滚到底部时正文在窗内
-  结束并留有空白，不存在底部不可达内容。此前把“已进分屏但尚未选第二个应用”的过渡帧
-  和 Obsidian 自动隐藏导航的帧误判为最终裁切，已在审计中更正。
+  分屏 619×818 CSS 中 rev252 时 `.mod-root` 的 `padding-top=32px` 只证明了 CSS 已生效，
+  不代表顶部适配正确：它让标签栏下移并产生多余空白，且失焦后标签文字仍会消失。
+  滚到底部时正文在窗内结束并留有空白，不存在底部不可达内容。相关误判已在审计中更正。
 - **证据边界**：`STATIC_CONFIRMED` + `UNIT_TESTED` + `BUILD_VERIFIED` +
   `DEVICE_VERIFIED`（普通平板触摸悬浮/分屏）；未做 PC/自由多窗真机回归，尚无
   `USER_ACCEPTED`。
+
+### 2026-12-28 分屏失焦后顶部标签不再消失，并移除顶部多余空白
+
+- **真因一**：分屏内切到另一应用后，Obsidian 从 `<body>` 移除 `is-focused`；平板/移动
+  暗色主题把标签文字和图标压到近黑，只剩标签轮廓。此前没截到这个状态，误以为顶部
+  已经全部修复。
+- **真因二**：只发布 `TYPE_SYSTEM` 的 72px 顶部 inset 对分屏过避让。标签栏恢复可见后，
+  它上方出现明显空白带；分屏触摸栏已经自行避让系统居中拖动点，不应再叠加整块 padding。
+- **修复（rev 251 → 253）**：渲染补丁在平板触摸布局中用独立的
+  `ohsidianPinTabletTabFocus()` 固定 `is-focused`，并在 `applySafeArea()`、`blur`
+  事件及 200ms 轮询三处补回，避免只靠一次 class 变更漏掉；ArkTS 的
+  `ohsidianPublishSystemMode` 对纯 SPLIT 不再发布顶部 inset，FLOATING 和底部 inset
+  保持原值，桌面/自由多窗分支不变。
+- **真机验证**：最终 rev253 包在右侧 Miju 弹窗取得焦点、等待 3 秒后，顶部标签图标、
+  标题、关闭、加号及工具栏完整可见；顶部标签行位于 92–141px、工具栏 198–241px，
+  与全屏正常态（107–156px）同量级，不再有 32 DIP 的多余空白。发布值
+  `insetsTop=0, insetsBottom=28, systemMode=touch`。详见审计第 6 节。
 
 ### 2026-12-27 Obsidian 内核 1.15.1 → 1.16.2
 

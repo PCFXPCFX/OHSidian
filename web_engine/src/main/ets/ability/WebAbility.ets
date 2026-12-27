@@ -4389,9 +4389,19 @@ export class WebAbility extends WebBaseAbility {
               if (fullscreenLike && this.ohsidianBarsHidden) {
                 bottomInset = bottomPx / density;
               } else {
-                const topPx: number = Math.max(0, this.ohsidianTopBarPx(frameWindow) -
-                  prop.drawableRect.top);
-                topInset = topPx / density;
+                // Split touch keeps Obsidian's tablet tab bar visible. The
+                // system handle area's full 72px topRect is not all covered:
+                // publishing it as padding on top of the tablet tab row left
+                // a visibly empty band above the tabs. The tab row itself
+                // already clears the center drag dots, so only FLOATING takes
+                // the top inset; SPLIT still takes the real bottom inset.
+                const skipSplitTop: boolean = touchWindowed && !fullscreenLike &&
+                  publishedStatus === window.WindowStatusType.SPLIT_SCREEN;
+                if (!skipSplitTop) {
+                  const topPx: number = Math.max(0, this.ohsidianTopBarPx(frameWindow) -
+                    prop.drawableRect.top);
+                  topInset = topPx / density;
+                }
                 bottomInset = bottomPx / density;
               }
             }
