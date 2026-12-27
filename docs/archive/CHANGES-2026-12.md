@@ -428,3 +428,12 @@ UTC 时刻 2026-12-27 16:11 写成前一日无时区时间；基线 commit 本�
   `node --check scripts/verify-release.cjs` 与 `git diff --check` 通过。
 - 未改渲染补丁/asar/原生库/workflow；未上真机、未构建新 HAP，不新增
   `BUILD_VERIFIED` / `DEVICE_VERIFIED` / `USER_ACCEPTED`。
+
+### 补记（2026-12-28）：Release 正文按用户反馈精简
+
+- `scripts/ci/release-notes-template.md` 重排为“项目 → 本版更新 → 下载 → 安装”：
+  开头直接列出 Obsidian 1.16.2、普通平板分屏/悬浮窗和安全区修复、窗口越界钳制三项更新。
+- 下载仅分 `HAP` 与 `APP`，删去“Developer ID”、设备版本/系统要求、APK/APP 大段说明与
+  独立校验值章节；安装保留一行签名/解压步骤、工具入口与 `SHA256SUMS.txt` 校验提示。
+- HoKit 后明确标注“内含付费功能”；验证边界压缩为一句，保留未做 PC/自由多窗/2in1
+  回归的提示。模板仍由 CI 注入 HAP/APP 表、构建提交、版本、tag 与 CHANGELOG 链接。
