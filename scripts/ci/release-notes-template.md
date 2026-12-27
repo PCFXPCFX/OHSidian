@@ -24,8 +24,13 @@ OHSidian 是 [Obsidian](https://obsidian.md) 的非官方 HarmonyOS 移植版，
 
 - HAP：`unsigned` 需自行签名；步骤见 [RELEASE.md](https://github.com/PCFXPCFX/OHSidian/blob/{{TAG}}/docs/RELEASE.md)。
 - APP：解压 `.app.zip` 后安装 `.app`。
-- 推荐工具：[HoKit](https://github.com/yabi-zzh/HoKit)（内含付费功能）、[小白调试助手](https://github.com/likuai2010/auto-installer)。
 - 校验：下载后可使用附件 `SHA256SUMS.txt`。
+
+推荐工具：
+
+- [轻启商店](https://quietstart.store/)（原轻启安装器，含应用商城）
+- [HoKit](https://github.com/yabi-zzh/HoKit)（内含付费功能）
+- [小白调试助手](https://github.com/likuai2010/auto-installer)
 
 构建提交：`{{COMMIT}}`
 
