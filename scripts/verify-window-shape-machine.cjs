@@ -68,8 +68,21 @@ function fresh(deviceType) {
   machine.seedStatus(ShapeEvent.FULL_SCREEN);
   check('boot FULL_SCREEN touch seed is TOUCH_FULL', machine.getShape() === WindowShape.TOUCH_FULL);
   const result = machine.onStatus(ShapeEvent.SPLIT_SCREEN);
-  check('touch SPLIT enters SPLIT', result.current === WindowShape.SPLIT &&
-    result.shapeChanged && result.publish === PublishMode.DESKTOP);
+  check('ordinary tablet SPLIT records SPLIT but publishes TOUCH',
+    result.current === WindowShape.SPLIT && result.shapeChanged &&
+    result.publish === PublishMode.TOUCH && machine.isTouchRegime(),
+    'shape=' + result.current + ' publish=' + result.publish);
+  const floating = machine.onStatus(ShapeEvent.FLOATING);
+  check('ordinary tablet FLOATING records FREE_FLOAT, publishes TOUCH, no fullscreen rewrite',
+    floating.current === WindowShape.FREE_FLOAT && floating.publish === PublishMode.TOUCH &&
+    !floating.correctTouchFullscreen && machine.isTouchRegime(),
+    'shape=' + floating.current + ' publish=' + floating.publish +
+    ' correct=' + floating.correctTouchFullscreen);
+  const maximize = machine.onStatus(ShapeEvent.MAXIMIZE);
+  check('ordinary tablet maximizing from FLOATING returns TOUCH_FULL and requests correction',
+    maximize.current === WindowShape.TOUCH_FULL && maximize.publish === PublishMode.TOUCH &&
+    maximize.correctTouchFullscreen === true,
+    'shape=' + maximize.current + ' correct=' + maximize.correctTouchFullscreen);
 }
 
 {
@@ -83,11 +96,12 @@ function fresh(deviceType) {
   check('Issue #3 split return records the touch-return edge',
     back.note.indexOf('TOUCH_FULL') >= 0, back.note);
   const floating = machine.onStatus(ShapeEvent.FLOATING);
-  check('Issue #3 post-split FLOATING glitch self-heals again',
-    floating.current === WindowShape.TOUCH_FULL && floating.correctTouchFullscreen === true,
+  check('ordinary tablet FLOATING after a split round trip stays touch presentation',
+    floating.current === WindowShape.FREE_FLOAT && floating.publish === PublishMode.TOUCH &&
+    floating.correctTouchFullscreen === false,
     'shape=' + floating.current + ' correct=' + floating.correctTouchFullscreen);
   const maximize = machine.onStatus(ShapeEvent.MAXIMIZE);
-  check('Issue #3 post-split MAXIMIZE glitch self-heals again',
+  check('ordinary tablet MAXIMIZE from floating returns to TOUCH_FULL with correction',
     maximize.current === WindowShape.TOUCH_FULL && maximize.correctTouchFullscreen === true,
     'shape=' + maximize.current + ' correct=' + maximize.correctTouchFullscreen);
 }
@@ -95,6 +109,8 @@ function fresh(deviceType) {
 {
   const machine = fresh();
   machine.seedStatus(ShapeEvent.SPLIT_SCREEN);
+  check('ordinary tablet seeded in SPLIT still publishes TOUCH', machine.isTouchRegime() &&
+    machine.publishValue() === PublishMode.TOUCH);
   const back = machine.onStatus(ShapeEvent.FULL_SCREEN);
   check('Issue #3 app launched in SPLIT also returns to TOUCH_FULL on exit',
     back.current === WindowShape.TOUCH_FULL && back.publish === PublishMode.TOUCH);
@@ -139,9 +155,10 @@ function fresh(deviceType) {
   machine.seedStatus(ShapeEvent.FULL_SCREEN);
   const floating = machine.onStatus(ShapeEvent.FLOATING);
   const maximize = machine.onStatus(ShapeEvent.MAXIMIZE);
-  check('touch FLOATING glitch stays TOUCH_FULL and requests correction',
-    floating.current === WindowShape.TOUCH_FULL && floating.correctTouchFullscreen === true);
-  check('touch MAXIMIZE glitch stays TOUCH_FULL and requests correction',
+  check('ordinary touch FLOATING is a real placement, still published TOUCH',
+    floating.current === WindowShape.FREE_FLOAT && floating.publish === PublishMode.TOUCH &&
+    floating.correctTouchFullscreen === false);
+  check('MAXIMIZE from ordinary FLOATING returns TOUCH_FULL and requests correction',
     maximize.current === WindowShape.TOUCH_FULL && maximize.correctTouchFullscreen === true);
 }
 
@@ -163,6 +180,12 @@ check('free-window mode still vetoes the touch return',
 check('PC mode and 2in1 remain window shapes in the touch-return predicate',
   source.includes('this.profile === LayoutProfile.TABLET') &&
   source.includes('!this.pcMode'));
+check('ordinary tablet publishes TOUCH in every settled window shape',
+  /profile === LayoutProfile\.TABLET && !this\.pcMode &&[\s\S]*?return PublishMode\.TOUCH;/.test(source));
+check('touch regime covers real FLOATING/SPLIT placements but excludes visibility/unknown shapes',
+  source.includes('this.shape !== WindowShape.STARTING') &&
+  source.includes('this.shape !== WindowShape.MINIMIZED') &&
+  source.includes('this.shape !== WindowShape.UNKNOWN'));
 check('production class loaded with both enums intact',
   LayoutProfile.TABLET === 0 && ShapeEvent.SPLIT_SCREEN === 5 &&
   WindowShape.TOUCH_FULL === 1);

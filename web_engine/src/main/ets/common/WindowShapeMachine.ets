@@ -16,7 +16,9 @@
  *       live getWindowStatus() read inside an event callback;
  *   I2  transitions consume the event value + the current shape variable
  *       (transition-start semantics), never a fresh status read;
- *   I6  leaving TOUCH_FULL requires a real form-factor migration event;
+ *   I6  an ordinary tablet (no PC/free-window mode) stays in touch presentation
+ *       even when the system places it in split/floating; only PC, 2in1 or the
+ *       free-window flag selects desktop presentation;
  *   I7  unknown/failed values change nothing (KEEP);
  *   I11 P-2IN1 publishes desktop unconditionally and never requests the
  *       touch-regime corrections.
@@ -267,6 +269,14 @@ export class WindowShapeMachine {
       // desktop window (S2/S3/S4/S5 semantics).
       return PublishMode.DESKTOP;
     }
+    // I6: ordinary tablet layout stays touch in every physical placement,
+    // including system split/floating. Window-family shapes still record the
+    // real WMS placement for geometry and state-machine consumers; they do not
+    // switch the app to desktop presentation without PC/free-window mode.
+    if (this.profile === LayoutProfile.TABLET && !this.pcMode &&
+      !WindowShapeMachine.freeWindowModeFlag) {
+      return PublishMode.TOUCH;
+    }
     if (this.shape === WindowShape.TOUCH_FULL) {
       return PublishMode.TOUCH;
     }
@@ -276,14 +286,16 @@ export class WindowShapeMachine {
     return PublishMode.DESKTOP;
   }
 
-  // True while the window is a touch-regime window (display-sized, no caption).
-  // Touch-regime-only actions (display-rect correction, layout fullscreen) are
-  // gated on this instead of ad-hoc device/status checks (I10).
+  // True while the app is in touch presentation. I6: an ordinary tablet stays
+  // touch in FLOATING/SPLIT/MAXIMIZED too; the physical placement still lives
+  // in WindowShape so geometry can distinguish a pane/window from the display.
   isTouchRegime(): boolean {
     return this.profile === LayoutProfile.TABLET &&
       !this.pcMode &&
       !WindowShapeMachine.freeWindowModeFlag &&
-      this.shape === WindowShape.TOUCH_FULL;
+      this.shape !== WindowShape.STARTING &&
+      this.shape !== WindowShape.MINIMIZED &&
+      this.shape !== WindowShape.UNKNOWN;
   }
 
   isFreeWindowShape(): boolean {
@@ -413,23 +425,23 @@ export class WindowShapeMachine {
     }
     switch (event) {
       case ShapeEvent.FLOATING:
-        // Audit F-9 (2026-12): docs/window-state-machine.md §6.3 says a
-        // display-sized touch window that reports FLOATING stays TOUCH_FULL
-        // (the WMS lost the display rect; the caller re-asserts it) - exactly
-        // the MAXIMIZE contract below. From any other shape FLOATING is a real
-        // free window. Returning FREE_FLOAT unconditionally also made the
-        // FLOATING arm of correctTouchFullscreen dead code.
-        if (previous === WindowShape.TOUCH_FULL) {
-          return WindowShape.TOUCH_FULL;
-        }
+        // With phone in deviceTypes the system legitimately hands an ordinary
+        // tablet to FLOATING; record the placement. Presentation remains TOUCH
+        // via publishValue()/WebAbility, and I6 stops using the status as a
+        // desktop window-form trigger.
         return WindowShape.FREE_FLOAT;
       case ShapeEvent.SPLIT_SCREEN:
         return WindowShape.SPLIT;
       case ShapeEvent.MAXIMIZE:
-        // From the touch regime (or before any shape is known) a MAXIMIZE event
-        // is the WMS "helpfully" filling the display - the shape stays
-        // TOUCH_FULL and the caller re-asserts the rect. From a free window it
-        // is S4 (the Bug1 fix: maximize is a window shape, not a form factor).
+        // In ordinary tablet mode maximizing a split/floating pane returns to
+        // the touch display. PC mode/2in1 and free-window mode retain their
+        // window-family maximize semantics.
+        if (this.profile === LayoutProfile.TABLET && !this.pcMode &&
+          !WindowShapeMachine.freeWindowModeFlag &&
+          (previous === WindowShape.FREE_FLOAT || previous === WindowShape.SPLIT ||
+            previous === WindowShape.MAXIMIZED || previous === WindowShape.FULLSCREEN)) {
+          return WindowShape.TOUCH_FULL;
+        }
         if (previous === WindowShape.TOUCH_FULL || previous === WindowShape.STARTING) {
           return WindowShape.TOUCH_FULL;
         }

@@ -30,7 +30,7 @@
 | 电脑模式（`window_pcmode_switch_status` 为 `true`） | 窗口模式 | 立即 |
 | 2in1 设备 | 窗口模式 | 立即 |
 | `isInFreeWindowMode()` 为 `true` | 窗口模式 | 立即 |
-| 状态为 FLOATING 或 SPLIT_SCREEN | 窗口模式 | 立即 |
+| 普通平板（非 PC、非自由多窗）收到 FLOATING、SPLIT_SCREEN、MAXIMIZE 或 FULL_SCREEN | **仍是触摸呈现**；FLOATING/SPLIT 记录真实摆放，只改变窗口矩形与视口，不切桌面形态 | 立即 |
 | 刚关闭电脑模式（3 秒内）收到 FULL_SCREEN 驱逐事件，且不在自由多窗 | 触摸全屏；事件时立即整屏校正 | 立即（不等 200 毫秒迟滞） |
 | 以上都不满足 | 触摸模式 | 延迟 200 毫秒 |
 
@@ -42,11 +42,14 @@ FULL_SCREEN 是 no-op）。因此 `WebAbility` 在 PC 模式关闭后的 3 秒 r
 FULL_SCREEN 驱逐事件立即调用 `ohsidianForceFullscreenWindow`；若驱逐事件先于 pcmode
 观察者到达，观察者用最后喂入的 FULL_SCREEN 状态重喂形状机并用该状态补校正。
 
-形状机的 FULL_SCREEN 回归不依赖一次性标志：平板、电脑模式关闭、且不在自由多窗时，
-只要 FULL_SCREEN 从 `FREE_FLOAT`/`SPLIT`/`MAXIMIZED`/`FULLSCREEN` 任一窗口族形状到达，
-就落回 `TOUCH_FULL`。同一个转移臂同时覆盖 PC 模式关闭后的 WMS 驱逐和退出系统分屏；
-分屏往返后形状不再滞留窗口族，后续 FLOATING/MAXIMIZE 毛刺仍会触发 Round-153
-整屏自愈。2in1、PC 模式内和自由多窗内的 FULLSCREEN 仍保持窗口形状。
+**形态与物理摆放分离（I6）**：普通平板、非 PC、非自由多窗时，`WindowShape` 仍可记录
+`FREE_FLOAT`/`SPLIT`/`MAXIMIZED` 等真实系统摆放，但 `publishValue()` 始终发布 `TOUCH`：
+不会启动桌面布局、系统标题栏或桌面侧栏。FLOATING/SPLIT 使用分屏/浮窗的实际
+`drawableRect` 作触摸视口（本机与 `windowRect` 等大），`layoutFullscreen=false`，几何走
+钳制而不是强制整屏。顶部系统条由 `getWindowAvoidArea(...).topRect` 单独报告，不能靠
+`drawableRect` 扣除；浮窗/分屏的触摸安全区发布仍是下一项待修问题。
+从 `FREE_FLOAT`/`SPLIT` 最大化，以及收到 `FULL_SCREEN`，都落回 `TOUCH_FULL` 并恢复
+整屏交互；PC 模式、2in1、自由多窗的桌面呈现规则不变。
 
 窗口形态下，形状机的启动种子与状态转移按窗口形状落态
 （`FREE_FLOAT`/`SPLIT`/`MAXIMIZED`/`FULLSCREEN`）。形状机的 E9 `allow*` 五守卫目前

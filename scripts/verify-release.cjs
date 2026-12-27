@@ -365,6 +365,21 @@ try {
           return block.includes(declaration);
         });
     })(),
+    'Issue #3 phone unlocks system multiwindow while ordinary tablet stays touch presentation':
+      readSrc('electron/src/main/module.json5').includes('"deviceTypes": [') &&
+      readSrc('electron/src/main/module.json5').includes('"phone",') &&
+      readSrc('web_engine/src/main/ets/common/WindowShapeMachine.ets')
+        .includes('if (this.profile === LayoutProfile.TABLET && !this.pcMode &&') &&
+      readSrc('web_engine/src/main/ets/common/WindowShapeMachine.ets')
+        .includes('return PublishMode.TOUCH;') &&
+      readSrc('web_engine/src/main/ets/common/WindowShapeMachine.ets')
+        .includes('this.shape !== WindowShape.UNKNOWN;') &&
+      abilitySrc.includes('private ohsidianHasLiveWindowPlacement(status: number): boolean') &&
+      abilitySrc.includes('inWindowForm ? this.ohsidianWindowFullscreenShape(status) : !liveWindowPlacement') &&
+      abilitySrc.includes('if (inWindowForm || liveWindowPlacement)') &&
+      abilitySrc.includes('if (status === window.WindowStatusType.MAXIMIZE && inWindowForm)') &&
+      abilitySrc.includes('if (this.ohsidianHasLiveWindowPlacement(placementStatus))') &&
+      abilitySrc.includes('this.ohsidianInFreeWindowMode(winObj))'),
     'first-run Documents permission request is wired':
       readSrc('web_engine/src/main/ets/adapter/PermissionManagerAdapter.ets')
         .includes('requestDirectoryDocumentOnce') &&

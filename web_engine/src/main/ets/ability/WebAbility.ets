@@ -1683,8 +1683,9 @@ export class WebAbility extends WebBaseAbility {
       // (FULL_SCREEN/MAXIMIZE), because hiding the bars only works while the
       // window owns that strip. Published insets keep the content clear of
       // whatever bars stay visible.
+      const liveWindowPlacement: boolean = this.ohsidianHasLiveWindowPlacement(status);
       const wantLayoutFullscreen: boolean = touchDevice &&
-        (!inWindowForm || this.ohsidianWindowFullscreenShape(status));
+        (inWindowForm ? this.ohsidianWindowFullscreenShape(status) : !liveWindowPlacement);
       // Audit R-11: remember what THIS form asks for; the bar-restore chain
       // re-uses it instead of hard-coding the touch value.
       this.ohsidianWantedLayoutFullscreen = wantLayoutFullscreen;
@@ -1725,7 +1726,7 @@ export class WebAbility extends WebBaseAbility {
       // is idempotent (already display-sized returns at once) and is attempted
       // while the window is still FLOATING/MAXIMIZE - the only states in which
       // the WMS honours resize() - instead of only after FULL_SCREEN.
-      if (inWindowForm) {
+      if (inWindowForm || liveWindowPlacement) {
         this.ohsidianClampWindowToWorkArea(frameWindow, status);
       } else if (touchDevice) {
         this.ohsidianForceFullscreenWindow(frameWindow, status);
@@ -1769,7 +1770,7 @@ export class WebAbility extends WebBaseAbility {
       // is the "最大化后边框消失、无法缩回" report. In MAXIMIZE the WMS owns the
       // caption and the buttons, so the only thing we do is tell the renderer to
       // hide its own titlebar.
-      if (status === window.WindowStatusType.MAXIMIZE) {
+      if (status === window.WindowStatusType.MAXIMIZE && inWindowForm) {
         // Audit R-06: this used to SET captionApplied=true without doing any
         // work - a lie that made the next ensure() short-circuit. Restoring the
         // window (MAXIMIZE -> FLOATING inside 自由多窗, no form flip and no
@@ -3235,12 +3236,15 @@ export class WebAbility extends WebBaseAbility {
     }
   }
 
-  // main computeViewportBound: the touch regime (window IS the display) uses
-  // the full windowRect; a window-form window (PC mode, or a live
-  // FLOATING/SPLIT window - 自由多窗 keeps the pcmode switch OFF) uses
-  // drawableRect so the caption strip is carved out of the viewport.
+  // main computeViewportBound: a display-covering touch layout uses the full
+  // windowRect. A window-form window, or an ordinary-tablet touch layout that
+  // the system placed in FLOATING/SPLIT, uses drawableRect so the system
+  // caption/window chrome is carved out of the viewport. Presentation remains
+  // touch; only the physical content rectangle changes.
   private ohsidianComputeViewportBound(prop: window.WindowProperties, status: number = -1): WindowBound {
-    if (!this.ohsidianInWindowForm(status)) {
+    const windowedPlacement: boolean = this.ohsidianHasLiveWindowPlacement(status) ||
+      !this.ohsidianCoversDisplay(prop.windowRect);
+    if (!this.ohsidianInWindowForm(status) && !windowedPlacement) {
       return {
         left: prop.windowRect.left,
         top: prop.windowRect.top,
@@ -3323,15 +3327,24 @@ export class WebAbility extends WebBaseAbility {
       Date.now() - this.ohsidianPcModeOffAt < ms;
   }
 
-  // Pure status classification: a live FLOATING/SPLIT_SCREEN window is a free
-  // window no matter what the pcmode switch says (main BUG-003: 自由多窗 keeps
-  // the switch OFF on HarmonyOS tablets).
+  // Phone-only legacy classification. On a tablet an isolated
+  // FLOATING/SPLIT_SCREEN status does NOT select desktop presentation: I6 keeps
+  // ordinary-tablet rendering in touch mode and lets only PC mode, 2in1 or the
+  // free-window flag select window-family layout.
   private ohsidianStatusIsFreeWindow(status: number): boolean {
-    if (deviceInfo.deviceType !== 'tablet' && deviceInfo.deviceType !== 'phone') {
+    if (deviceInfo.deviceType !== 'phone') {
       return false;
     }
     return status === window.WindowStatusType.FLOATING ||
       status === window.WindowStatusType.SPLIT_SCREEN;
+  }
+
+  // Physical system placement of an ordinary touch-presented tablet window.
+  // It controls geometry/layout-insets only, never the touch-vs-desktop form.
+  private ohsidianHasLiveWindowPlacement(status: number): boolean {
+    return deviceInfo.deviceType === 'tablet' &&
+      (status === window.WindowStatusType.FLOATING ||
+        status === window.WindowStatusType.SPLIT_SCREEN);
   }
 
   private ohsidianWindowStatusType(winObj: window.Window | undefined): number {
@@ -3971,15 +3984,8 @@ export class WebAbility extends WebBaseAbility {
   // "content does not fill the screen" shape. Rewrite it to the display size
   // before loadContent starts the engine.
   private ohsidianRepairTouchWindowState(winObj: window.Window): void {
-    if (deviceInfo.deviceType !== 'tablet' || !this.ohsidianIsTouchTablet()) {
-      return;
-    }
-    try {
-      const st: number = winObj.getWindowStatus() as number;
-      if (st === window.WindowStatusType.FLOATING || st === window.WindowStatusType.SPLIT_SCREEN) {
-        return;
-      }
-    } catch (statusException) {
+    if (deviceInfo.deviceType !== 'tablet' || !this.ohsidianIsTouchTablet() ||
+      this.ohsidianInFreeWindowMode(winObj)) {
       return;
     }
     try {
@@ -4110,6 +4116,12 @@ export class WebAbility extends WebBaseAbility {
   // FLOATING still attempts the correction - that live FLOATING state is the
   // only one in which the WMS honours resize().
   private ohsidianForceFullscreenWindow(winObj: window.Window, status: number = -1): void {
+    const placementStatus: number = status >= 0 ? status : this.ohsidianWindowStatusType(winObj);
+    if (this.ohsidianHasLiveWindowPlacement(placementStatus)) {
+      // Ordinary-tablet split/floating is a real system placement, not a lost
+      // full-display rect. Expanding here would destroy the user's window.
+      return;
+    }
     // main forceFullscreenWindow: the display-rect correction belongs to the
     // TOUCH regime only. On a window-form window it would override the
     // remembered floating rect (round 102 "flashes full-size, then returns").
@@ -4275,10 +4287,12 @@ export class WebAbility extends WebBaseAbility {
       // (main's "lost display rect" rule) and would publish touch inside a
       // window-mode window.
       const touchLayout: boolean = touchDevice && !this.ohsidianInWindowForm(status);
+      const publishedStatus: number = status >= 0 ? status
+        : this.ohsidianWindowStatusType(this.ohsidianWindow);
+      const publishedWindowPlacement: boolean = this.ohsidianHasLiveWindowPlacement(publishedStatus);
       const layoutFullscreen: boolean = touchDevice &&
-        (!this.ohsidianInWindowForm(status) ||
-          this.ohsidianWindowFullscreenShape(status >= 0 ? status
-            : this.ohsidianWindowStatusType(this.ohsidianWindow)));
+        (this.ohsidianInWindowForm(status) ? this.ohsidianWindowFullscreenShape(publishedStatus) :
+          !publishedWindowPlacement);
       // Audit A-01 (new-commit audit): the mode file is PROCESS-wide, but only
       // the PRIMARY window may write its SHARED fields. A popout window
       // (BrowserAbility, xcomponentId browser2+) used to publish its own

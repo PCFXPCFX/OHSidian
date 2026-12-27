@@ -10,6 +10,23 @@
 
 ---
 
+### 2026-12-27 普通平板分屏/悬浮保持触摸呈现
+
+- **系统入口恢复**：`electron` 模块 `deviceTypes` 增加 `"phone"`，普通平板重新获得系统
+  分屏、切换悬浮窗入口。
+- **形态与呈现解耦**：普通平板（非 PC、非自由多窗）的窗口形状继续记录真实的
+  FREE_FLOAT/SPLIT，但 `publishValue()` 始终发布 TOUCH；运行时形态不再因裸 FLOATING/
+  SPLIT 切桌面。FLOATING/SPLIT 使用真实窗口矩形与 `layoutFullscreen=false`，保留系统
+  分屏宽度且不出现桌面标题栏/桌面侧栏；从浮窗/分屏最大化或 FULL_SCREEN 回到
+  TOUCH_FULL 并整屏自愈。PC、2in1、自由多窗规则不变。
+- **验证**：状态机门禁 25 checks、窗口决策 69 checks、release/文档/版本/安全等门禁
+  通过；真机普通模式验证浮窗 `systemMode=touch windowDecor=none`、最大化回触摸全屏、
+  分屏 `Mode=105 width=1391` 仍为触摸排版、退出分屏回触摸全屏。详见
+  [多窗内触摸呈现审计](archive/AUDIT-ISSUE3-TOUCH-IN-MULTIWINDOW-2026-12-27.md)。
+- **已知未解**：浮窗/分屏顶部 AvoidArea 为 87/72px、底部 API 报 0；预览路径尚未发布
+  这组触摸安全区。原始浮窗 windowRect 下沿到 1938px 超过显示 1840px，且系统有缩放，
+  上下裁切需下一轮按审计中的原始数据单独适配。
+
 ### 2026-12-27 Obsidian 内核 1.15.1 → 1.16.2
 
 - **内核升级**：官方 `obsidian-1.16.2.asar.gz` 经 SHA-256 与钉住证书的 RSA-SHA256

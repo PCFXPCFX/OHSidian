@@ -126,11 +126,15 @@ TOUCH_FULL / FREE_FLOAT / SPLIT / MAXIMIZED / FULLSCREEN / MINIMIZED / UNKNOWN
 转移表沿用 `shapeOfEvent`（transition-start 语义 I2）：
 - **窗口形态（PC 模式或 2in1）**：FLOATING⇒FREE_FLOAT、SPLIT⇒SPLIT、MAXIMIZE⇒MAXIMIZED、
   FULL_SCREEN⇒FULLSCREEN、MINIMIZE⇒MINIMIZED。2in1 与自由多窗内不会自动回到 TOUCH_FULL。
-- **平板触摸形态（非 PC、非自由多窗）的 FULL_SCREEN**：从 FREE_FLOAT/SPLIT/MAXIMIZED/FULLSCREEN
-  任一窗口族形状到达 ⇒ TOUCH_FULL，覆盖 PC 模式关闭后的 WMS 驱逐与退出系统分屏；
-  从 TOUCH_FULL/STARTING 到达仍为 TOUCH_FULL。回到触摸形状后整屏自愈重新生效。
-- FLOATING ← TOUCH_FULL ⇒ **保持 TOUCH_FULL**（触摸态失守，自愈校正整屏）
-- MAXIMIZE ← TOUCH_FULL/STARTING ⇒ TOUCH_FULL（WMS 帮忙补满屏）；← 其它 ⇒ MAXIMIZED
+- **普通平板触摸呈现（非 PC、非自由多窗）**：FLOATING⇒FREE_FLOAT、SPLIT_SCREEN⇒SPLIT
+  记录真实系统摆放；MAXIMIZE 从 FREE_FLOAT/SPLIT/窗口族 ⇒ **TOUCH_FULL** 并触发整屏自愈；
+  FULL_SCREEN 从窗口族 ⇒ TOUCH_FULL；TOUCH_FULL/STARTING ⇒ TOUCH_FULL。
+  **这些形状在普通平板一律 `publishValue()==TOUCH`**；窗口族不等于桌面呈现。
+- **自由多窗**：保持窗口族转移；FLOATING ← TOUCH_FULL 按触摸态失守处理并保持 TOUCH_FULL，
+  SPLIT⇒SPLIT，MAXIMIZE ← TOUCH_FULL/STARTING ⇒ TOUCH_FULL、其余 ⇒ MAXIMIZED，
+  FULL_SCREEN ← 窗口族 ⇒ FULLSCREEN、其余 ⇒ TOUCH_FULL。
+- `isTouchRegime()`：普通平板的 STARTING/MINIMIZED/UNKNOWN 以外形状为 true（包括
+  FREE_FLOAT/SPLIT），与 `publishValue()` 的 TOUCH 呈现一致；PC/2in1/自由多窗不适用。
 - MINIMIZE ⇒ 记 returnShape、发布 KEEP
 - UNKNOWN ⇒ 保持（I7）
 
@@ -145,15 +149,15 @@ TOUCH_REGIME（触摸形态：窗口即整屏） ⇄ WINDOW_REGIME（窗口形�
 ```
 pcMode(setting) == true                → WINDOW（立即）
 isInFreeWindowMode() == true           → WINDOW（立即）
-status ∈ {FLOATING, SPLIT_SCREEN}      → WINDOW（立即）
-其它（含 TOUCH_FULL 语义下的 MAXIMIZE） → TOUCH（迟滞 200ms 才翻转）
+其它（含 FLOATING/SPLIT_SCREEN/MAXIMIZE）→ TOUCH；离开窗口形态时迟滞 200ms
 兜底（API undefined）：密度 < normal×0.9 或 ≈ 记住的自由档 → WINDOW
 ```
 
-条件性待验证项：如果设备在窗口仍居分屏 pane、未离开分屏时把“pane 内最大化”上报为
-`MAXIMIZE`，上表会将它判为 TOUCH，200 毫秒后可能切换触摸布局并触发整屏 resize。
-官方文档把 MAXIMIZE 定义在自由窗口态；设备实际状态值未实测前，不加入基于“最近 3 秒
-见过 SPLIT”的短忆守卫（它会把真实的退出分屏/全屏误判为窗口态，且缺少可靠失效来源）。
+**触摸呈现与系统摆放解耦（I6）**：2in1 恒为 WINDOW；平板的呈现只由 PC 开关与自由
+多窗标志迁移。普通平板收到 FLOATING/SPLIT_SCREEN 时形状机照常记录物理摆放并发布
+TOUCH，运行时形态缓存不翻成 WINDOW；布局全屏、系统标题栏、浏览器视口也以呈现为准，
+但几何使用真实的浮窗/分屏矩形（通过 `ohsidianHasLiveWindowPlacement` 区分），不会把
+系统分屏强行拉回整屏。离开 PC/自由多窗仍有 200ms 迟滞，且不得由裸 WMS 状态触发。
 
 **Regime 是三个子机的共同输入，且是校准组复位的触发边**（形态翻转 ⇒ 整组复位 + 400ms 不学习）。
 
@@ -753,3 +757,23 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走显示区钳制（按�
   自愈重臂、PC 模式、2in1 与自由多窗对照；`verify-release` 同时断言四个 Ability 的声明。
 - 证据状态：`STATIC_CONFIRMED`、`UNIT_TESTED`、`BUILD_VERIFIED`（本地 HAP）；真机分屏
   往返、自愈毛刺、PC 模式切换与 2in1 回归仍待执行，未取得 `DEVICE_VERIFIED`。
+
+### 落地记录：2026-12-27 普通平板分屏/悬浮仍为触摸呈现（I6）
+
+- **恢复系统入口**：`electron` 模块 `deviceTypes` 增加 `"phone"`；系统菜单恢复
+  “分屏 / 切换悬浮窗 / 窗口最小化 / 关闭”。
+- **形态与呈现分离**：普通平板（非 PC、非自由多窗）的 `WindowShape` 记录系统真实摆放，
+  `publishValue()` 始终返回 `TOUCH`；`isTouchRegime()` 对 FREE_FLOAT/SPLIT/MAXIMIZED
+  也成立，不再是“进入窗口族即桌面”。从 FLOATING/SPLIT 最大化或收到 FULL_SCREEN
+  回 `TOUCH_FULL` 并整屏自愈。
+- **运行时**：`ohsidianHasLiveWindowPlacement` 只用于几何/layout fullscreen 判断：
+  FLOATING/SPLIT 用实际矩形、钳制而非强拉整屏；`inWindowForm` 只由 PC、2in1、
+  自由多窗与既有迟滞决定，裸系统状态不再触发桌面标题栏或桌面侧栏。
+- **真机**：悬浮 `shape 1→2 (FREE_FLOAT)`，WMS `Mode=102`、`[954,1696]`，日志
+  `systemMode=touch windowDecor=none`，稳定后触摸排版随浮窗宽度；最大化
+  `shape 2→1 (TOUCH_FULL)` 恢复全屏触摸。分屏 `shape 1→3 (SPLIT)`，WMS `Mode=105`、
+  `[0,0,1391,1840]`，仍 `systemMode=touch windowDecor=none`；退出分屏 `3→1`
+  回到触摸全屏。系统浮窗外框按钮仍由 WMS 提供，不属于应用桌面形态。
+- 证据状态：`UNIT_TESTED`（状态机 25 checks、窗口决策 69 checks、release 断言）、
+  `BUILD_VERIFIED`、`DEVICE_VERIFIED`（悬浮/分屏/最大化/退出，普通平板未开自由多窗）。
+  自由多窗与 PC 的运行时回归未在本轮真机覆盖。
