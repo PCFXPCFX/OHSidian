@@ -48,6 +48,9 @@
         "removeMissionAfterTerminate": true,
         "continuable": true,
         "exported": true,
+        // Issue #3: keep the four user-visible abilities aligned with the
+        // documented default; the non-visible HideKeeperAbility is unchanged.
+        "supportWindowMode": ["fullscreen", "split", "floating"],
         "skills": [
           {
             "entities": [
@@ -166,6 +169,7 @@
         "startWindowBackground": "$color:start_window_background",
         "removeMissionAfterTerminate": true,
         "exported": true,
+        "supportWindowMode": ["fullscreen", "split", "floating"],
       },
       {
         "name": "StatelessAbility",
@@ -177,6 +181,7 @@
         "launchType": "specified",
         "removeMissionAfterTerminate": true,
         "exported": true,
+        "supportWindowMode": ["fullscreen", "split", "floating"],
       },
       {
         "name": "TaskManagerAbility",
@@ -188,6 +193,7 @@
         "launchType": "specified",
         "removeMissionAfterTerminate": true,
         "exported": true,
+        "supportWindowMode": ["fullscreen", "split", "floating"],
       },
       {
         "name": "HideKeeperAbility",

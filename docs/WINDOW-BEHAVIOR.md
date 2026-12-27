@@ -40,8 +40,13 @@
 若落在离开窗口形态的 200 毫秒迟滞内，`ohsidianApplyWindowMode` 走 clamp（对
 FULL_SCREEN 是 no-op）。因此 `WebAbility` 在 PC 模式关闭后的 3 秒 recency 内，对非自由多窗的
 FULL_SCREEN 驱逐事件立即调用 `ohsidianForceFullscreenWindow`；若驱逐事件先于 pcmode
-观察者到达，观察者用最后喂入的 FULL_SCREEN 状态重喂形状机并用该状态补校正。形状机记录
-一次性 `pcModeLeftPending`，把该驱逐落位为 `TOUCH_FULL`。
+观察者到达，观察者用最后喂入的 FULL_SCREEN 状态重喂形状机并用该状态补校正。
+
+形状机的 FULL_SCREEN 回归不依赖一次性标志：平板、电脑模式关闭、且不在自由多窗时，
+只要 FULL_SCREEN 从 `FREE_FLOAT`/`SPLIT`/`MAXIMIZED`/`FULLSCREEN` 任一窗口族形状到达，
+就落回 `TOUCH_FULL`。同一个转移臂同时覆盖 PC 模式关闭后的 WMS 驱逐和退出系统分屏；
+分屏往返后形状不再滞留窗口族，后续 FLOATING/MAXIMIZE 毛刺仍会触发 Round-153
+整屏自愈。2in1、PC 模式内和自由多窗内的 FULLSCREEN 仍保持窗口形状。
 
 窗口形态下，形状机的启动种子与状态转移按窗口形状落态
 （`FREE_FLOAT`/`SPLIT`/`MAXIMIZED`/`FULLSCREEN`）。形状机的 E9 `allow*` 五守卫目前
@@ -243,6 +248,11 @@ drawableRect 等于 windowRect，与启动时的第 4 步状态一致。
 3. `setWindowTitleMoveEnabled` 在本机恒返回 801，拖动面由系统标题栏或渲染层负责。
 4. 校准只修正布局：输入坐标仍按引擎旧缩放换算，退出自由多窗后右下约 18% 区域
    短时可能点击偏移，需引擎修复（同第 1 条根因）。
+5. 分屏 pane 内点最大化是条件性待验证项：若设备在窗口仍居半屏时上报 `MAXIMIZE`，
+   现有实时谓词会按触摸形态处理，200 毫秒后可能切换到触摸布局并尝试整屏 resize。
+   官方窗口模式文档把 `MAXIMIZE` 定义为自由窗口态下的全屏形态；设备是否在分屏 pane
+   内上报该值尚未实测。本轮没有加入“3 秒内见过 SPLIT”的时间短忆守卫，因为它同样会
+   把真实的退出分屏/全屏误判为窗口态，且没有可靠的失效来源。
 
 ## 10. 校准恢复（R-01/R-02/R-03）
 

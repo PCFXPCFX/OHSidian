@@ -37,6 +37,9 @@ import { DeviceInfoAdapter } from '../adapter/DeviceInfoAdapter';
 import { WindowShapeMachine } from '../common/WindowShapeMachine';
 
 const TAG: string = 'WebAbility';
+// The loadContent callback below declares a local `window` value, which shadows
+// the @ohos.window import. Keep the enum value where that import is reachable.
+const OHSIDIAN_WINDOW_STATUS_FULL_SCREEN: number = window.WindowStatusType.FULL_SCREEN;
 
 interface SecondInstancePayload {
   argv: string[];
@@ -850,11 +853,11 @@ export class WebAbility extends WebBaseAbility {
           // Layer 2 gets the new profile parameter first (main setPcMode).
           this.ohsidianShape.setPcMode(pcModeNow);
           this.ohsidianPcModeOffAt = pcModeNow ? 0 : Date.now();
-          if (!pcModeNow && lastShapeStatus === window.WindowStatusType.FULL_SCREEN) {
+          if (!pcModeNow && lastShapeStatus === OHSIDIAN_WINDOW_STATUS_FULL_SCREEN) {
             // The eviction event arrived while pcMode still read true, so the
             // shape machine took the window-mode path. Re-feed it now that
-            // pcMode is off so pcModeLeftPending is consumed and the shape
-            // lands in TOUCH_FULL.
+            // pcMode is off so the FULL_SCREEN touch-return arm can reclassify
+            // the window as TOUCH_FULL.
             this.ohsidianShapeFedStatus = -1;
             this.ohsidianFeedShapeStatus(lastShapeStatus);
           }
@@ -864,7 +867,7 @@ export class WebAbility extends WebBaseAbility {
               // Observer-late ordering: the eviction may already have moved the
               // window to FULL_SCREEN before this callback runs.
               const forceStatus: number =
-                lastShapeStatus === window.WindowStatusType.FULL_SCREEN
+                lastShapeStatus === OHSIDIAN_WINDOW_STATUS_FULL_SCREEN
                   ? lastShapeStatus
                   : this.ohsidianWindowStatusType(pcWindow);
               this.ohsidianForceFullscreenWindow(pcWindow, forceStatus);

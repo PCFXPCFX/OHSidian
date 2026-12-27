@@ -262,3 +262,48 @@ ink rev 63、pandoc 链 rev 213；app.js `6bbeb81c…ecf9`、main.js `cb2c6963�
 app.js `6bbeb81c…ecf9`、main.js `7d59871b…9a57`（F-6/F-12 修正后）。门禁全绿：verify-asar /
 verify-plugin-install / verify-release / verify-native-libs / verify-pandoc-wasm /
 build-pandoc-wasm --check / check-docs。
+
+## 第 9 轮（2026-12-27）：Issue #3 分屏文档核验与落地
+
+对两份 Issue #3 分屏文档做基线对账：报告写于 `86a27a16a`，本轮基线为 `58d053a`。
+逐条核验与取舍见 [AUDIT-ISSUE3-2026-12-27](AUDIT-ISSUE3-2026-12-27.md)。
+
+### 审计核验结论
+
+- 触摸启动 `WINDOW_MODE_FULLSCREEN`、缺省 manifest 无 `supportWindowMode`、SPLIT 被当作
+  窗口形态、SPLIT→FULL_SCREEN 滞留窗口族均属实；v2.2.1 与 v2.3.0 的
+  `AppWindowAdapter.ets` 逐字节相同也已复核。
+- 报告把 E1 说成“零风险/行为中性”过强；仓库历史明确记录显式声明可能改变系统呈现路径。
+  本轮只做单变量清单声明，未宣称根因已定或菜单已恢复。
+- 报告声称 E2 在自由多窗“完全不受影响”不属实：`createWindow` 的 `touchFullscreen` 只看
+  `isTouchFormFactorStrict()`，后者未检查自由多窗。E2 未合入。
+- BUG-1 成立；修法收紧为 `profile === TABLET` 的通用 FULL_SCREEN 回归，并删除被吸收的
+  `pcModeLeftPending`。BUG-1 的自愈重臂在本轮行为测试中覆盖。
+- BUG-2 的触发依赖设备在仍居分屏 pane 时上报 `MAXIMIZE`，与官方“MAXIMIZE 仅在自由窗口态”
+  的定义冲突，尚未实测；3 秒短忆会误伤真实退出分屏/全屏且无可靠失效源，未采用。
+  BUG-3 的 200ms 迟滞是既有设计，不改。
+
+### 落地
+
+- `module.json5`：四个用户可见 Ability 增加三值 `supportWindowMode`，其余 Ability 与
+  targetSdk/minWindowSize 不变。
+- `WindowShapeMachine.ets`：新增 `fullScreenReturnsToTouch()`，触摸平板在 PC 关闭、非自由
+  多窗时把窗口族的 FULL_SCREEN 统一回到 `TOUCH_FULL`；删除 `pcModeLeftPending`。
+- `WebAbility.ets`：修正编译阻塞——局部 `window` 遮蔽导入，改用模块常量
+  `OHSIDIAN_WINDOW_STATUS_FULL_SCREEN`；保留 PC 关闭的观察者重喂与整屏校正。
+- 新增 `scripts/verify-window-shape-machine.cjs`（直接加载生产 `.ets`，20 checks），
+  `verify-release` 加四个 Ability 与形状机断言，两个 HAP workflow 与 RELEASE 接门禁。
+- WINDOW-BEHAVIOR、WINDOW-STATE-MACHINE-v2、PLATFORM-ADAPTATION 同步当前行为/限制；
+  修正 PLATFORM-ADAPTATION §8.1 仍写 targetSdk 26.0.0 的旧行（实际 6.1.1(24)）。
+
+### 验证
+
+- `check-docs`：119 links / 0 broken；`check-version-drift`：42 checks OK；
+  `verify-window-machine`：69 checks OK；`verify-window-shape-machine`：20 checks OK；
+  `verify-mode-file`：19 checks OK；`verify-safety`：35 checks OK；
+  `verify-workflows`：3 workflows OK；`verify-release`：OK（仅声明缺口 WARN）。
+- 本地 release HAP：145,386,652 B，sha256
+  `dace3885d40c23ae0923b7d8bd2db49fbbeced3fc1b4a7d9caeb381a25932a73`；
+  包内 `module.json` 版本 2.4.0/2040099，四个用户可见 Ability 的三模式声明在位；
+  `ets/modules.abc` 含 `fullScreenReturnsToTouch` 与
+  `OHSIDIAN_WINDOW_STATUS_FULL_SCREEN`。证据到 `BUILD_VERIFIED`，未上真机。

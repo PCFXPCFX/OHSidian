@@ -71,7 +71,7 @@ L2 FormRegime（形态域：TOUCH / WINDOW，200ms 迟滞）  ← 已存在，�
 | `setTitleAndDockHoverShown(false,true)` | 最大化沉浸时 hover 不弹标题栏 | 备用（当前未用，记录） |
 | `startMoving/stopMoving/ShiftWindowEvent` | 窗口拖拽与分合屏事件转移 | 引擎已桥接（AppWindow.StartWindowMoving/ShiftWindow*） |
 | 状态栏图标颜色 | 系统不会自行反色，应用须下发对比内容色 | 状态栏机颜色子步 |
-| `supportWindowMode` 清单默认 | `["fullscreen","split","floating"]` | 227daba 已回退声明（与默认一致，行为中性） |
+| `supportWindowMode` 清单默认 | `["fullscreen","split","floating"]` | 官方缺省三模式；Issue #3 已在四个用户可见 Ability 显式声明同值，仍待真机验证效果 |
 
 **社区指导的甄别**（Flutter 自由多窗指导）：「自由多窗（浮窗）内无法直接用 setWindowLayoutFullScreen 实现沉浸，应分别用 decor/按钮接口」。这与本仓库真机结论不矛盾——**该句针对 FLOATING 浮窗**（不覆盖显示区，无栏可藏）；MAXIMIZE（窗内最大化）在 MatePad Air 上 `layoutFullScreen+barEnable` 双向可靠（N-02 真机实证）。设计按形状区分两路。
 
@@ -125,11 +125,12 @@ TOUCH_FULL / FREE_FLOAT / SPLIT / MAXIMIZED / FULLSCREEN / MINIMIZED / UNKNOWN
 
 转移表沿用 `shapeOfEvent`（transition-start 语义 I2）：
 - **窗口形态（PC 模式或 2in1）**：FLOATING⇒FREE_FLOAT、SPLIT⇒SPLIT、MAXIMIZE⇒MAXIMIZED、
-  FULL_SCREEN⇒FULLSCREEN、MINIMIZE⇒MINIMIZED。进入窗口形态后不会自动回到 TOUCH_FULL
-  （已知单向残留，待真机退出 PC/自由窗事件矩阵）。
+  FULL_SCREEN⇒FULLSCREEN、MINIMIZE⇒MINIMIZED。2in1 与自由多窗内不会自动回到 TOUCH_FULL。
+- **平板触摸形态（非 PC、非自由多窗）的 FULL_SCREEN**：从 FREE_FLOAT/SPLIT/MAXIMIZED/FULLSCREEN
+  任一窗口族形状到达 ⇒ TOUCH_FULL，覆盖 PC 模式关闭后的 WMS 驱逐与退出系统分屏；
+  从 TOUCH_FULL/STARTING 到达仍为 TOUCH_FULL。回到触摸形状后整屏自愈重新生效。
 - FLOATING ← TOUCH_FULL ⇒ **保持 TOUCH_FULL**（触摸态失守，自愈校正整屏）
 - MAXIMIZE ← TOUCH_FULL/STARTING ⇒ TOUCH_FULL（WMS 帮忙补满屏）；← 其它 ⇒ MAXIMIZED
-- FULL_SCREEN ← 自由窗族（FREE_FLOAT/SPLIT/MAXIMIZED/FULLSCREEN）⇒ FULLSCREEN；← 其它 ⇒ TOUCH_FULL
 - MINIMIZE ⇒ 记 returnShape、发布 KEEP
 - UNKNOWN ⇒ 保持（I7）
 
@@ -148,6 +149,11 @@ status ∈ {FLOATING, SPLIT_SCREEN}      → WINDOW（立即）
 其它（含 TOUCH_FULL 语义下的 MAXIMIZE） → TOUCH（迟滞 200ms 才翻转）
 兜底（API undefined）：密度 < normal×0.9 或 ≈ 记住的自由档 → WINDOW
 ```
+
+条件性待验证项：如果设备在窗口仍居分屏 pane、未离开分屏时把“pane 内最大化”上报为
+`MAXIMIZE`，上表会将它判为 TOUCH，200 毫秒后可能切换触摸布局并触发整屏 resize。
+官方文档把 MAXIMIZE 定义在自由窗口态；设备实际状态值未实测前，不加入基于“最近 3 秒
+见过 SPLIT”的短忆守卫（它会把真实的退出分屏/全屏误判为窗口态，且缺少可靠失效来源）。
 
 **Regime 是三个子机的共同输入，且是校准组复位的触发边**（形态翻转 ⇒ 整组复位 + 400ms 不学习）。
 
@@ -380,16 +386,17 @@ E-4 FULL_SCREEN（窗口形态）：B6/B7 —— 唯一走完整四步链的切�
 注意：2in1 的发布恒 desktop 且整屏校正永不作为（I11 常量）——pcMode 与 profile 是两个正交事实
 ```
 
-**pcMode ON→OFF 迁移（2026-12-26）**：
+**FULL_SCREEN 回到触摸形态（2026-12-27）**：
 
-- 仅 `TABLET`：`setPcMode(false)` 在 `pcMode` 从 true 变 false 时置一次性
-  `pcModeLeftPending`；`setPcMode(true)` 清位。
-- 紧随其后的 FULL_SCREEN 驱逐事件消费该位，落位 `TOUCH_FULL`（不按窗口内 F11 解释为
-  `FULLSCREEN`）。FLOATING/SPLIT_SCREEN/MAXIMIZE/MINIMIZE 事件清位；UNKNOWN 不清位（I7）。
-- pcmode 观察者在关闭时若最后喂入状态是 `FULL_SCREEN`（驱逐先于观察者），清
-  `ohsidianShapeFedStatus` 后重喂该状态，使挂起标志被消费；`WebAbility` 同时用该事件态
-  补一次整屏校正。驱逐事件先于观察者且 live 仍 FLOATING 时，这个事件态是唯一能通过
-  `inWindowForm` 闸的校正依据。
+- 条件只用事件时刻的机器状态：`profile === TABLET`、`pcMode === false`、
+  `freeWindowModeFlag === false`，且 `FULL_SCREEN` 来自 FREE_FLOAT/SPLIT/MAXIMIZED/FULLSCREEN。
+- 该臂统一处理 PC 模式关闭后的 WMS 驱逐与退出系统分屏，落位 `TOUCH_FULL`；
+  PC 模式、2in1、自由多窗内的 FULLSCREEN 保持窗口形状。旧的 `pcModeLeftPending`
+  一次性标志已删除，不再需要由后续事件清理，也不会被普通分屏跳过。
+- pcmode 观察者在关闭时若最后喂入状态是 `FULL_SCREEN`（驱逐先于观察者），仍清
+  `ohsidianShapeFedStatus` 后重喂该状态，让通用回归臂重新落位；`WebAbility` 同时用该
+  事件态补一次整屏校正。驱逐事件先于观察者且 live 仍 FLOATING 时，这个事件态是唯一能
+  通过 `inWindowForm` 闸的校正依据。
 - 3 秒 recency：`WebAbility` 在 PC 模式关闭后 3 秒内对 FULL_SCREEN 驱逐事件做事件时
   整屏校正；迟滞到期后的重放不能替代（此时窗口已是 FULL_SCREEN，WMS 拒绝 resize）。
 
@@ -510,7 +517,8 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走显示区钳制（按�
 3. 装饰写入仅对「存在标题栏三键区的窗口形态」生效（loadContent 后调用）。
 4. 自由多窗 DPI 记忆语义：窗内手调后退出不恢复 ⇒ 密度兜底必须分档记忆。
 5. 状态栏图标颜色不自行反色 ⇒ 应用下发对比内容色。
-6. `supportWindowMode` 默认即三模式全支持——清单声明冗余且需真机验证，不声明。
+6. `supportWindowMode` 默认即三模式全支持；Issue #3 在四个用户可见 Ability 显式声明
+   同值，用于验证设备对缺省声明与显式声明的处理是否不同，效果待真机确认。
 
 ---
 
@@ -734,3 +742,14 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走显示区钳制（按�
 - 证据状态：`STATIC_CONFIRMED` + 部分 `UNIT_TESTED`（`verify-window-machine` 69 checks、
   `verify-mode-file` 19 checks、`verify-release` 静态断言）；ArkTS 已编译（2026-12-21
   本机 debug + release 构建通过，`BUILD_VERIFIED`）；WMS 真机行为未验证，无 `DEVICE_VERIFIED`。
+
+### 落地记录补充：2026-12-27 Issue #3
+
+- **显式窗口模式支持声明**：四个用户可见 UIAbility 增加 `supportWindowMode:
+  ["fullscreen", "split", "floating"]`；HideKeeperAbility、targetSdk 与最小尺寸不改。
+- **分屏退出回到 TOUCH_FULL**：`WindowShapeMachine.fullScreenReturnsToTouch` 统一触摸平板
+  的 PC 模式关闭驱逐与 SPLIT 退出；删除 `pcModeLeftPending` 一次性标志。
+- `verify-window-shape-machine.cjs` 直接加载生产 `WindowShapeMachine.ets`，覆盖分屏往返回归、
+  自愈重臂、PC 模式、2in1 与自由多窗对照；`verify-release` 同时断言四个 Ability 的声明。
+- 证据状态：`STATIC_CONFIRMED`、`UNIT_TESTED`、`BUILD_VERIFIED`（本地 HAP）；真机分屏
+  往返、自愈毛刺、PC 模式切换与 2in1 回归仍待执行，未取得 `DEVICE_VERIFIED`。

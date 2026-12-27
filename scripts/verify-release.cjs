@@ -336,20 +336,35 @@ try {
       readSrc('web_engine/src/main/ets/common/WindowShapeMachine.ets')
         .includes('if (this.isTouchRegime())') &&
       abilitySrc.includes("if (this.ohsidianPcMode() || deviceInfo.deviceType === '2in1')"),
-    'pcMode-off FULL_SCREEN eviction correction + one-shot shape migration':
+    'touch FULL_SCREEN return covers PC-mode eviction and split-screen exit':
       abilitySrc.includes('OH-PCMODE-EVICT') &&
       abilitySrc.includes('ohsidianPcModeOffWithinMs(3000)') &&
       abilitySrc.includes('this.ohsidianPcModeOffAt = pcModeNow ? 0 : Date.now();') &&
-      abilitySrc.includes('lastShapeStatus === window.WindowStatusType.FULL_SCREEN') &&
+      abilitySrc.includes('const OHSIDIAN_WINDOW_STATUS_FULL_SCREEN: number = window.WindowStatusType.FULL_SCREEN;') &&
+      abilitySrc.includes('lastShapeStatus === OHSIDIAN_WINDOW_STATUS_FULL_SCREEN') &&
       abilitySrc.includes('this.ohsidianShapeFedStatus = -1;') &&
       abilitySrc.includes('this.ohsidianFeedShapeStatus(lastShapeStatus);') &&
       abilitySrc.includes('this.ohsidianForceFullscreenWindow(data, status as number);') &&
       readSrc('web_engine/src/main/ets/common/WindowShapeMachine.ets')
-        .includes('private pcModeLeftPending: boolean = false;') &&
+        .includes('private fullScreenReturnsToTouch(previous: WindowShape): boolean') &&
       readSrc('web_engine/src/main/ets/common/WindowShapeMachine.ets')
-        .includes('this.pcModeLeftPending = this.profile === LayoutProfile.TABLET ? (!on && was) : false;') &&
+        .includes('if (this.fullScreenReturnsToTouch(previous))') &&
       readSrc('web_engine/src/main/ets/common/WindowShapeMachine.ets')
-        .includes('if (this.pcModeLeftPending)'),
+        .includes('previous === WindowShape.SPLIT') &&
+      !readSrc('web_engine/src/main/ets/common/WindowShapeMachine.ets')
+        .includes('pcModeLeftPending'),
+    'Issue #3 user-visible abilities declare fullscreen/split/floating support': (() => {
+      const manifestSrc = readSrc('electron/src/main/module.json5');
+      const declaration = '"supportWindowMode": ["fullscreen", "split", "floating"]';
+      return ['EntryAbility', 'BrowserAbility', 'StatelessAbility', 'TaskManagerAbility']
+        .every((name) => {
+          const at = manifestSrc.indexOf('"name": "' + name + '"');
+          if (at < 0) return false;
+          const nextAbility = manifestSrc.indexOf('\n      },\n      {\n        "name": "', at);
+          const block = manifestSrc.slice(at, nextAbility < 0 ? manifestSrc.length : nextAbility);
+          return block.includes(declaration);
+        });
+    })(),
     'first-run Documents permission request is wired':
       readSrc('web_engine/src/main/ets/adapter/PermissionManagerAdapter.ets')
         .includes('requestDirectoryDocumentOnce') &&

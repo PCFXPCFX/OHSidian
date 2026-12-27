@@ -155,6 +155,9 @@ jobs:
       - name: Verify window state-machine decisions
         run: node scripts/verify-window-machine.cjs
 
+      - name: Verify window shape-machine transitions (Issue #3)
+        run: node scripts/verify-window-shape-machine.cjs
+
       - name: Verify renderer mode-file state split
         run: node scripts/verify-mode-file.cjs
 

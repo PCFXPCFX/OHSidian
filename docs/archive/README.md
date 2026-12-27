@@ -17,3 +17,4 @@
 | [window-state-machine](window-state-machine.md) | 旧引擎窗口状态机规范（main 分支） | 与 v40 代码冲突，已由 [WINDOW-BEHAVIOR](../WINDOW-BEHAVIOR.md) 取代 |
 | [HEVC-HARDWARE-DECODE-ANALYSIS](HEVC-HARDWARE-DECODE-ANALYSIS.md) | HEVC 硬解可行性取证 | 结论一句话：引擎解码桥缺像素格式，等上游修复 |
 | [B-NATIVE-OVERLAY](B-NATIVE-OVERLAY.md) | 内联原生视频覆盖层设计 | 已改为引擎感知设置项，默认关闭 |
+| [AUDIT-ISSUE3-2026-12-27](AUDIT-ISSUE3-2026-12-27.md) | Issue #3 两份分屏分析文档核验、取舍与改动审计 | 根因与分屏 pane 语义仍待真机验证 |

@@ -48,6 +48,23 @@
   进出、自由多窗内 maximize、F11 沉浸、PC 模式方向切换、最小化后关模式再点开、2in1）
   待执行，未取得 `DEVICE_VERIFIED`。
 
+### 2026-12-27 Issue #3 分屏支持声明与退出形态
+
+- **分屏支持声明**：EntryAbility、BrowserAbility、StatelessAbility、TaskManagerAbility
+  四个用户可见 UIAbility 显式声明 `supportWindowMode: ["fullscreen", "split", "floating"]`；
+  HideKeeperAbility、targetSdk 与最小尺寸不变，仍保留触摸启动的
+  `WINDOW_MODE_FULLSCREEN` 与 `processMode` 以便单变量真机验证。
+- **退出分屏后的形状回归**：触摸平板在 PC 模式关闭且不在自由多窗时，形状机收到来自
+  窗口族的 `FULL_SCREEN` 统一回到 `TOUCH_FULL`，同时覆盖 PC 模式关闭驱逐与系统分屏退出；
+  删除仅覆盖前者的 `pcModeLeftPending`，后续 FLOATING/MAXIMIZE 毛刺可再次触发整屏自愈。
+  2in1、PC 模式内与自由多窗内仍保持窗口形状。
+- **构建阻塞**：修正 `WebAbility` 局部 `window` 遮蔽 `@ohos.window` 导致的 ArkTS 编译错误，
+  用模块常量保存 `FULL_SCREEN` 状态值。
+- 证据状态：`STATIC_CONFIRMED` + `UNIT_TESTED`（形状机 20 checks、窗口决策 69 checks、
+  release 断言）+ `BUILD_VERIFIED`（本地 release HAP 145,386,652 B，sha256
+  `dace3885…932a73`，包内清单已核对）。根因排序、菜单恢复、分屏 pane 的 MAXIMIZE 上报
+  语义仍待真机；E2、BUG-2 短忆守卫与 E3 日志未合入，未取得 `DEVICE_VERIFIED`。
+
 ## 2.4.0-rc.3（窗口记忆、本地安装与身份修复）
 
 `versionCode 2040003` · Obsidian 1.15.1 · 渲染补丁 `rev 250` · 内核 `ink rev 64` · pandoc rev 214

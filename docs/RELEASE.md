@@ -27,6 +27,8 @@
 - [ ] `node scripts/verify-window-machine.cjs` 通过：窗口决策与身份门禁（布局模式 override 表 +
       布局翻转稳定触发 / 2000ms 上限 + 同尺寸/尺寸 miss 身份信任表与递归边界），跑的是
       `OH-WINDOW` 与 `OH-WINDOW-ID` 标记块的同一份字节（规格 v2.0 M1/D-5/D-6）。
+- [ ] `node scripts/verify-window-shape-machine.cjs` 通过：直接加载生产 `WindowShapeMachine.ets`，
+      覆盖 SPLIT→FULL_SCREEN 回到 `TOUCH_FULL`、自愈重臂、PC 模式关闭驱逐、2in1 与自由多窗对照。
 - [ ] 门禁结论必须抄当次实际输出（`verify-*` / `check-*` 的末行与失败项），
       不要凭印象写"全绿"——2026-11-22 审计发现 28 个提交都声称 check-docs 全绿，
       实际存在 1 条存量断链，已在本轮修掉并把这条写进模板。
@@ -45,6 +47,9 @@
       会以 STORED 打包，包体积可翻倍（见 [HAP-SIZE](archive/HAP-SIZE.md)）。
 - [ ] Issue #2 改动需真机回归（清单见 [IME-BRIDGE](IME-BRIDGE.md) §4）；未过真机前，
       发布说明只能写"缓解"，不得写"修复"。
+- [ ] Issue #3 改动需真机回归：普通平板模式窗口菜单是否出现分屏、手势/兼容模式进入分屏、
+      退出分屏后形状是否回到 `TOUCH_FULL`、分屏内最大化状态读数、PC 模式/自由多窗/2in1
+      对照；未过真机前不得写“已修复”。
 - [ ] [CHANGELOG](CHANGELOG.md) 已写本次发布内容；[STYLUS](STYLUS.md) 的 `ink rev`
       与 `scripts/patches/ohsidian-ink.js` 一致。
 - [ ] `git status` 干净，没有把 `artifacts/`、`config.local.json`、`scripts/patches/ohsidian-probe.js`
@@ -68,6 +73,9 @@ node scripts/verify-safety.cjs
 
 # 窗口决策/身份门禁（override 表 / 翻转稳定触发 / 身份信任与递归边界，规格 v2.0）
 node scripts/verify-window-machine.cjs
+
+# 窗口形状机行为门禁（Issue #3：分屏退出回归 / 自愈重臂 / 非触摸形态对照）
+node scripts/verify-window-shape-machine.cjs
 
 # 渲染层 mode 文件拆分 / 写者隔离（WIN-02）
 node scripts/verify-mode-file.cjs
