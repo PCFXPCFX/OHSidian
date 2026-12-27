@@ -333,9 +333,9 @@ Get-FileHash .\OHSidian-v2.5.0-*-icon-local-install.app.zip -Algorithm SHA256
 Release 发布后，`build-release` 的 `mirror` 作业会调用 `.github/workflows/mirror-release.yml`，
 把 HAP、解压后的 `.app` 与校验文件上传到 OSCA 联盟云；图标预览图不上传。GitHub Release
 附件是 `.app.zip`，镜像作业负责解压成 `.app` 并把 OSCA 目录的校验文件改为覆盖 HAP + `.app`。
-正式版在 Release 正文**末尾（校验值之后）**插入「⚡ 国内加速下载」区块（只放 OSCA 分享页、
-新标签页打开，不放直链）；预发布（RC）只上传保存，不在正文插入任何 OSCA 链接。未配置或
-不可用时不阻断发布。
+正式版在 Release 正文**末尾**插入「⚡ 国内加速下载」提示块（只放带 `target="_blank"` 的
+OSCA 分享页链接，不放直链）；预发布（RC）只上传保存，不在正文插入任何 OSCA 链接。未配置
+或不可用时不阻断发布。
 
 ### 7.1 OSCA 网关参数（已内置默认值）
 
@@ -397,7 +397,8 @@ WebDAV：OSCA 官方文档以 S3 为主；若控制台"文件网关"另给 WebDA
    mirror 任务固定安装 rclone `1.76.1` 并在解压前校验 SHA-256；升级 rclone 需同时修改
    `.github/workflows/mirror-release.yml` 里的版本与哈希，校验失败会让镜像任务直接失败。
 4. 成功日志：`mirror: s3 uploaded N file(s) under releases/<tag>/`，正式版 Release 末尾出现
-   TIP 区块（分享页 + 提取码 + `v<tag>/` 提示）；预发布只上传，正文不出现 OSCA 链接。
+   国内加速下载提示块（分享页 + 提取码 + v<tag>/ 下载目录）；预发布只上传，正文不出现
+   OSCA 链接。
 5. 失败不影响 GitHub Release；修好配置后手动重跑即可（区块幂等替换）。
    重跑时 HAP 已存在的同名对象会跳过；`.app` 与校验文件每次覆盖，确保修复后的签名 APP
    能替换 OSCA 上的旧文件。（write-once；不再用 `--immutable`，因为 S3 的 mtime 是上传时间，

@@ -1,6 +1,7 @@
 # Mirrors every published GitHub Release to the OSCA cloud (S3, optional WebDAV)
-# and prepends a prominent "国内加速下载" block (OSCA share page only - no direct
-# links: anonymous S3 reads are not supported and shares need a web session).
+# and appends a "国内加速下载" section to stable release notes (OSCA share page
+# only - no direct links: anonymous S3 reads are not supported and shares need
+# a web session).
 # Pre-releases are uploaded for storage but never get the public share block.
 # Icon preview images are intentionally excluded from OSCA.
 # Local-install APP assets are published on GitHub as one-.app-per-.app.zip
@@ -19,8 +20,8 @@
 #     OSCA_PATH_PREFIX (optional, default "releases")
 #
 # Missing configuration is a no-op: the workflow prints a notice and exits 0,
-# so it never blocks a release. When configured, the release body gets a TIP
-# block at the very top with S3/WebDAV download links (and direct links).
+# so it never blocks a release. When configured, stable release notes get a TIP
+# section at the end with the OSCA share link, extraction code and version folder.
 name: mirror-release
 
 # Reusable from build-release.yml (job `mirror`) and runnable by hand for

@@ -241,27 +241,28 @@ def build_share_block(share_url, prefix, code="", share_root=""):
         "> [!TIP]",
         "> **⚡ 国内加速下载（OSCA 联盟云）**",
         ">",
-        f"> <a href=\"{share_url}\" target=\"_blank\" rel=\"noopener noreferrer\">",
-        "> 打开 OSCA 分享页（新标签页）</a>",
+        f"> <a href=\"{share_url}\" target=\"_blank\" rel=\"noopener noreferrer\">打开 OSCA 分享页</a>",
+        ">",
     ]
     if code:
-        lines.append(f"> 提取码：`{code}`")
+        lines.append(f"> - 提取码：{code}")
     shown = prefix
     root = share_root.strip("/")
     if root and prefix.startswith(root + "/"):
         shown = prefix[len(root) + 1:]
     lines += [
-        f"> 进入 `{shown}/` 下载对应文件。HAP 与上方 GitHub Release 一致；"
-        "本地安装 APP 在 OSCA 为解压后的 `.app`（GitHub 附件为 `.app.zip`），"
-        "校验文件按 OSCA 目录内实际文件生成。",
+        f"> - 下载目录：{shown}/",
+        ">",
+        "> HAP 与上方 GitHub Release 一致；本地安装 APP 在 OSCA 为解压后的 .app。",
+        "> GitHub 附件为 .app.zip；校验文件以 OSCA 目录内实际文件为准。",
         END,
     ]
     return "\n".join(lines)
 
 
 def with_mirror_block(body, block):
-    """Put the mirror block at the END of the release body (after the checksum
-    section) and replace any previous copy wherever it was."""
+    """Put the mirror section at the END of the release body and replace any
+    previous copy wherever it was."""
     if BEGIN in body and END in body:
         head, _, rest = body.partition(BEGIN)
         _, _, tail = rest.partition(END)
@@ -289,9 +290,12 @@ def self_test():
                               "releases/v9.9.9", "663699", "releases")
     assert BEGIN in block and END in block, "markers missing"
     assert "⚡ 国内加速下载" in block, "heading missing"
-    assert "OSCA 分享页" in block, "share link missing"
-    assert "提取码：`663699`" in block, "extraction code missing"
-    assert "进入 `v9.9.9/`" in block, "share root must be stripped from the shown path"
+    assert '<a href="https://user-ocloud.ihep.ac.cn/share/abc" target="_blank" ' \
+           'rel="noopener noreferrer">打开 OSCA 分享页</a>' in block, "share link missing"
+    assert "新标签页" not in block, "do not add a new-tab label"
+    assert "`" not in block, "OSCA content must be plain text without inline code markers"
+    assert "</a>\n>\n> - 提取码：663699" in block, "HTML link must end before Markdown content"
+    assert "> - 下载目录：v9.9.9/" in block, "share root must be stripped from the shown path"
     body1 = with_mirror_block("# v9\n\nhello\n", block)
     assert body1.startswith("# v9"), "block must NOT be prepended"
     assert body1.rstrip().endswith(END), "block must be appended at the end"
