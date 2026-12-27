@@ -114,7 +114,7 @@ AppWindow.StartWindowMoving / StartWindowMovingWithOffset / ShiftWindow{Mouse,To
 
 ### 3.0 L0 DeviceProfile（进程常量，不转移）
 
-`tablet` / `2in1` / `other`（本工程不装 phone）。`2in1`：发布恒 desktop、不做触摸整屏校正（I11 常量）；`other` 同。**tablet 是唯一会经历 TOUCH⇄WINDOW 双向迁移的 profile。**
+`tablet` / `2in1` / `other`。`electron` 的 `deviceTypes` 现含 `phone`，仅用于让普通平板获得系统多窗口入口；phone 运行时仍归 `other`，不在支持范围。`2in1`：发布恒 desktop、不做触摸整屏校正（I11 常量）；`other` 同。**tablet 是唯一会经历 TOUCH⇄WINDOW 双向迁移的 profile。**
 
 ### 3.1 L1 WindowShape（形状子机，保留现有 8 态与转移表）
 

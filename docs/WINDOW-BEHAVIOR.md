@@ -47,7 +47,9 @@ FULL_SCREEN 驱逐事件立即调用 `ohsidianForceFullscreenWindow`；若驱逐
 不会启动桌面布局、系统标题栏或桌面侧栏。FLOATING/SPLIT 使用分屏/浮窗的实际
 `drawableRect` 作触摸视口（本机与 `windowRect` 等大），`layoutFullscreen=false`，几何走
 钳制而不是强制整屏。顶部系统条由 `getWindowAvoidArea(...).topRect` 单独报告，不能靠
-`drawableRect` 扣除；浮窗/分屏的触摸安全区发布仍是下一项待修问题。
+`drawableRect` 扣除。触摸 FLOATING 发布真实顶部/底部 inset；触摸 SPLIT 发布真实底部
+inset，顶部按 BKY-W10 的实测留 0（分屏标签栏已自行避开系统拖动点，再叠加 72px 会产生
+空白带）。SPLIT 顶部为 0 是当前设备的校准结果，换机或系统版本变化须复测。
 从 `FREE_FLOAT`/`SPLIT` 最大化，以及收到 `FULL_SCREEN`，都落回 `TOUCH_FULL` 并恢复
 整屏交互；PC 模式、2in1、自由多窗的桌面呈现规则不变。
 
@@ -99,7 +101,7 @@ FULL_SCREEN 驱逐事件立即调用 `ohsidianForceFullscreenWindow`；若驱逐
 3. 布局全屏（`setWindowLayoutFullScreen`）。
 4. 标题栏策略（`ohsidianApplyCaption`）。
 5. 状态栏配色与显隐（`ohsidianApplySystemBarProperties`、`ohsidianApplySystemBars`）。
-6. 矩形纠正：窗口形态钳制，触摸形态强制整屏。
+6. 矩形纠正：窗口形态与普通平板的实时 FLOATING/SPLIT 走钳制，其余触摸形态强制整屏。
 7. 发布模式文件。
 8. 推送视口。
 
@@ -120,8 +122,8 @@ FULL_SCREEN 驱逐事件立即调用 `ohsidianForceFullscreenWindow`；若驱逐
 
 | 形态 | 函数 | 行为 |
 |---|---|---|
-| 窗口形态 | `ohsidianClampWindowToWorkArea` | 只处理 FLOATING/SPLIT、主显示器（尺寸取主显示区）；越界时平移回显示区并保留用户尺寸；任何窗口大于显示区时缩到显示区（含 browser2+）。8 像素内偏差不纠正；只在窗口状态/模式应用时触发（拖动中不抢窗口） |
-| 触摸形态 | `ohsidianForceFullscreenWindow` | 矩形与显示区近似相等且位于原点时跳过；否则缩放为显示区并移到原点 |
+| 窗口形态，及普通平板实时 FLOATING/SPLIT（触摸呈现） | `ohsidianClampWindowToWorkArea` | 只处理 FLOATING/SPLIT、主显示器（尺寸取主显示区）；越界时平移回显示区并保留用户尺寸；任何窗口大于显示区时缩到显示区（含 browser2+）。8 像素内偏差不纠正；只在窗口状态/模式应用时触发（拖动中不抢窗口） |
+| 其余触摸形态 | `ohsidianForceFullscreenWindow` | 矩形与显示区近似相等且位于原点时跳过；否则缩放为显示区并移到原点 |
 
 失败重试上限一次。错误码 1300002 表示系统仍在过渡，此时等待 350 毫秒再试一次。
 
@@ -256,6 +258,11 @@ drawableRect 等于 windowRect，与启动时的第 4 步状态一致。
    官方窗口模式文档把 `MAXIMIZE` 定义为自由窗口态下的全屏形态；设备是否在分屏 pane
    内上报该值尚未实测。本轮没有加入“3 秒内见过 SPLIT”的时间短忆守卫，因为它同样会
    把真实的退出分屏/全屏误判为窗口态，且没有可靠的失效来源。
+6. SPLIT 顶部 inset 为 0 是 BKY-W10（2026-12-28 真机）的实测校准值，不是跨设备常量；换机或
+   系统更新后须复测顶部标签与系统拖动点的几何。
+7. `ohsidianPinTabletTabFocus()` 在平板触摸布局的 `blur` 与轮询中持续补回
+   `body.is-focused`，包括切到其他应用的单窗失焦场景；标签仍保持聚焦亮态，这是为了
+   避免分屏失焦时文字近黑不可见的视觉取舍。
 
 ## 10. 校准恢复（R-01/R-02/R-03）
 

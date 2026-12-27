@@ -19,3 +19,4 @@
 | [B-NATIVE-OVERLAY](B-NATIVE-OVERLAY.md) | 内联原生视频覆盖层设计 | 已改为引擎感知设置项，默认关闭 |
 | [AUDIT-ISSUE3-2026-12-27](AUDIT-ISSUE3-2026-12-27.md) | Issue #3 两份分屏分析文档核验、取舍与改动审计 | 根因与分屏 pane 语义仍待真机验证 |
 | [AUDIT-KERNEL-1.16.2-2026-12-27](AUDIT-KERNEL-1.16.2-2026-12-27.md) | Obsidian 1.15.1 → 1.16.2 分析文档核验、重锚实现与验证证据 | 结论已并入代码与顶层文档，真机回归待补 |
+| [AUDIT-PRERELEASE-2026-12-28](AUDIT-PRERELEASE-2026-12-28.md) | 发版前审计报告逐条核验：版本线、手机范围、clamp、谓词误读与门禁实跑 | 版本线已拆为 2.5.0，clamp 已修；真机回归不因本轮静态验证而补记 |

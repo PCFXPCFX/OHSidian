@@ -14,7 +14,9 @@
 
 <p align="center">
   Run official Obsidian on HarmonyOS tablets and 2-in-1 PCs, with multi-window support, native system integration and Huawei M-Pencil handwriting.<br>
-  Tablets and 2-in-1 PCs only; phones are not supported.
+  Tablets and 2-in-1 PCs only; phones are not supported. The HAP manifest lists <code>phone</code>
+  so ordinary tablets receive the system multi-window entry; phone UI and engine adaptation
+  are not implemented, and successful installation does not mean the app is usable there.
 </p>
 
 <p align="center">

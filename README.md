@@ -14,7 +14,8 @@
 
 <p align="center">
   在 HarmonyOS 平板与 2in1 电脑上运行官方 Obsidian，支持多窗口、系统级适配与华为 M-Pencil 手写。<br>
-  仅支持平板与 2in1 电脑：Electron 应用受平台限制，无法在手机上运行。
+  仅支持平板与 2in1 电脑；手机不在支持范围。HAP 清单声明 <code>phone</code> 是为了让普通平板获得
+  系统多窗口入口，手机界面与引擎适配尚未完成，安装成功不代表可用。
 </p>
 
 <p align="center">

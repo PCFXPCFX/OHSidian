@@ -387,6 +387,9 @@ try {
       abilitySrc.includes('const skipSplitTop: boolean = touchWindowed && !fullscreenLike &&') &&
       abilitySrc.includes('publishedStatus === window.WindowStatusType.SPLIT_SCREEN;') &&
       abilitySrc.includes('if (!skipSplitTop) {'),
+    'Issue #3 clamp allows ordinary-tablet FLOATING/SPLIT into the clamp':
+      abilitySrc.includes('if (!this.ohsidianInWindowForm(status) && !this.ohsidianHasLiveWindowPlacement(status)) {') &&
+      abilitySrc.includes('if (inWindowForm || liveWindowPlacement) {'),
     'first-run Documents permission request is wired':
       readSrc('web_engine/src/main/ets/adapter/PermissionManagerAdapter.ets')
         .includes('requestDirectoryDocumentOnce') &&

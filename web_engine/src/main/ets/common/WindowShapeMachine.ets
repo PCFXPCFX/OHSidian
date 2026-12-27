@@ -6,10 +6,10 @@
  * Layer 3 PublishMode    - derive-only: the mode file has ONE writer (the
  *                          publication action below), never the event callback.
  *
- * Phone is intentionally absent: the shipped module declares only `2in1` and
- * `tablet` in deviceTypes, so a phone can never install this app. Everything
- * else maps to OTHER, which publishes `desktop` exactly like the old
- * "non-touch device type" branch did.
+ * The HAP manifest now also declares `phone` so ordinary tablets receive the
+ * system multi-window entry. Only `tablet` has the ordinary-touch profile;
+ * `2in1` is PC2IN1 and every other device type, including phone, maps to OTHER.
+ * Phone adaptation is not a supported product surface.
  *
  * Invariants this class is responsible for (spec §八):
  *   I1  the publish value is derived from the shape only - no geometry, no

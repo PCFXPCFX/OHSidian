@@ -359,3 +359,72 @@ build-pandoc-wasm --check / check-docs。
   `BUILD SUCCESSFUL in 52 s 380 ms`；包内 `obsidian.asar` 与工作树逐字节一致
   （sha256 `6f2da9de…49d5f724`），`module.json` 2.4.0/2040099，嵌入 package version 1.16.2。
   证据到 `BUILD_VERIFIED`，未上真机（`DEVICE_VERIFIED` 待补）。
+
+## 第 11 轮（2026-12-28）：发版前审计报告核验、2.5.0 版本线拆分与 clamp 修复
+
+以 `main@7f5fe716d`（2026-12-28 00:11:33 +08:00）为基线，核验《OHSidian 发版前审计报告
+（2026-12-28）》。逐条结论、代码证据与原报告错误见
+[AUDIT-PRERELEASE-2026-12-28](AUDIT-PRERELEASE-2026-12-28.md)。原报告漏写时区，把该提交的
+UTC 时刻 2026-12-27 16:11 写成前一日无时区时间；基线 commit 本身未变。
+
+### 核验结论
+
+- **F-1 版本错位属实，一项子结论需纠正**：`v2.4.0` annotated tag 指向 `96d2944`，其
+  app.json5 为 2.4.0/2040099、CHANGELOG 与补丁为 Obsidian 1.15.1 / rev 250；GitHub
+  Release API 确认已发布 HAP/APP 与校验文件。当前树把 12-26 之后的新改动写进 2.4.0
+  且继续用 2040099，下一版本无法合法发 tag。**但** `release-version.cjs` 在当前树校验
+  `v2.4.0` 实际退出 0，`v2.5.0` 才退出 1；脚本没有 tag 指纹，不会“拒绝重打 v2.4.0”。
+- **F-2 部分属实**：清单含 phone 扩大安装资格，createWindow 仍只对 tablet 设
+  `touchFullscreen`、phone 的 FLOATING/SPLIT 仍走旧桌面判定，手机确未适配。原报告 G3
+  “phone 恒发布桌面”不属实：WebAbility 实际发布不读 `WindowShapeMachine.publishValue`
+  的返回值，phone 全屏路径可走 `touchLayout`；G4 所述“两套发布互相矛盾”随之不成立。
+  README 与已发布 Release 早已声明只支持平板/2in1，本次只把“无法运行”的绝对措辞改为
+  “不在支持范围、未适配”，并说明 `phone` 声明仅用于普通平板系统多窗口资格；不改手机行为。
+- **F-3 属实，已修**：`ohsidianApplyWindowMode` 对普通平板 live FLOATING/SPLIT 调用
+  clamp，函数内第一闸却只认 `inWindowForm`，所以空转。改为
+  `!inWindowForm && !hasLiveWindowPlacement` 才返回，保留后继状态闸、主屏和 8px 容差。
+  证据状态 `STATIC_CONFIRMED + UNIT_TESTED`，未上真机。
+- **F-4 不属实**：`WindowShapeMachine.isTouchRegime()` 只被本类四个 `allow*` 调用，生产
+  无外层调用者；桥守卫用 `AppWindowAdapter` 私有同名方法，实时 FLOATING/SPLIT 时
+  `inWindowForm=true`，故该谓词返回 false，不会早退/忽略最大化、最小化、恢复或 F11。
+  不把该误报写成已知问题，也不据此改桥。
+- **F-5 记录成立但不阻断**：SPLIT 顶部 0 是 BKY-W10 实测校准；焦点钉住在单窗失焦时也
+  保持聚焦亮态；`ohsidianCoversDisplay` 的整数覆盖判断无 ±1px 容差、availArea 无效时
+  回退 0.85 倍高度。前两项补入 WINDOW-BEHAVIOR，容差项保留为既有低风险。
+- **新发现 N-1**：`WindowShapeMachine.ets` 顶部注释仍写“phone 装不上”；
+  WINDOW-BEHAVIOR 仍写浮窗/分屏 insets 待修；WINDOW-STATE-MACHINE-v2 仍写工程不装
+  phone；README/发布模板仍写“手机上无法运行”。均与当前清单或 rev253 代码不符，已纠正。
+
+### 落地
+
+- `AppScope/app.json5`：`versionCode 2040099 → 2050099`，`versionName 2.4.0 → 2.5.0`。
+- `docs/CHANGELOG.md`：新开 `2.5.0（正式版，待发布）`，把 12-26/27/28 新改动移入；
+  `2.4.0` 头部恢复 `Obsidian 1.15.1 · rev 250`，保留正式版发布及后续资产重签记录。
+- `WebAbility.ets`：clamp 内部第一闸接受普通平板 live placement；
+  `verify-release.cjs` 新增源码断言，覆盖调用分支与内部闸同时成立。
+- `README.md` / `README_EN.md` / `scripts/ci/release-notes-template.md` / `docs/RELEASE.md`：
+  统一“手机不在支持范围、未适配；清单声明为平板系统多窗口资格”，RELEASE 清单增加该
+  边界，当前版本示例同步 2.5.0。
+- `docs/WINDOW-BEHAVIOR.md`：I6 写入触摸 FLOATING/SPLIT 的实际 inset 发布、SPLIT 顶部
+  设备校准；矩形纠正改口为 live FLOATING/SPLIT 走 clamp；已知限制补焦点钉住副作用。
+- `WindowShapeMachine.ets` 顶部注释放行 phone 的新清单事实；`WINDOW-STATE-MACHINE-v2`
+  §3.0 同步 phone 归 OTHER；归档索引加入本轮报告。
+
+### 验证
+
+- 修复前基线：`check-docs` 121 checked / 0 broken；`check-version-drift` 42 checks OK
+  （version 2.4.0 / rev 253）；`verify-window-shape-machine` 25、`verify-window-machine`
+  69、`verify-mode-file` 19、`verify-asar` 239 OK / 0 FAIL 均通过；`verify-release`
+  退出 0，仅有 Issue #2 与 S-04 的已声明缺口 WARN（本机有 obsidian.asar，不存在原报告
+  所称的该缺失）；`release-version` 对 v2.4.0 退出 0、对 v2.5.0 退出 1。
+- `prepare-local-install.js` 在 `.dsh-tmp` 一次性副本实跑退出 0；三个清单均改写为
+  `["2in1"]`，web_engine 同时移除受限 `SYSTEM_FLOAT_WINDOW`；工作树原件未改。
+- 修复后：`check-version-drift` 42 checks OK（version 2.5.0 / rev 253）；`release-version`
+  自测通过且 tag 形态 `v2.5.0` 输出 `2.5.0 (code 2050099, prerelease false)`；
+  `check-docs` 0 broken（最终链接总数以提交前最后一次输出为准）；`verify-window-machine`
+  69、`verify-window-shape-machine` 25、`verify-mode-file` 19、`verify-safety` 35、
+  `verify-native-libs` 3 libraries、`verify-workflows` 3 workflows、`verify-asar`
+  239 OK / 0 FAIL、`verify-release` 均退出 0（release 仍仅已有已声明 WARN）；
+  `node --check scripts/verify-release.cjs` 与 `git diff --check` 通过。
+- 未改渲染补丁/asar/原生库/workflow；未上真机、未构建新 HAP，不新增
+  `BUILD_VERIFIED` / `DEVICE_VERIFIED` / `USER_ACCEPTED`。

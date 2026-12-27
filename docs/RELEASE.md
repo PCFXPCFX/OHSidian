@@ -1,6 +1,6 @@
 # 发布流程：构建、门禁、签名与 Release
 
-> 适用版本：**v2.4.0（正式版）**。发布前按第 1 节逐项打勾；构建细节与
+> 适用版本：**v2.5.0（正式版，待发布）**。发布前按第 1 节逐项打勾；构建细节与
 > CI 实现见第 2–5 节。安装包体积分析已归档到 [archive/HAP-SIZE](archive/HAP-SIZE.md)。
 >
 > 预发布（RC）流程见 [PRE-RELEASE](pre-release/README.md)。
@@ -50,6 +50,8 @@
 - [ ] Issue #3 改动需真机回归：普通平板模式窗口菜单是否出现分屏、手势/兼容模式进入分屏、
       退出分屏后形状是否回到 `TOUCH_FULL`、分屏内最大化状态读数、PC 模式/自由多窗/2in1
       对照；未过真机前不得写“已修复”。
+- [ ] 手机不在支持范围：`deviceTypes` 的 `phone` 仅用于普通平板的系统多窗口资格，手机
+      UI/触摸与引擎适配未完成；README、Release 与 CHANGELOG 不得宣称支持手机。
 - [ ] [CHANGELOG](CHANGELOG.md) 已写本次发布内容；[STYLUS](STYLUS.md) 的 `ink rev`
       与 `scripts/patches/ohsidian-ink.js` 一致。
 - [ ] `git status` 干净，没有把 `artifacts/`、`config.local.json`、`scripts/patches/ohsidian-probe.js`
@@ -254,8 +256,8 @@ OSCA 镜像目录中则是解压后的 `.app`，校验文件按 OSCA 目录内�
 ```text
 OHSidian-v<版本>-<图标>-icon-<signed|unsigned>.hap
 OHSidian-v<版本>-<图标>-icon-local-install.app.zip   # zip 内是单个 .app
-# 例：OHSidian-v2.4.0-obsidian-icon-unsigned.hap
-# 例：OHSidian-v2.4.0-obsidian-icon-local-install.app.zip
+# 例：OHSidian-v2.5.0-obsidian-icon-unsigned.hap
+# 例：OHSidian-v2.5.0-obsidian-icon-local-install.app.zip
 ```
 
 图标段 `ohsidian` / `obsidian` 对应两种桌面图标变体。校验：
@@ -268,9 +270,9 @@ md5sum -c MD5SUMS.txt
 
 ```powershell
 # Windows PowerShell
-Get-FileHash .\OHSidian-v2.4.0-*-icon-unsigned.hap -Algorithm SHA256
-Get-FileHash .\OHSidian-v2.4.0-*-icon-unsigned.hap -Algorithm MD5
-Get-FileHash .\OHSidian-v2.4.0-*-icon-local-install.app.zip -Algorithm SHA256
+Get-FileHash .\OHSidian-v2.5.0-*-icon-unsigned.hap -Algorithm SHA256
+Get-FileHash .\OHSidian-v2.5.0-*-icon-unsigned.hap -Algorithm MD5
+Get-FileHash .\OHSidian-v2.5.0-*-icon-local-install.app.zip -Algorithm SHA256
 ```
 
 ## 5. 发布操作顺序
@@ -280,8 +282,8 @@ Get-FileHash .\OHSidian-v2.4.0-*-icon-local-install.app.zip -Algorithm SHA256
 3. 打 tag 并推送：
 
    ```bash
-   git tag -a v2.4.0 -m "OHSidian 2.4.0（正式版）"
-   git push origin v2.4.0
+   git tag -a v2.5.0 -m "OHSidian 2.5.0（正式版）"
+   git push origin v2.5.0
    ```
 
    **tag 决定版本**：CI 解析 tag 并校验 `app.json5` 的 `versionName`/`versionCode` 与规则

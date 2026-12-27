@@ -4,11 +4,24 @@
 > 逐轮实现细节与真机取证见 [archive/CHANGES](archive/README.md)。
 > 版本号以 `AppScope/app.json5` 为准，渲染补丁版本以 `OHSIDIAN_PATCH_REV` 为准。
 
-## 2.4.0（正式版）
+## 2.5.0（正式版，待发布）
 
-`versionCode 2040099` · Obsidian 1.16.2 · 渲染补丁 `rev 253` · 内核 `ink rev 64` · pandoc rev 214
+`versionCode 2050099` · Obsidian 1.16.2 · 渲染补丁 `rev 253` · 内核 `ink rev 64` · pandoc rev 214
 
 ---
+
+### 2026-12-28 发版审计：分离 2.4.0 版本线并修正 clamp
+
+- **版本线纠正**：`v2.4.0` 已发布并固定为 `2040099 / Obsidian 1.15.1 / rev 250`；本轮新内核
+  与分屏修复属于未发布的 `2.5.0 / 2050099`，不再改写已发布版本说明。
+- **普通平板 clamp**：触摸呈现的 FLOATING/SPLIT 现在能通过
+  `ohsidianClampWindowToWorkArea` 的内部形态闸；越界时按主显示区平移回屏内并保留用户
+  尺寸，过大时缩到显示区。`verify-release` 增加对应源码断言。
+- **支持边界与文档纠正**：手机不在支持范围，`deviceTypes.phone` 只用于普通平板的系统
+  多窗口入口；同时修正“手机装不上”、SPLIT 顶部 inset 仍待修等过期表述。
+- **证据状态**：`STATIC_CONFIRMED` + `UNIT_TESTED`（源码门禁与文档门禁）；本轮未上真机，
+  不新增 `DEVICE_VERIFIED` 或 `USER_ACCEPTED`。逐条核验见
+  [发版前审计核验](archive/AUDIT-PRERELEASE-2026-12-28.md)。
 
 ### 2026-12-27 普通平板分屏/悬浮保持触摸呈现
 
@@ -81,32 +94,6 @@
   `DEVICE_VERIFIED` 待真机按
   [内核升级审计](archive/AUDIT-KERNEL-1.16.2-2026-12-27.md) 的回归清单执行。
 
-### 2026-12-22 正式版
-
-- 汇总 2.4.0-rc.1 至 2.4.0-rc.3 的全部变更，作为 2.4.0 首个正式版发布。
-- **Release 同时发布 HAP 与本地安装 APP**：`build-release` 在 tag 流水线中调用
-  `build-local-app`，把 HAP 与 Developer ID 签名的本地安装 APP 合并到同一个
-  GitHub Release。GitHub Release 附件为每个 `.app` 单独的 `.app.zip`（每个 zip 只含
-  一个 `.app`）；OSCA 镜像目录提供解压后的 `.app`，校验文件按实际文件生成。
-- **本地安装 APP 外层容器签名修复**：首次发布的 `.app` 只签了包内 HAP，真机安装提示
-  “未签名 / 不知名开发者”；`build-local-app` 现在用同一 Developer ID 证书/Profile 对
-  `.app` 容器再次签名，并重新生成 v2.4.0 的 `.app.zip` 与 OSCA `.app`。
-- **本地安装 HAP 签名块 V3 修复**：`-compatibleVersion` 的语义是最低兼容 API 版本，
-  此前把 `6.0.2(22)` 截成大版本 `6`，导致内层 HAP 落到设备不认的旧版 V2 签名块、
-  codesign 数据缺失；现象是能安装但白屏。现在使用 API `22`，并对每个签名后的 HAP
-  断言 `version: 3`。
-- **ACL 提示**：Developer ID Profile 的 `allowed-acls` 为空，桌面目录/剪贴板/持久化
-  读取会降级；这不是白屏原因，需在 AGC 单独申请 ACL。
-- 本地安装 APP 要求 HarmonyOS PC 7.0.0.130 SP7+、应用市场 7.10.1.300+；
-  首次安装前在“设置 > 隐私和安全 > 高级”打开“允许来自非应用市场的应用”。
-- 证据状态：`STATIC_CONFIRMED`（版本号、Release 集成、`.app.zip`/OSCA 方案与门禁）；
-  本地安装 APP 流水线在 rc.2 手动构建已产出 `.app`，包内 HAP 通过
-  `hap-sign-tool verify-app`；`v2.4.0` tag 构建已产出 HAP/APP，GitHub Release 已发布
-  HAP + `.app.zip` + 校验文件（发布状态经 GitHub API 核实）；外层容器签名修复后真机已能
-  安装但白屏，查到内层 HAP 签名块为 `version: 2`；V3 修复后 Release `.app.zip` 已重新
-  上架（API 核实，资产 digest 更新），用户确认修复后安装正常（`USER_ACCEPTED`；未附
-  hilog，未新增正式 `DEVICE_VERIFIED` 记录）。
-
 ### 2026-12-26 平板窗口模式切换越界
 
 - **窗口模式关闭后小窗越界**：WMS 把 FLOATING 小窗驱逐成 FULL_SCREEN 的事件若落在
@@ -135,6 +122,38 @@
   release 断言）+ `BUILD_VERIFIED`（本地 release HAP 145,386,652 B，sha256
   `dace3885…932a73`，包内清单已核对）。根因排序、菜单恢复、分屏 pane 的 MAXIMIZE 上报
   语义仍待真机；E2、BUG-2 短忆守卫与 E3 日志未合入，未取得 `DEVICE_VERIFIED`。
+
+## 2.4.0（正式版）
+
+`versionCode 2040099` · Obsidian 1.15.1 · 渲染补丁 `rev 250` · 内核 `ink rev 64` · pandoc rev 214
+
+---
+
+### 2026-12-22 正式版
+
+- 汇总 2.4.0-rc.1 至 2.4.0-rc.3 的全部变更，作为 2.4.0 首个正式版发布。
+- **Release 同时发布 HAP 与本地安装 APP**：`build-release` 在 tag 流水线中调用
+  `build-local-app`，把 HAP 与 Developer ID 签名的本地安装 APP 合并到同一个
+  GitHub Release。GitHub Release 附件为每个 `.app` 单独的 `.app.zip`（每个 zip 只含
+  一个 `.app`）；OSCA 镜像目录提供解压后的 `.app`，校验文件按实际文件生成。
+- **本地安装 APP 外层容器签名修复**：首次发布的 `.app` 只签了包内 HAP，真机安装提示
+  “未签名 / 不知名开发者”；`build-local-app` 现在用同一 Developer ID 证书/Profile 对
+  `.app` 容器再次签名，并重新生成 v2.4.0 的 `.app.zip` 与 OSCA `.app`。
+- **本地安装 HAP 签名块 V3 修复**：`-compatibleVersion` 的语义是最低兼容 API 版本，
+  此前把 `6.0.2(22)` 截成大版本 `6`，导致内层 HAP 落到设备不认的旧版 V2 签名块、
+  codesign 数据缺失；现象是能安装但白屏。现在使用 API `22`，并对每个签名后的 HAP
+  断言 `version: 3`。
+- **ACL 提示**：Developer ID Profile 的 `allowed-acls` 为空，桌面目录/剪贴板/持久化
+  读取会降级；这不是白屏原因，需在 AGC 单独申请 ACL。
+- 本地安装 APP 要求 HarmonyOS PC 7.0.0.130 SP7+、应用市场 7.10.1.300+；
+  首次安装前在“设置 > 隐私和安全 > 高级”打开“允许来自非应用市场的应用”。
+- 证据状态：`STATIC_CONFIRMED`（版本号、Release 集成、`.app.zip`/OSCA 方案与门禁）；
+  本地安装 APP 流水线在 rc.2 手动构建已产出 `.app`，包内 HAP 通过
+  `hap-sign-tool verify-app`；`v2.4.0` tag 构建已产出 HAP/APP，GitHub Release 已发布
+  HAP + `.app.zip` + 校验文件（发布状态经 GitHub API 核实）；外层容器签名修复后真机已能
+  安装但白屏，查到内层 HAP 签名块为 `version: 2`；V3 修复后 Release `.app.zip` 已重新
+  上架（API 核实，资产 digest 更新），用户确认修复后安装正常（`USER_ACCEPTED`；未附
+  hilog，未新增正式 `DEVICE_VERIFIED` 记录）。
 
 ## 2.4.0-rc.3（窗口记忆、本地安装与身份修复）
 

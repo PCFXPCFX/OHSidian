@@ -6,7 +6,7 @@
 
 [Obsidian](https://obsidian.md) 的非官方 HarmonyOS 移植版：在 HarmonyOS **平板 / 2in1 电脑**上直接运行原版 Obsidian。
 
-仅支持平板与 2in1 电脑：Electron 应用受平台限制，无法在手机上运行。
+仅支持平板与 2in1 电脑；手机不在支持范围。HAP 清单声明 `phone` 是为了让普通平板获得系统多窗口入口，手机界面与引擎适配尚未完成，安装成功不代表可用。
 
 ## 下载
 

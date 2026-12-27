@@ -4049,10 +4049,11 @@ export class WebAbility extends WebBaseAbility {
   // an external monitor legitimately sits outside the primary display, and
   // clamping it there dragged it back to the tablet/PC screen on every event.
   private ohsidianClampWindowToWorkArea(winObj: window.Window, status: number = -1): void {
-    // main clampWindowToWorkArea gate: only the TOUCH regime is exempt. The
-    // old gate was the pcmode switch alone, so a live free window in 自由多窗
-    // (switch OFF) could hang off the display with nothing pulling it back.
-    if (!this.ohsidianInWindowForm(status)) {
+    // Ordinary-tablet FLOATING/SPLIT is still touch presentation
+    // (inWindowForm=false) but is a real window placement. Admit either form so
+    // the live placement branch in ohsidianApplyWindowMode reaches the status
+    // checks below instead of returning here as a no-op.
+    if (!this.ohsidianInWindowForm(status) && !this.ohsidianHasLiveWindowPlacement(status)) {
       return;
     }
     try {
