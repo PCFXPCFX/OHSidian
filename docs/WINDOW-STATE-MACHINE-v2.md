@@ -478,6 +478,7 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走显示区钳制（按�
 | 竞态 | 表现 | 状态机防线 |
 |---|---|---|
 | status 事件先于密度恢复 | 旧系数推 3293px 进 2800 窗 | formInFlux 双门（计时器+矩形 >8px） |
+| 分屏/悬浮过渡期 avoid-area 读数为陈旧 0 | 安全区 padding 清零、内容压系统条或越界 | rev254：进入/离开/切换摆放时 300/800/1500ms 有界重发布；同摆放会话保留上一有效 insets；连续 0 不早停；NAV/CUTOUT 事件也调度发布 |
 | freeWindowModeChange 晚于 status | 形态短暂误判 | regime 三信号或 + 事件不单独定谳 |
 | isInFreeWindowMode 返回陈旧值 | 刚进入读 false 弹回触摸 | 事件值优先，查询只做轮询兜底（注释自证：WMS 自己的标志晚于事件） |
 | 弹出子窗创建期 pre-load 发布 | 主窗模式文件被覆写 | I2-4 共享字段单写 + windows[id] 分键 + 焦点身份（A-01/B-02） |
@@ -503,6 +504,7 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走显示区钳制（按�
 | 校准禁学窗 | 400ms | 复位后不学旧上报 |
 | 密度再喂延迟 | 250ms | refreshEngineDeviceMode |
 | 视口 reconcile | 300ms | WMS 动画落定后重推 |
+| 多窗避让收尾阶梯 | 300/800/1500ms，最多 3 次 | 触摸 FLOATING/SPLIT 进入、离开或互切；相邻非零同值才早停，摆放变化/销毁取消 |
 | 推送去重 | 150ms | 同值合并 |
 | 栏重发节流 | 2000ms | observedVisible 重发 |
 | leaveImmersive 节流 | 3000ms | 防每秒 recover |
@@ -777,3 +779,21 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走显示区钳制（按�
 - 证据状态：`UNIT_TESTED`（状态机 25 checks、窗口决策 69 checks、release 断言）、
   `BUILD_VERIFIED`、`DEVICE_VERIFIED`（悬浮/分屏/最大化/退出，普通平板未开自由多窗）。
   自由多窗与 PC 的运行时回归未在本轮真机覆盖。
+
+### 落地记录：2026-12-28 分屏/悬浮避让时效与过渡零值（rev254）
+
+- **P1 事件完整性**：`avoidAreaChange` 现在接收 SYSTEM、NAVIGATION_INDICATOR 与
+  CUTOUT 并调度共享 180ms 发布；`statusBarHeight` / `OnAvoidAreaChangeCallback`
+  仍只在 SYSTEM 分支更新。
+- **P2 收尾阶梯**：触摸 FLOATING/SPLIT 进入、离开或互切时启动 300/800/1500ms、
+  最多 3 次的全量 reconcile（推视口 + 系统栏 + 发布）。相邻非零同值才早停；
+  旧 timer 由 timer 句柄与 epoch 双门取消。armed 期间不再另起普通 300ms reconcile。
+- **P4 零值保护**：真实小窗分支读取为 0 时保留本摆放会话上一有效值并按需记日志；
+  SPLIT 的校准 top=0 不受保护影响；摆放切换、进入非小窗与舞台销毁会清空。
+- **P5 / 渲染层**：底部避让取 SYSTEM、NAV、CUTOUT 最大值；resize 同时失效原始/
+  解析模式缓存并立即 `applySafeArea()`，250ms 视口去抖与全局 200ms 轮询不变。
+- 证据状态：`STATIC_CONFIRMED` + `UNIT_TESTED`（窗口决策 71 checks、release 源码
+  断言、rev254 版本/文档门禁）+ `BUILD_VERIFIED`（本地 release HAP 146,327,818 B，
+  sha256 `8e885bb1…143de`，本地编译通过）；真机时序与 BKY-W10 手势区回归待执行，
+  本轮未取得 `DEVICE_VERIFIED`。详见
+  [避让审计](archive/AUDIT-ISSUE3-AVOIDANCE-2026-12-28.md)。

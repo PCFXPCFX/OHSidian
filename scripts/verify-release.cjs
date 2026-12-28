@@ -387,6 +387,41 @@ try {
       abilitySrc.includes('const skipSplitTop: boolean = touchWindowed && !fullscreenLike &&') &&
       abilitySrc.includes('publishedStatus === window.WindowStatusType.SPLIT_SCREEN;') &&
       abilitySrc.includes('if (!skipSplitTop) {'),
+    'rev254 P1 avoidAreaChange accepts SYSTEM/NAV/CUTOUT; status-bar side effects stay SYSTEM-only':
+      abilitySrc.includes('const avoidType: window.AvoidAreaType = data.type;') &&
+      abilitySrc.includes('avoidType !== window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR') &&
+      abilitySrc.includes('avoidType !== window.AvoidAreaType.TYPE_CUTOUT') &&
+      abilitySrc.includes('avoidType === window.AvoidAreaType.TYPE_SYSTEM && !this.ohsidianInWindowForm()') &&
+      abilitySrc.includes('this.ohsidianSchedulePublishMode(windowClass);'),
+    'rev254 P2 bounded 300/800/1500ms touch-windowed settle ladder':
+      abilitySrc.includes('private ohsidianWindowedSettleTimer: number = -1;') &&
+      abilitySrc.includes('OHSIDIAN_WINDOWED_SETTLE_FIRST_MS: number = 300;') &&
+      abilitySrc.includes('OHSIDIAN_WINDOWED_SETTLE_SECOND_MS: number = 800;') &&
+      abilitySrc.includes('OHSIDIAN_WINDOWED_SETTLE_LAST_MS: number = 1500;') &&
+      abilitySrc.includes('OHSIDIAN_WINDOWED_SETTLE_MAX_TRIES: number = 3;') &&
+      abilitySrc.includes('private ohsidianTrackWindowedPlacement(') &&
+      abilitySrc.includes('this.ohsidianCancelWindowedSettle();') &&
+      abilitySrc.includes('epoch !== this.ohsidianWindowedSettleEpoch ||') &&
+      abilitySrc.includes('placement !== this.ohsidianWindowedPlacementLast') &&
+      abilitySrc.includes('tries >= WebAbility.OHSIDIAN_WINDOWED_SETTLE_MAX_TRIES'),
+    'rev254 P2 equal stale zeros are not a stable sample':
+      abilitySrc.includes('Equal stale zeros are NOT stability') &&
+      abilitySrc.includes('snapshot !== \'\' &&') &&
+      abilitySrc.includes('snapshot === this.ohsidianWindowedSettlePrev &&') &&
+      abilitySrc.includes('(this.ohsidianPublishedInsetsTop > 0 || this.ohsidianPublishedInsetsBottom > 0)'),
+    'rev254 P4 stale-zero guard stays in the windowed branch, preserves SPLIT top=0 and clears on placement change':
+      abilitySrc.includes('if (touchWindowed && !fullscreenLike) {') &&
+      abilitySrc.includes('topInset === 0 && this.ohsidianWindowedGoodInsetTop > 0') &&
+      abilitySrc.includes('bottomInset === 0 && this.ohsidianWindowedGoodInsetBottom > 0') &&
+      abilitySrc.includes('stale-zero guard kept insets top=') &&
+      abilitySrc.includes('this.ohsidianWindowedGoodInsetTop = 0;') &&
+      abilitySrc.includes('this.ohsidianWindowedGoodInsetBottom = 0;') &&
+      (abilitySrc.match(/this\.ohsidianCancelWindowedSettle\(\);/g) || []).length >= 2 &&
+      (abilitySrc.match(/this\.ohsidianResetWindowedSettleState\(\);/g) || []).length >= 2,
+    'rev254 P5 bottom inset max includes TYPE_CUTOUT':
+      abilitySrc.includes('let cutoutPx: number = 0;') &&
+      abilitySrc.includes('win.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT).bottomRect.height') &&
+      abilitySrc.includes('Math.max(systemPx, indicatorPx, cutoutPx)'),
     'Issue #3 clamp allows ordinary-tablet FLOATING/SPLIT into the clamp':
       abilitySrc.includes('if (!this.ohsidianInWindowForm(status) && !this.ohsidianHasLiveWindowPlacement(status)) {') &&
       abilitySrc.includes('if (inWindowForm || liveWindowPlacement) {'),

@@ -250,6 +250,25 @@ export class WebAbility extends WebBaseAbility {
   // Timestamp of an in-flight MAXIMIZE -> immersive FULL_SCREEN promotion.
   private ohsidianImmersiveRequestAt: number = 0;
   private ohsidianReconcileTimer: number = -1;
+  // rev254: one bounded settle ladder per touch FLOATING/SPLIT placement
+  // transition (enter, leave, or switch between the two). The fields belong to
+  // this ability/window only; they are never written to the mode file.
+  private ohsidianWindowedPlacementLast: number = -1;
+  private ohsidianWindowedSettleTimer: number = -1;
+  private ohsidianWindowedSettleEpoch: number = 0;
+  private ohsidianWindowedSettleTries: number = 0;
+  private ohsidianWindowedSettlePrev: string = '';
+  // One-placement-session good insets (CSS px) for the stale-zero guard. They
+  // are cleared on every placement change and on stage teardown, so a hidden
+  // system bar can never keep a ghost padding forever across placements.
+  private ohsidianWindowedGoodInsetTop: number = 0;
+  private ohsidianWindowedGoodInsetBottom: number = 0;
+  // Last published insets (CSS px), valid only for the regime the ladder is
+  // currently settling. The ladder stops early only after two equal, non-zero
+  // readings from that regime.
+  private ohsidianPublishedInsetsTop: number = 0;
+  private ohsidianPublishedInsetsBottom: number = 0;
+  private ohsidianPublishedInsetsSeen: boolean = false;
   private ohsidianKeyboardCss: number = 0;
   private ohsidianLastPushedKey: string = '';
   private ohsidianLastPushedAt: number = 0;
@@ -276,6 +295,12 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianKeyboardPending: number = -1;
   private ohsidianFullscreenRetryTimer: number = -1;
   private static readonly OHSIDIAN_REPUSH_DEDUPE_MS: number = 150;
+  // rev254 windowed settle ladder: 300ms (the existing reconcile slot), 800ms
+  // and 1500ms after the placement transition. Three publishes at most.
+  private static readonly OHSIDIAN_WINDOWED_SETTLE_FIRST_MS: number = 300;
+  private static readonly OHSIDIAN_WINDOWED_SETTLE_SECOND_MS: number = 800;
+  private static readonly OHSIDIAN_WINDOWED_SETTLE_LAST_MS: number = 1500;
+  private static readonly OHSIDIAN_WINDOWED_SETTLE_MAX_TRIES: number = 3;
 
   // Round-4 audit §4.3: setFullscreen reaches this legacy path directly and
   // bypasses ohsidianApplyWindowMode. Drop the latches so the single-owner
@@ -401,6 +426,7 @@ export class WebAbility extends WebBaseAbility {
       clearTimeout(this.ohsidianReconcileTimer);
       this.ohsidianReconcileTimer = -1;
     }
+    this.ohsidianResetWindowedSettleState();
     if (this.ohsidianFullscreenRetryTimer !== -1) {
       clearTimeout(this.ohsidianFullscreenRetryTimer);
       this.ohsidianFullscreenRetryTimer = -1;
@@ -960,6 +986,7 @@ export class WebAbility extends WebBaseAbility {
       clearTimeout(this.ohsidianReconcileTimer);
       this.ohsidianReconcileTimer = -1;
     }
+    this.ohsidianResetWindowedSettleState();
     if (this.ohsidianFullscreenRetryTimer !== -1) {
       clearTimeout(this.ohsidianFullscreenRetryTimer);
       this.ohsidianFullscreenRetryTimer = -1;
@@ -1731,8 +1758,17 @@ export class WebAbility extends WebBaseAbility {
       } else if (touchDevice) {
         this.ohsidianForceFullscreenWindow(frameWindow, status);
       }
+      // rev254 P2: entering FLOATING/SPLIT, leaving it, or switching between
+      // the two starts a fresh bounded settle ladder. Keeping this state per
+      // ability/window avoids cross-window timers and mode-file churn.
+      const windowedPlacement: number = this.ohsidianTouchWindowedPlacement(status);
+      const windowedPlacementChanged: boolean =
+        this.ohsidianTrackWindowedPlacement(frameWindow, windowedPlacement);
       this.ohsidianPublishSystemMode(frameWindow, status);
       this.ohsidianPushWindowSize(frameWindow, false, status);
+      if (windowedPlacementChanged) {
+        this.ohsidianWindowedSettlePrev = this.ohsidianPublishedInsetsSnapshot();
+      }
     } catch (windowModeException) {
       LogUtil.warn(TAG, 'apply window mode failed: ' + JSON.stringify(windowModeException));
     }
@@ -1937,6 +1973,7 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianBottomBarPx(win: window.Window, prop: window.WindowProperties): number {
     let systemPx: number = 0;
     let indicatorPx: number = 0;
+    let cutoutPx: number = 0;
     try {
       systemPx = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM).bottomRect.height;
     } catch (systemException) {
@@ -1948,7 +1985,12 @@ export class WebAbility extends WebBaseAbility {
     } catch (indicatorException) {
       indicatorPx = 0;
     }
-    const barPx: number = Math.max(systemPx, indicatorPx);
+    try {
+      cutoutPx = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT).bottomRect.height;
+    } catch (cutoutException) {
+      cutoutPx = 0;
+    }
+    const barPx: number = Math.max(systemPx, indicatorPx, cutoutPx);
     if (barPx > 0) {
       return barPx;
     }
@@ -3269,9 +3311,15 @@ export class WebAbility extends WebBaseAbility {
   }
 
   // A status transition fires BEFORE the WMS animation settles (main Round 88),
-  // and the trailing windowSizeChange is not guaranteed on this device. One
-  // forced re-assert 300ms later is the correction; no ladder of retries.
+  // and the trailing windowSizeChange is not guaranteed on this device. The
+  // generic path schedules one forced re-assert 300ms later. rev254 adds a
+  // bounded ladder for touch FLOATING/SPLIT placement changes (see below).
   private ohsidianScheduleViewportReconcile(frameWindow: window.Window): void {
+    // The placement ladder already owns the 300ms slot while it is armed.
+    // Do not double-publish or postpone its bounded deadline on every event.
+    if (this.ohsidianWindowedSettleTimer !== -1) {
+      return;
+    }
     if (this.ohsidianReconcileTimer !== -1) {
       clearTimeout(this.ohsidianReconcileTimer);
     }
@@ -3283,6 +3331,123 @@ export class WebAbility extends WebBaseAbility {
       this.ohsidianApplySystemBars(frameWindow);
       this.ohsidianPublishSystemMode(frameWindow);
     }, 300);
+  }
+
+  // Physical placement of a touch-presented tablet window. -1 means the
+  // ordinary non-windowed touch full-screen presentation; FLOATING and
+  // SPLIT_SCREEN are the two values that trigger the rev254 settle ladder.
+  private ohsidianTouchWindowedPlacement(status: number): number {
+    if (!this.ohsidianHasLiveWindowPlacement(status)) {
+      return -1;
+    }
+    if (this.ohsidianInWindowForm(status)) {
+      return -1;
+    }
+    return status;
+  }
+
+  private ohsidianCancelWindowedSettle(): void {
+    if (this.ohsidianWindowedSettleTimer !== -1) {
+      clearTimeout(this.ohsidianWindowedSettleTimer);
+      this.ohsidianWindowedSettleTimer = -1;
+    }
+    // Invalidate a callback that was already queued even after clearTimeout.
+    this.ohsidianWindowedSettleEpoch++;
+    this.ohsidianWindowedSettleTries = 0;
+    this.ohsidianWindowedSettlePrev = '';
+  }
+
+  // Stage teardown/rebuild must not inherit a placement session, its good
+  // insets or a settle snapshot from the previous window instance.
+  private ohsidianResetWindowedSettleState(): void {
+    this.ohsidianCancelWindowedSettle();
+    this.ohsidianWindowedPlacementLast = -1;
+    this.ohsidianWindowedGoodInsetTop = 0;
+    this.ohsidianWindowedGoodInsetBottom = 0;
+    this.ohsidianPublishedInsetsTop = 0;
+    this.ohsidianPublishedInsetsBottom = 0;
+    this.ohsidianPublishedInsetsSeen = false;
+  }
+
+  private ohsidianPublishedInsetsSnapshot(): string {
+    if (!this.ohsidianPublishedInsetsSeen) {
+      return '';
+    }
+    return this.ohsidianPublishedInsetsTop + ',' + this.ohsidianPublishedInsetsBottom;
+  }
+
+  // Enter, leave and FLOATING<->SPLIT switches all reset the ladder. The P4
+  // good-value cache is tied to one placement session and is dropped here, so
+  // a fullscreen/desktop exit can never inherit a ghost padding.
+  private ohsidianTrackWindowedPlacement(frameWindow: window.Window, placement: number): boolean {
+    const previous: number = this.ohsidianWindowedPlacementLast;
+    if (previous === placement) {
+      return false;
+    }
+    this.ohsidianCancelWindowedSettle();
+    if (this.ohsidianReconcileTimer !== -1) {
+      clearTimeout(this.ohsidianReconcileTimer);
+      this.ohsidianReconcileTimer = -1;
+    }
+    this.ohsidianWindowedPlacementLast = placement;
+    this.ohsidianWindowedGoodInsetTop = 0;
+    this.ohsidianWindowedGoodInsetBottom = 0;
+    this.ohsidianPublishedInsetsTop = 0;
+    this.ohsidianPublishedInsetsBottom = 0;
+    this.ohsidianPublishedInsetsSeen = false;
+    // A non-windowed start has nothing to settle. Both entering and leaving a
+    // windowed placement (and switching FLOATING<->SPLIT) arm the ladder.
+    if (previous !== -1 || placement !== -1) {
+      this.ohsidianArmWindowedSettle(frameWindow,
+        WebAbility.OHSIDIAN_WINDOWED_SETTLE_FIRST_MS);
+    }
+    return true;
+  }
+
+  private ohsidianArmWindowedSettle(frameWindow: window.Window, delay: number): void {
+    const epoch: number = this.ohsidianWindowedSettleEpoch;
+    const placement: number = this.ohsidianWindowedPlacementLast;
+    this.ohsidianWindowedSettleTimer = setTimeout(() => {
+      this.ohsidianWindowedSettleTimer = -1;
+      if (epoch !== this.ohsidianWindowedSettleEpoch ||
+        placement !== this.ohsidianWindowedPlacementLast) {
+        return;
+      }
+      this.ohsidianRunWindowedSettleStep(frameWindow, epoch, placement);
+    }, delay);
+  }
+
+  private ohsidianRunWindowedSettleStep(frameWindow: window.Window, epoch: number,
+    placement: number): void {
+    if (epoch !== this.ohsidianWindowedSettleEpoch ||
+      placement !== this.ohsidianWindowedPlacementLast) {
+      return;
+    }
+    this.ohsidianPushWindowSize(frameWindow, true);
+    this.ohsidianApplySystemBars(frameWindow);
+    this.ohsidianPublishSystemMode(frameWindow);
+    const snapshot: string = this.ohsidianPublishedInsetsSnapshot();
+    const tries: number = this.ohsidianWindowedSettleTries + 1;
+    this.ohsidianWindowedSettleTries = tries;
+    // Equal stale zeros are NOT stability: a WMS transition often reports 0
+    // for several hundred milliseconds. Stop early only after two equal
+    // readings with at least one non-zero inset in the current regime.
+    const livePlacement: number =
+      this.ohsidianTouchWindowedPlacement(this.ohsidianWindowStatusType(frameWindow));
+    const stable: boolean = livePlacement === placement && snapshot !== '' &&
+      snapshot === this.ohsidianWindowedSettlePrev &&
+      (this.ohsidianPublishedInsetsTop > 0 || this.ohsidianPublishedInsetsBottom > 0);
+    LogUtil.info(TAG, '[OHSidian] windowed settle ' + tries + '/' +
+      WebAbility.OHSIDIAN_WINDOWED_SETTLE_MAX_TRIES + ' placement=' + placement +
+      ' insets=' + snapshot + ' stable=' + stable);
+    this.ohsidianWindowedSettlePrev = snapshot;
+    if (stable || tries >= WebAbility.OHSIDIAN_WINDOWED_SETTLE_MAX_TRIES) {
+      return;
+    }
+    const nextDelay: number = tries === 1
+      ? WebAbility.OHSIDIAN_WINDOWED_SETTLE_SECOND_MS - WebAbility.OHSIDIAN_WINDOWED_SETTLE_FIRST_MS
+      : WebAbility.OHSIDIAN_WINDOWED_SETTLE_LAST_MS - WebAbility.OHSIDIAN_WINDOWED_SETTLE_SECOND_MS;
+    this.ohsidianArmWindowedSettle(frameWindow, nextDelay);
   }
 
   private ohsidianIsTouchTablet(): boolean {
@@ -4363,6 +4528,8 @@ export class WebAbility extends WebBaseAbility {
       let winH: number = 0;
       let winL: number = 0;
       let winT: number = 0;
+      let insetsComputed: boolean = false;
+      let settleSnapshotValid: boolean = false;
       if (frameWindow) {
         try {
           const prop = frameWindow.getWindowProperties();
@@ -4404,6 +4571,32 @@ export class WebAbility extends WebBaseAbility {
                   topInset = topPx / density;
                 }
                 bottomInset = bottomPx / density;
+                if (touchWindowed && !fullscreenLike) {
+                  // rev254 P4: during a WMS transition an avoid-area read can
+                  // be a stale zero. Retain this placement session's last good
+                  // value, but ONLY in the real windowed branch. SPLIT's
+                  // calibrated top=0 is deliberate and must never be refilled.
+                  let keptTop: boolean = false;
+                  let keptBottom: boolean = false;
+                  if (!skipSplitTop) {
+                    if (topInset === 0 && this.ohsidianWindowedGoodInsetTop > 0) {
+                      topInset = this.ohsidianWindowedGoodInsetTop;
+                      keptTop = true;
+                    } else if (topInset > 0) {
+                      this.ohsidianWindowedGoodInsetTop = topInset;
+                    }
+                  }
+                  if (bottomInset === 0 && this.ohsidianWindowedGoodInsetBottom > 0) {
+                    bottomInset = this.ohsidianWindowedGoodInsetBottom;
+                    keptBottom = true;
+                  } else if (bottomInset > 0) {
+                    this.ohsidianWindowedGoodInsetBottom = bottomInset;
+                  }
+                  if (keptTop || keptBottom) {
+                    LogUtil.info(TAG, '[OHSidian] stale-zero guard kept insets top=' +
+                      topInset + ' bottom=' + bottomInset + ' window=' + this.xcomponentId);
+                  }
+                }
               }
             }
             winL = prop.windowRect.left / density;
@@ -4411,10 +4604,24 @@ export class WebAbility extends WebBaseAbility {
             winW = prop.windowRect.width / density;
             winH = prop.windowRect.height / density;
           }
+          insetsComputed = true;
+          const publishedPlacement: number = this.ohsidianTouchWindowedPlacement(publishedStatus);
+          settleSnapshotValid = this.ohsidianWindowedPlacementLast === -1
+            ? (publishedPlacement === -1 && !touchWindowed)
+            : (publishedPlacement === this.ohsidianWindowedPlacementLast &&
+              touchWindowed && !fullscreenLike);
         } catch (avoidException) {
           topInset = 0;
           bottomInset = 0;
         }
+      }
+      if (insetsComputed && settleSnapshotValid) {
+        // rev254 P2: only insets from the regime being settled count as a
+        // stability sample; a pre-animation fullscreen-like frame must not
+        // make the entering ladder stop before the real split/floating rect.
+        this.ohsidianPublishedInsetsTop = topInset;
+        this.ohsidianPublishedInsetsBottom = bottomInset;
+        this.ohsidianPublishedInsetsSeen = true;
       }
       // Per-window insets live in the entry below; the TOP-LEVEL insets belong
       // to the primary window (they are the renderer fallback only - audit A-01).
@@ -4630,7 +4837,13 @@ export class WebAbility extends WebBaseAbility {
     }
 
     windowClass.on('avoidAreaChange', (data) => {
-      if (data.type !== window.AvoidAreaType.TYPE_SYSTEM) {
+      const avoidType: window.AvoidAreaType = data.type;
+      // rev254 P1: the gesture pill can be reported as NAVIGATION_INDICATOR,
+      // not SYSTEM. Cutout is included for completeness. All three must
+      // schedule a new publish; only SYSTEM drives the status-bar side effects.
+      if (avoidType !== window.AvoidAreaType.TYPE_SYSTEM &&
+        avoidType !== window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR &&
+        avoidType !== window.AvoidAreaType.TYPE_CUTOUT) {
         return;
       }
 
@@ -4638,10 +4851,10 @@ export class WebAbility extends WebBaseAbility {
       // §6-9: go through the shared publish debounce instead of writing the
       // mode file inline (rotation can burst several avoidArea events).
       this.ohsidianSchedulePublishMode(windowClass);
-      LogUtil.info(TAG, 'Avoidarea changes,statusBarHeight:' + barHeight);
+      LogUtil.info(TAG, 'Avoidarea changes,type:' + avoidType + ',statusBarHeight:' + barHeight);
       // Live form factor (the PC-mode observer resets the cache), so a session
       // that switches to touch mid-way starts forwarding the inset.
-      if (!this.ohsidianInWindowForm()) {
+      if (avoidType === window.AvoidAreaType.TYPE_SYSTEM && !this.ohsidianInWindowForm()) {
         const prefs: OhsidianUiPrefs = this.ohsidianReadUiPrefs();
         storage.setOrCreate('statusBarHeight', prefs.drawsFrame ? 0 : barHeight);
         this.displayAdapter?.setStatusBarHeight(barHeight);

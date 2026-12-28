@@ -306,3 +306,76 @@ reload 次数，还可能把本可合并的一次 reload 拖成两次。原门�
 （仅窗口可见时，空闲也不回退到 5s）做值比对后重应用；最长约 2 秒生效。
 历史：rev244 只改了重发布（1s），ArkTS 空闲轮询仍退到 5s（设备 WMS 日志实测约 5s 一次），
 最坏约 6s；旧值原为 5s 重发布 ⇒ 最长约 10s（空闲）/6s（活跃）。
+
+## 12. 多窗避让时序（rev254）
+
+触摸呈现的 FLOATING/SPLIT 仍把真实窗口矩形作为视口；系统条压住的是 Chromium 表面，
+所以在 ArkUI 的 `layoutFullscreen=false` 之外，网页内容继续由 ArkTS 发布的
+`insetsTop/insetsBottom` 经 CSS 安全区变量避让。本节只描述这条避让链，不改视口口径。
+
+### 12.1 避让事件（P1）
+
+| `avoidAreaChange` 类型 | 行为 |
+|---|---|
+| `TYPE_SYSTEM` | 走共享 180ms 发布去抖；保留 `statusBarHeight` / `OnAvoidAreaChangeCallback` 的 SYSTEM-only 侧效应；推送一次原生窗口矩形 |
+| `TYPE_NAVIGATION_INDICATOR` | 同样调度发布（手势条走这个类型）；不改 `statusBarHeight` 侧效应 |
+| `TYPE_CUTOUT` | 同样调度发布；不改 `statusBarHeight` 侧效应 |
+| 其他类型 | 忽略 |
+
+`ohsidianBottomBarPx` 取下、左/右不变：`bottomRect.height` 在 `TYPE_SYSTEM`、
+`TYPE_NAVIGATION_INDICATOR` 与 `TYPE_CUTOUT` 三者中取最大值；都读不到时保留原来的
+`windowRect` 与 `drawableRect` 差值回退（P5）。
+
+### 12.2 过渡期收尾阶梯（P2）
+
+`ohsidianApplyWindowMode` 检测到触摸呈现的摆放发生变化时，以
+`ohsidianTrackWindowedPlacement` 开始一轮收尾：进入 FLOATING/SPLIT、离开它们、
+以及两者之间切换都算变化。每轮属于当前 `WebAbility` 实例，时间点固定为事件后的
+**300ms、800ms、1500ms**：
+
+| 时间 | 动作 |
+|---|---|
+| 300ms | 原来的 reconcile 槽位：强制推视口、重断言系统栏、发布模式文件 |
+| 800ms | 再推一次视口、重断言系统栏、发布模式文件 |
+| 1500ms | 最后一次，同上；无论是否稳定都结束 |
+
+最多 3 次收尾发布，跨度 1500ms。两次相邻的已发布 insets 完全一致、至少有一项大于 0，
+且实时窗口状态仍属于该轮摆放时，才提前结束；**连续两个陈旧的 0 不算稳定**。进入时
+尚未离开“铺满显示区”的中间帧不参与稳定样本，以免在真正的分屏/浮窗矩形出现前误停。
+
+摆放再次变化会清除旧 timer 并递增 `ohsidianWindowedSettleEpoch`，已排队的旧回调也
+无法落到新摆放；`onWindowStageCreate` / `onWindowStageDestroy` 同样取消。阶梯 armed
+期间 `ohsidianScheduleViewportReconcile` 不另排 300ms 定时器，避免重复发布或把有界
+截止时间不断后移。阶梯结束后的普通窗口事件仍走原有单次 reconcile。
+
+### 12.3 陈旧零值保护（P4）
+
+`ohsidianPublishSystemMode` 只在 `touchWindowed && !fullscreenLike` 的真实小窗分支
+保留本次摆放会话的上一组有效 insets（CSS px，只在内存中）：
+
+- 本次读到 0、缓存大于 0 ⇒ 使用缓存值，并记录
+  `[OHSidian] stale-zero guard kept insets ...`；本次读到非 0 ⇒ 立即更新缓存。
+- `SPLIT_SCREEN` 的 `skipSplitTop` 分支始终发布顶部 0，不读取也不回填顶部缓存。
+  这是 BKY-W10 的 rev253 校准结果；官方布局文档的顶部控制条 32vp 只说明顶部条在
+  FLOATING/整屏布局中通常存在，不是跨设备常量，也不覆盖 SPLIT 的本机校准。
+- 进入、离开、在 FLOATING 与 SPLIT 之间切换都会清空缓存；舞台创建/销毁也清空。
+  离开到触摸全屏、PC、自由多窗或 2in1 后不会留下幽灵 padding。
+
+缓存不落盘，不跨 `WebAbility` 实例；FLOATING/SPLIT 快速切换时由新一轮阶梯重新读真值。
+稳态真值为 0 时能否进入保护只取决于**同一会话是否曾有正值**，不把 0 当作“属性未更新”
+的永久豁免。
+
+### 12.4 渲染层即时应用（P3）
+
+touch-mode 的 `resize` 处理器先清 `lastModeRaw` 与 `modeCacheValid`（调用
+`invalidateModeCache()`），再立即 `applySafeArea()`；未变化时幂等，变化时不必等下一次
+200ms 轮询。只清原始 key 不够，因为 `readMode()` 会返回旧的已解析 `modeCfgCache`。
+视口上报仍按原 250ms 去抖，200ms/隐藏态 1s 的全局轮询节奏不变。
+
+### 12.5 证据边界
+
+本节实现状态为 `STATIC_CONFIRMED` + `UNIT_TESTED`（窗口决策门禁
+`verify-window-machine.cjs`、释出门禁与文档/版本门禁）+ `BUILD_VERIFIED`（本地 release
+HAP 146,327,818 B，sha256 `8e885bb1…143de`）；真机时序矩阵与逐条核验见
+[分屏/悬浮避让审计](archive/AUDIT-ISSUE3-AVOIDANCE-2026-12-28.md)。在 BKY-W10 上
+完成过渡期录像、hilog 与底部手势区检查前，不标记 `DEVICE_VERIFIED`，也不写“已修复”。

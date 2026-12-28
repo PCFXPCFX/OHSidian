@@ -393,6 +393,21 @@ check('renderer mode/fonts reads tolerate a UTF-8 BOM (Round-21)',
 check('renderer cancels an armed flip when resolveWant is null (Round-21)',
   /if\(want===null\)\{\s*(?:\/\*[\s\S]*?\*\/\s*)?ohsidianFlipSettleCancel\(\);\s*return curWant;\s*\}/.test(SRC));
 
+/* ---- rev254: resize is an immediate safe-area trigger (P3) ---- */
+{
+  const resizeAt = SRC.indexOf('window.addEventListener("resize",function(){');
+  const resizeEnd = SRC.indexOf('setTimeout(ohsidianPublishViewport,1500);', resizeAt);
+  const resizeBlock = resizeAt >= 0 && resizeEnd > resizeAt ? SRC.slice(resizeAt, resizeEnd) : '';
+  check('rev254 resize drops both mode caches before applySafeArea',
+    resizeBlock.includes('try{lastModeRaw=null;invalidateModeCache()}catch(eC){}') &&
+    resizeBlock.includes('try{applySafeArea()}catch(eA){}') &&
+    resizeBlock.indexOf('invalidateModeCache()') < resizeBlock.indexOf('applySafeArea()'),
+    'resize must invalidate the parsed cache too; lastModeRaw alone reuses the old cfg');
+  check('rev254 resize keeps the 250ms viewport publish debounce',
+    resizeBlock.includes('if(vpTimer!==-1)clearTimeout(vpTimer);') &&
+    resizeBlock.includes('vpTimer=setTimeout(function(){vpTimer=-1;ohsidianPublishViewport();},250);'));
+}
+
 console.log('WINDOW-MACHINE VERIFY: pure decisions from OH-WINDOW + OH-WINDOW-ID (spec v2.0 M1/D-5/D-6)');
 for (const line of results) console.log(line);
 console.log(failures

@@ -6,9 +6,31 @@
 
 ## 2.5.0（正式版，待发布）
 
-`versionCode 2050099` · Obsidian 1.16.2 · 渲染补丁 `rev 253` · 内核 `ink rev 64` · pandoc rev 214
+`versionCode 2050099` · Obsidian 1.16.2 · 渲染补丁 `rev 254` · 内核 `ink rev 64` · pandoc rev 214
 
 ---
+
+### 2026-12-28 分屏/悬浮避让时效与过渡期零值（rev 254）
+
+- **避让事件补全**：`avoidAreaChange` 不再丢弃 `NAVIGATION_INDICATOR`（手势条）与
+  `CUTOUT`，三类事件都进入共享 180ms 发布去抖；`statusBarHeight` 侧效应仍只由
+  `SYSTEM` 驱动。底部避让量在 `SYSTEM`、手势条与挖孔区三者中取最大值。
+- **过渡期有界收尾**：触摸呈现的 FLOATING/SPLIT 进入、离开或互切后，在 300ms、800ms、
+  1500ms 各做一次全量 reconcile（推视口、系统栏、模式文件），最多 3 次；只有连续两次
+  insets 相同且至少一项非零才提前结束。新的摆放切换、页面销毁会取消旧 timer，已在
+  排队的旧回调由 epoch 拒绝；阶梯期间不再叠加普通 300ms reconcile。
+- **陈旧零保护**：真实浮窗/分屏小窗分支读到避让量为 0 时，暂用本次摆放会话上一有效值
+  并写 hilog；SPLIT 的顶部校准 0 不会被回填。离开小窗、切换摆放或舞台销毁立即清空，
+  缓存不落盘、不跨窗口。
+- **渲染层即时应用**：resize 时同时失效原始与已解析的模式缓存，然后立即应用安全区；
+  不再等下一次最多 200ms 的轮询。250ms 视口上报去抖与全局轮询节奏保持不变。
+- **门禁**：`verify-window-machine.cjs` 71 checks（含 resize 双缓存失效断言）；
+  `verify-release.cjs` 增加 P1/P2/P4/P5 源码断言；`verify-asar` 同步 rev254 与
+  resize 断言；`check-version-drift` 四处一致。逐条核验见
+  [避让审计](archive/AUDIT-ISSUE3-AVOIDANCE-2026-12-28.md)。
+- **证据状态**：`STATIC_CONFIRMED`、`UNIT_TESTED`、`BUILD_VERIFIED`（本地 release HAP
+  146,327,818 B，sha256 `8e885bb1…143de`，`BUILD SUCCESSFUL`）；真机过渡期顶部/底部、
+  快速切换、退出后幽灵 padding 与手势条显隐回归待执行，未取得 `DEVICE_VERIFIED`。
 
 ### 2026-12-28 发版审计：分离 2.4.0 版本线并修正 clamp
 

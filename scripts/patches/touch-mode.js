@@ -1230,6 +1230,12 @@ function pollTick(){
 try{
   var vpTimer=-1;
   window.addEventListener("resize",function(){
+    /* rev254: the mode file may already contain the new insets (a publish from
+       ArkTS arrived before or with this resize). Drop both the raw-key cache
+       and the parsed-mode cache, then apply immediately instead of waiting
+       for the next 200ms poll. Idempotent when the file has not changed. */
+    try{lastModeRaw=null;invalidateModeCache()}catch(eC){}
+    try{applySafeArea()}catch(eA){}
     if(vpTimer!==-1)clearTimeout(vpTimer);
     vpTimer=setTimeout(function(){vpTimer=-1;ohsidianPublishViewport();},250);
   });
@@ -7020,7 +7026,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="253";
+var OHSIDIAN_PATCH_REV="254";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the
