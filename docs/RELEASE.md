@@ -21,6 +21,9 @@
       `verify-asar` 断言 / `scripts/native-libs-manifest.json` / 本文件与
       [ENGINE-NOTES](ENGINE-NOTES.md) 的引擎基座必须一致（2026-12-13 审计 §3.3：
       引擎升到 v40 后门禁与文档仍写旧五库基座，导致发布门禁在正确工作树上失败）。
+- [ ] `node scripts/check-permissions-drift.cjs` 通过：`electron` / `web_engine` 的
+      `requestPermissions` 按模块对照 `scripts/permissions-baseline.json`，不含
+      `definePermissions`；有意增删权限须在同一提交改基线并写一行原因。
 - [ ] `node scripts/verify-safety.cjs` 通过：文件安全行为门禁（回收站符号链接越界、
       迁移保存屏障、迁移失败清理、同步异常传播）。它跑的是 `touch-mode.js` 里
       `OH-SAFETY` 标记块的**同一份字节**，不是另写一套逻辑。
@@ -63,6 +66,9 @@
 # 文档链接 / 版本-补丁rev-原生库清单三方一致（不读设备）
 node scripts/check-docs.cjs
 node scripts/check-version-drift.cjs
+
+# 各模块请求权限集合必须与基线一致（权限被上游模板裁掉时红灯）
+node scripts/check-permissions-drift.cjs
 
 # workflow 的 shell run 正文不得内联 GitHub 表达式（CI-01/02 注入门禁）
 node scripts/verify-workflows.cjs

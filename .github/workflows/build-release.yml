@@ -134,10 +134,11 @@ jobs:
       # protect against the 2026-12-13 source-audit finding OHS-003 / §3.3: the
       # engine floor moved to v40 (three libraries) while the gate and the docs
       # still described the old five-library base.
-      - name: Verify docs links and version drift
+      - name: Verify docs links, version drift and permission baseline
         run: |
           node scripts/check-docs.cjs
           node scripts/check-version-drift.cjs
+          node scripts/check-permissions-drift.cjs
 
       - name: Verify workflow shell inputs (no expression interpolation in run)
         run: node scripts/verify-workflows.cjs

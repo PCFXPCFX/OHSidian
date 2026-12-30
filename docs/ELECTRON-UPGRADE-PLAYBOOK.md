@@ -188,6 +188,7 @@ git show rebase/electron-oh40:web_engine/src/main/ets/adapter/TrashAdapter.ets >
 
 | 文件 | 我们的改动 | 定位关键词 |
 | --- | --- | --- |
+| `web_engine/src/main/module.json5` / `electron/src/main/module.json5` | 请求权限集合（含 2026-12-31 回补的六项能力权限；taskKeeping ACL 只随 HAP，本地安装 APP 会裁剪）**走 `check-permissions-drift` 基线，不依赖人工清单**；增删权限须同提交更新 `scripts/permissions-baseline.json` | `node scripts/check-permissions-drift.cjs`、`requestPermissions` |
 | `ability/WebAbility.ets` | 模式文件发布（`systemMode`/`windowDecor`/`insets`/`windows`/`keyboard`/`fontScale`/`documentsDir`/`pandocDir`/`sandbox`/字体三件套）、窗口模式应用与轮询、`obsidian://` 深链队列、系统分享入站、前后台钩子 | 自定义方法以 `ohsidian` 前缀为主；**`onForeground`/`onBackground`/`onDestroy` 是标准 UIAbility 方法名，`git grep -n ohsidian` 看不到**，升级时必须按固定清单逐项核对（2026-12-30 已回接） |
 | `ability/WebBaseAbility.ets` | `getContentPath()` 指向 `pages/Index` | `OHSidian legacy page` |
 | `adapter/AppWindowAdapter.ets` | `setUseNativeFrame` 的 frameStyle 抑制（仅全屏） | `OHSidian` |
@@ -196,6 +197,7 @@ git show rebase/electron-oh40:web_engine/src/main/ets/adapter/TrashAdapter.ets >
 | `utils/CmdArgsHelper.ets` | 追加 `EngineFlags` | `EngineFlags.getFlags` |
 | `adapter/DragDropAdapter.ets` | `ingestExternalContent`（分享入站的合成拖放）+ `ctxAdapter` 注入 | `ohsidianDrawableCenter` |
 | `adapter/RunningLockAdapter.ets` | 前后台通知（按 ability 实例去重，最后一个前台窗退后台才释放常亮/保活，`onDestroy` 清理） | `notifyAppForeground` |
+| `adapter/PrintAdapter.ets` | v2.3.0 的 `closePrintFiles` 文件描述符清理与 F54 `jobId:fd` 写入去重（上游模板覆盖后于 2026-12-31 找回） | `closePrintFiles`、`writtenKey` |
 | `adapter/ContextAdapter.ets` | `getActiveWindow()` | 入站内容目标窗口 |
 | `interface/CommonInterface.ts` | `WindowType`/`WindowPreferences`/`NewWindowParam` 扩展字段 | `OHSidian parity` |
 
@@ -419,7 +421,9 @@ node scripts/check-docs.cjs        # 文档链接门禁
 - 全屏↔自由窗切换的布局收敛已改为 300ms 单发对账（旧 600/1800/3500ms 梯子已删）+ 每秒轮询（闲置退避 5s）；
   如仍有残留，考虑重建 ContentSlot；
 - `PopupWindowAdapter` 子窗内容页用的是 `pages/NodeHandleSubWindow`，真机弹层体验待回归；
-- `QuickLoginButtonComponent`：v40 `account_quick_login` HAR 已覆盖，待确认是否还需要；
+- `QuickLoginButtonComponent`：v40 `account_quick_login` HAR 已覆盖；`Login.ets` 和
+  `AppWindow.ShowHuaweiQuickLogin` 绑定仍在（当前未在 Obsidian asar 找到调用）。
+  “零 import”说法不成立，后续若删除须同时处理登录页与绑定，不能只删模块；
 - `CloudSyncAdapter`：不迁（华为云同步已废弃）；
 - `WindowShapeMachine` / `WindowDecorCapability` / `SurfaceReady` / `MessageBox`：旧引擎窗口绕行，
   确认不需要随迁；

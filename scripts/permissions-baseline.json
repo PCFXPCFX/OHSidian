@@ -1,0 +1,39 @@
+{
+  "$comment": "Per-module requestPermissions baseline. Add or remove an entry in the same commit as the manifest change, with a one-line reason. definePermissions and usedScene are deliberately out of scope; see scripts/check-permissions-drift.cjs.",
+  "modules": {
+    "electron": {
+      "ohos.permission.INTERNET": "Loopback IPC with the native video overlay and local engine services",
+      "ohos.permission.VIBRATE": "Stylus barrel / squeeze feedback on devices with a vibration motor"
+    },
+    "web_engine": {
+      "ohos.permission.INTERNET": "Engine networking and local services",
+      "ohos.permission.GET_NETWORK_INFO": "Network state reported to the Electron net module",
+      "ohos.permission.RUNNING_LOCK": "Keep the app awake while the engine holds a power-save blocker",
+      "ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM": "Tablet taskKeeping ACL request for HAP install trials only; APP manifest prep strips it; runtime not implemented",
+      "ohos.permission.PREPARE_APP_TERMINATE": "Deliver PC system-close / Dock / tray / shutdown events to the engine before termination",
+      "ohos.permission.PRINT": "PrintAdapter physical printing (window.print / webContents.print)",
+      "ohos.permission.ACCESS_CERT_MANAGER": "CertManagerAdapter client-certificate and mTLS flows",
+      "ohos.permission.WINDOW_TOPMOST": "AppWindow.setAlwaysOnTop; normal, PC/2in1 permission with free-window-state API requirement",
+      "ohos.permission.PRIVACY_WINDOW": "AppWindow / SubWindow / SystemFloatingWindow setContentProtection",
+      "ohos.permission.CUSTOM_SCREEN_CAPTURE": "ScreenshotAdapter capture; user_grant requested only at runtime",
+      "ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY": "Save exports to the Download folder",
+      "ohos.permission.READ_WRITE_DOCUMENTS_DIRECTORY": "Open vaults and manage trash/exports in Documents",
+      "ohos.permission.READ_WRITE_DESKTOP_DIRECTORY": "Read/write Desktop files for vault or export workflows",
+      "ohos.permission.LOCATION": "Geolocation API requested by web content/plugins",
+      "ohos.permission.APPROXIMATELY_LOCATION": "Approximate location for web content/plugins",
+      "ohos.permission.MICROPHONE": "Microphone requested at runtime by web content/plugins",
+      "ohos.permission.CAMERA": "Camera requested at runtime by web content/plugins",
+      "ohos.permission.READ_PASTEBOARD": "Pasteboard requested at runtime by web content/plugins",
+      "ohos.permission.ACCESS_BIOMETRIC": "Biometric availability and user-auth bridge",
+      "ohos.permission.SYSTEM_FLOAT_WINDOW": "System floating-window adapter; HAP only, stripped from local-install APP",
+      "ohos.permission.DISTRIBUTED_DATASYNC": "Distribution/continuation datasync runtime request",
+      "ohos.permission.ACCESS_BLUETOOTH": "Bluetooth devices requested at runtime by web content/plugins",
+      "ohos.permission.FILE_ACCESS_PERSIST": "Persist user-selected file URIs across launches",
+      "ohos.permission.GYROSCOPE": "Web motion-sensor APIs bridged by the engine",
+      "ohos.permission.ACCELEROMETER": "Web motion-sensor APIs bridged by the engine",
+      "ohos.permission.SET_ABILITY_INSTANCE_INFO": "Specified multi-instance ability launch used by the multi-window adapter",
+      "ohos.permission.SET_WINDOW_TRANSPARENT": "Transparent-window support in the engine window adapter",
+      "ohos.permission.LOCK_WINDOW_CURSOR": "Cursor-lock support in the engine window adapter"
+    }
+  }
+}

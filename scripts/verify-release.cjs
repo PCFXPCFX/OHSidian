@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { extractFile } = require('@electron/asar');
+const { requestPermissionEntriesFromText } = require('./manifest-request-permissions.cjs');
 
 const asarPath = path.join(__dirname, '..',
   'web_engine/src/main/resources/resfile/resources/app/obsidian.asar');
@@ -164,6 +165,19 @@ try {
   const stageSrc = readSrc('web_engine/src/main/ets/application/WebAbilityStage.ets');
   const indexSrc = readSrc('electron/src/main/ets/pages/Index.ets');
   const runningLockSrc = readSrc('web_engine/src/main/ets/adapter/RunningLockAdapter.ets');
+  const engineManifest = readSrc('web_engine/src/main/module.json5');
+  const printAdapterSrc = readSrc('web_engine/src/main/ets/adapter/PrintAdapter.ets');
+  let enginePermissionEntries = [];
+  try {
+    enginePermissionEntries = requestPermissionEntriesFromText(engineManifest,
+      'web_engine/src/main/module.json5');
+  } catch (e) {
+    console.error('RELEASE VERIFY: FAIL - cannot read engine requestPermissions: ' + e.message);
+    process.exit(1);
+  }
+  const enginePermissionNames = new Set(enginePermissionEntries.map((entry) => entry.name));
+  const screenCaptureEntry = enginePermissionEntries.find((entry) =>
+    entry.name === 'ohos.permission.CUSTOM_SCREEN_CAPTURE');
   const auditChecks = {
     // W-02: mode-file writers merge into a FRESH read (the renderer's
     // patchModeFile pattern) instead of writing a stale whole-file snapshot.
@@ -469,6 +483,41 @@ try {
         .includes("'ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM'") &&
       readSrc('scripts/ci/prepare-local-install.js')
         .includes('for (const permission of RESTRICTED_PERMISSIONS)'),
+    // 2026-12-31 v40-rebase permission parity round 2 (G-1..G-6): capabilities
+    // whose adapter/bind code is live but whose requestPermissions entries
+    // were dropped by the upstream template. All six are availableLevel normal.
+    'v40 parity permission PREPARE_APP_TERMINATE restored (system close -> engine close event)':
+      enginePermissionNames.has('ohos.permission.PREPARE_APP_TERMINATE'),
+    'v40 parity permission PRINT restored':
+      enginePermissionNames.has('ohos.permission.PRINT'),
+    'v40 parity permission ACCESS_CERT_MANAGER restored':
+      enginePermissionNames.has('ohos.permission.ACCESS_CERT_MANAGER'),
+    'v40 parity permission WINDOW_TOPMOST restored (normal, PC/2in1 only)':
+      enginePermissionNames.has('ohos.permission.WINDOW_TOPMOST'),
+    'v40 parity permission PRIVACY_WINDOW restored (normal since API 11)':
+      enginePermissionNames.has('ohos.permission.PRIVACY_WINDOW'),
+    'v40 parity permission CUSTOM_SCREEN_CAPTURE restored with real usedScene abilities':
+      !!screenCaptureEntry &&
+      /"reason"\s*:\s*"\$string:screen_capture"/.test(screenCaptureEntry.source) &&
+      ['EntryAbility', 'BrowserAbility', 'StatelessAbility', 'TaskManagerAbility']
+        .every((ability) => screenCaptureEntry.source.includes('"' + ability + '"')) &&
+      !screenCaptureEntry.source.includes('"FormAbility"') &&
+      /"when"\s*:\s*"inuse"/.test(screenCaptureEntry.source) &&
+      /"name"\s*:\s*"screen_capture"/.test(
+        readSrc('web_engine/src/main/resources/base/element/string.json')) &&
+      /"name"\s*:\s*"screen_capture"/.test(
+        readSrc('web_engine/src/main/resources/zh_CN/element/string.json')),
+    'PRINT parity closePrintFiles closes and clears per-job file descriptors':
+      printAdapterSrc.includes('private printFiles: fs.File [] = [];') &&
+      printAdapterSrc.includes('private closePrintFiles(): void') &&
+      printAdapterSrc.includes('this.closePrintFiles();') &&
+      printAdapterSrc.includes('this.printFiles = [];') &&
+      printAdapterSrc.includes('this.printFilesPath = [];') &&
+      printAdapterSrc.includes('this.printFiles.push(tempFile);'),
+    'PRINT parity duplicate layout write is skipped per jobId:fd (F54)':
+      printAdapterSrc.includes("const writeKey: string = jobId + ':' + fd;") &&
+      printAdapterSrc.includes('if (writeKey !== writtenKey) {') &&
+      printAdapterSrc.includes('writtenKey = writeKey;'),
   };
   const auditFail = Object.entries(auditChecks).filter(([, v]) => !v).map(([k]) => k);
   if (auditFail.length) {

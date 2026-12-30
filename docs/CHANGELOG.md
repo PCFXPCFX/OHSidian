@@ -10,6 +10,41 @@
 
 ---
 
+### 2026-12-31 恢复六项能力权限声明、打印清理与权限基线门禁（未签名 HAP）
+
+- **退出事件链**：`web_engine` 声明 `PREPARE_APP_TERMINATE`（normal/system_grant），
+  使系统关闭、Dock/托盘退出、关机路径的 `onPrepareToTerminate` /
+  `onPrepareTerminationAsync` 具备触发前提，继而通知引擎 close/before-quit。
+- **防截屏与窗口置顶**：声明 `PRIVACY_WINDOW`（API 11 起 normal）与
+  `WINDOW_TOPMOST`（normal；官方权限列表仅列 PC/2in1）。二者都不是 ACL；
+  更正 [ENGINE-NOTES](ENGINE-NOTES.md) §4 的过时“需要 ACL”记载。置顶接口还要求
+  自由窗口状态，否则可能返回 801。
+- **打印**：声明 `PRINT`（normal/system_grant）；找回 v2.3.0 的
+  `closePrintFiles`（打印结束、取消、失败与下一次任务前关闭并清空 fd）及 F54
+  `jobId:fd` 重复布局写入去重，避免反复打印泄漏 fd 或重复拼接收损 PDF。
+- **客户端证书**：声明 `ACCESS_CERT_MANAGER`（normal/system_grant），覆盖
+  `CertManagerAdapter` 的证书查询、安装、签名与 CRL 绑定。
+- **屏幕捕获**：声明 `CUSTOM_SCREEN_CAPTURE`（normal/user_grant，since 14），
+  带 `reason: $string:screen_capture`（base/zh_CN 文案已补）与指向
+  `EntryAbility`、`BrowserAbility`、`StatelessAbility`、`TaskManagerAbility`
+  的 `usedScene`（`inuse`）；不使用模板残留的 `FormAbility`。声明本身不弹窗，
+  只在运行时由 `PermissionManagerAdapter('screenshot')` 申请。
+- **权限基线门禁**：新增 `scripts/check-permissions-drift.cjs` 与按模块的
+  `scripts/permissions-baseline.json`，只读 `requestPermissions`，校验缺项、新增、
+  重复与跨模块差异；`build-release` 与 `build-local-app` 均在门禁阶段运行。
+  增删权限须同提交改基线并写原因；`definePermissions` 不在范围内。
+- **范围与边界**：保留尚未发布的 `2.5.0 / 2050099` 版本线（未 bump 到手册所称的
+  2.5.1）；不改 `account_quick_login` 构建接线或其余 `FormAbility` 残留；
+  不新增 normal `KEEP_BACKGROUND_RUNNING`、`backgroundModes` 或 taskKeeping
+  运行时。六项权限声明或打印静态修复均未取得真机行为证据。
+- **验证与证据状态**：`STATIC_CONFIRMED`（源码调用链与本地 SDK 权限定义）、
+  `UNIT_TESTED`（权限门禁正向、缺项、新增、重复、单模块丢失五类用例均符合预期；
+  相关 `check-*`、`verify-*` 通过）、`BUILD_VERIFIED`（release 无签名 HAP
+  `OHSidian-v2.5.0-ohsidian-icon-unsigned-permission-parity.hap`，146,269,050 B，
+  SHA-256 `9af2f5f432b8f504a5d8e3ef5c7d5dd20e1b1e6ea464ae0c1f6f2512ef4a4eff`，
+  `BUILD SUCCESSFUL`；开包确认六项均在 `module.json`，无签名条目，未安装）；
+  无 `DEVICE_VERIFIED` / `USER_ACCEPTED`。
+
 ### 2026-12-30 未签名 HAP 携带平板 taskKeeping ACL 请求（安装试验）
 
 - **HAP 清单**：`web_engine` 的 `requestPermissions` 增加受限 ACL 请求

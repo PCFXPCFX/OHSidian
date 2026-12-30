@@ -126,10 +126,11 @@ jobs:
       - name: Install scripts dependencies
         run: npm ci --prefix scripts
 
-      - name: Verify docs links and version drift
+      - name: Verify docs links, version drift and permission baseline
         run: |
           node scripts/check-docs.cjs
           node scripts/check-version-drift.cjs
+          node scripts/check-permissions-drift.cjs
 
       - name: Verify workflow shell inputs
         run: node scripts/verify-workflows.cjs

@@ -119,6 +119,10 @@
     {
       "name": "reason_desktop",
       "value": "用于访问桌面目录中的文件"
+    },
+    {
+      "name": "screen_capture",
+      "value": "用于你主动触发的插件屏幕捕获功能"
     }
   ]
 }

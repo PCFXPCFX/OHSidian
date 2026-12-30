@@ -119,6 +119,10 @@
     {
       "name": "reason_desktop",
       "value": "Used to access files in the Desktop folder"
+    },
+    {
+      "name": "screen_capture",
+      "value": "Used to capture the screen for plugin features you request"
     }
   ]
 }
