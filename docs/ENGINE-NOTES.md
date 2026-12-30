@@ -148,12 +148,8 @@ main 使用旧引擎，rebase 分支使用 v40。两者不是同一套接口，�
 | `UpdateWindowDeviceModeSwitchCB` | 已接，只写模式，不影响缩放 |
 | `SetWindowShadow` / `SetWindowIcon` / `SetFocusable` | 已实现 |
 | `ShiftWindowMouse/TouchEvent` | 已实现 |
-| `setContentProtection` → `setWindowPrivacyMode`（主窗/子窗/悬浮窗） | **未登记 `PRIVACY_WINDOW`**：绑定仍在，但 Obsidian 核心 `app.js` / `main.js` 与 OHSidian 均无 `setContentProtection` 调用，核心不需要；仅第三方插件兼容面，按最少权限撤回声明 |
 | `setAlwaysOnTop` → `setWindowTopmost`（主窗） | 2026-12-31 **保留 `WINDOW_TOPMOST`**：Obsidian 核心有 `window:toggle-always-on-top` 命令和菜单调用 `setAlwaysOnTop`，ArkTS adapter 调 `setWindowTopmost`。但 v40 原生库的 `AppWindow` 绑定清单没有该绑定名，引擎到适配器是否真正走到待验证；权限列表只列 PC/2in1，接口还要求自由窗口状态，否则可能返回 801 |
 | `onPrepareToTerminate` / `onPrepareTerminationAsync`（系统关闭、Dock/托盘退出、关机） | 已接线。2026-12-31 回补 `PREPARE_APP_TERMINATE`（normal/system_grant）；系统回调到引擎 close/before-quit 的端到端结果待 PC 真机验证 |
-| `PrintAdapter`（`@ohos.print`） | **未登记 `PRINT`**：Obsidian 核心导出 PDF 走 `printToPDF`，没有 `window.print` / `webContents.print` 调用；仅插件物理打印兼容面。v2.3.0 的 `closePrintFiles` 与 F54 `jobId:fd` 去重修复仍保留，但系统打印权限已撤回 |
-| `CertManagerAdapter`（mTLS 客户端证书） | **未登记 `ACCESS_CERT_MANAGER`**：原生引擎有 `CertManagerAdapter` / `select-client-certificate` 代码，但 Obsidian 核心没有客户端证书处理或调用；普通 HTTPS / 同步不依赖，仅 mTLS 边缘场景可能用到 |
-| `ScreenshotAdapter` / `PermissionManagerAdapter('screenshot')` | **未登记 `CUSTOM_SCREEN_CAPTURE`**：2026-12-31 复核发现只有 adapter 与绑定，Obsidian asar、OHSidian 主进程/补丁和原生绑定均未找到调用方；Obsidian 自带 “Take a screenshot” 走 `webContents.capturePage()`，不走系统全屏捕获。原权限声明与 `reason` 文案已撤回 |
 | `setWindowLimits`（三个适配器） | 已实现，输入按 DIP 处理并换算为像素 |
 | RunningLock / `powerSaveBlocker` | 2026-12-30 回补 `RUNNING_LOCK` 权限并回接 `onForeground`/`onBackground`；按 ability 实例去重，最后一个前台窗退后台才释放。平台上限与真机状态见 [BACKGROUND-BEHAVIOR](BACKGROUND-BEHAVIOR.md) |
 | `HideKeeperAbility`（`WebBaseAbility.hideWindow()` 哨兵） | **未接线**：v40 上游新增的 PC hide 机制，当前无调用者；引擎 hide 走 `AppWindowAdapter.hideWindow(id)` → `hideAbility()` / `minimize()`。与平板后台留存无关，本轮不改 |
@@ -163,6 +159,11 @@ main 使用旧引擎，rebase 分支使用 v40。两者不是同一套接口，�
 `PREPARE_APP_TERMINATE` 与 `WINDOW_TOPMOST` 两项新增权限；`PRIVACY_WINDOW`、
 `PRINT`、`ACCESS_CERT_MANAGER`、`CUSTOM_SCREEN_CAPTURE` 均不登记。权限请求集合由
 `scripts/check-permissions-drift.cjs` 按模块基线校验。
+
+同日工作区清理删除了上述已退权且无核心调用方的 `CertManagerAdapter`、`PrintAdapter`、
+`ScreenshotAdapter` 及其 Bind，移除了 `JsBindingMethod` 注册、`PermissionManagerAdapter`
+的 `'screenshot'` 映射/确认分支、打印相关类型，以及仅由这些适配器使用的文案与颜色资源。
+绑定删除后若旧插件再调用相关 API 将不再转到无权限的适配器；只有出现真实调用链时才重新引入。
 
 ### 4.1 冷启动的外部实例窗口不应用 BrowserWindow 几何
 

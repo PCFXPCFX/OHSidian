@@ -10,6 +10,32 @@
 
 ---
 
+### 2026-12-31 清理已撤回权限的死代码与无意义临时产物
+
+- **删除适配器**：移除 `CertManagerAdapter`、`PrintAdapter`、`ScreenshotAdapter` 及
+  对应的 `*AdapterBind.ets` 共 6 个文件；同时移除 `JsBindingMethod` 的 import 与
+  `bind()` 调用。它们对应的权限已撤回，核心没有调用方，保留代码只会形成无权限的
+  假入口。
+- **清理关联项**：移除 `PermissionManagerAdapter` 的 `'screenshot'` 权限映射、
+  `openPermissionConfirm` 的 screenshot 分支及 `openScreenshotPermissionConfirm`；
+  删除 `CommonInterface` 的 `PrintPageSize` / `PrintJobData` 和 `@ohos.print` 导入；
+  删除 base/en_US/zh_CN 中仅由这些适配器使用的打印/截图文案；删除仅含
+  `print_tip_button` 的颜色文件（空 `color` 数组不被资源编译器接受）。
+- **工作区清理**：删除 `dist` 中旧的 ACL HAP，只保留本版未签名 HAP；删除
+  `.dsh-tmp` 的旧 HAP 副本、签名配置备份、测试副本、构建/门禁日志和旧内核副本，
+  以及可再生成的 `electron/build`、`web_engine/build`、`account_quick_login/build`、
+  `.hvigor` 缓存。`build-profile.json5`（本地签名配置）保留；个人的
+  `docs/BUG-BACKLOG.md` 不动。最终源码中不再有已删适配器的引用。
+- **门禁**：`verify-release.cjs` 删除只针对已删 `PrintAdapter` 的断言；保留两项
+  权限的正向断言及其余权限的负向断言。`permissions-baseline.json` 仍为 26 项请求。
+- **证据状态**：`STATIC_CONFIRMED`（引用搜索与源码清理）、`UNIT_TESTED`（门禁与
+  权限负向用例）、`BUILD_VERIFIED`（清理后首个构建因空颜色资源失败，删除该文件后
+  重建 `BUILD SUCCESSFUL in 40 s 568 ms`；release 无签名 HAP
+  `OHSidian-v2.5.0-ohsidian-icon-unsigned-core-permissions.hap`，146,242,998 B，
+  SHA-256 `6ad320e73d4558861eb222f94df6c9ea2f4c171865af7c4c4d11e1aa57920e69`；
+  开包 25 项请求与清理前一致，资源索引不含已删打印/截图文案，0 个签名条目；未安装）；
+  无 `DEVICE_VERIFIED` / `USER_ACCEPTED`。
+
 ### 2026-12-31 按实际调用方撤回三项无核心必要的权限登记
 
 - **撤回声明**：从 `web_engine` 的 `requestPermissions` 移除 `PRIVACY_WINDOW`、

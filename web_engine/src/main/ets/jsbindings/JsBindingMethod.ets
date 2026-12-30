@@ -10,7 +10,6 @@ import { BatteryAdapterBind } from '../jsbindings/BatteryAdapterBind';
 import { BluetoothAdapterBind } from '../jsbindings/BluetoothAdapterBind';
 import { BluetoothLowEnergyAdapterBind } from '../jsbindings/BluetoothLowEnergyAdapterBind';
 import { BrowserPolicyAdapterBind } from '../jsbindings/BrowserPolicyAdapterBind';
-import { CertManagerAdapterBind } from '../jsbindings/CertManagerAdapterBind';
 import { ContextAdapterBind } from './ContextAdapterBind';
 import { ContextPathAdapterBind } from '../jsbindings/ContextPathAdapterBind';
 import { CursorAdapterBind } from '../jsbindings/CursorAdapterBind';
@@ -38,7 +37,6 @@ import { NotificationAdapterBind } from '../jsbindings/NotificationAdapterBind';
 import { OcrAdapterBind } from '../jsbindings/OcrAdapterBind';
 import { PermissionManagerAdapterBind } from '../jsbindings/PermissionManagerAdapterBind';
 import { PowerMonitorAdapterBind } from '../jsbindings/PowerMonitorAdapterBind';
-import { PrintAdapterBind } from '../jsbindings/PrintAdapterBind';
 import { ProcessAdapterBind } from '../jsbindings/ProcessAdapterBind';
 import { RunningLockAdapterBind } from '../jsbindings/RunningLockAdapterBind';
 import { ScreenlockMonitorAdapterBind } from '../jsbindings/ScreenlockMonitorAdapterBind';
@@ -46,7 +44,6 @@ import { ShapeDetectionAdapterBind } from '../jsbindings/ShapeDetectionAdapterBi
 import { PasteBoardAdapterBind } from './PasteBoardAdapterBind';
 import { PopupWindowAdapterBind } from '../jsbindings/PopupWindowAdapterBind';
 import { ShareAdapterBind } from '../jsbindings/ShareAdapterBind';
-import { ScreenshotAdapterBind } from './ScreenshotAdapterBind';
 import { TrashAdapterBind } from './TrashAdapterBind';
 import { SpeechAdapterBind } from '../jsbindings/SpeechAdapterBind';
 import { StatusBarManagerAdapterBind } from '../jsbindings/StatusBarManagerAdapterBind';
@@ -64,7 +61,6 @@ export class JsBindingMethod {
     BluetoothAdapterBind.bind();
     BluetoothLowEnergyAdapterBind.bind();
     BrowserPolicyAdapterBind.bind();
-    CertManagerAdapterBind.bind();
     ContextAdapterBind.bind();
     ContextPathAdapterBind.bind();
     CursorAdapterBind.bind();
@@ -92,7 +88,6 @@ export class JsBindingMethod {
     OcrAdapterBind.bind();
     PermissionManagerAdapterBind.bind();
     PowerMonitorAdapterBind.bind();
-    PrintAdapterBind.bind();
     ProcessAdapterBind.bind();
     RunningLockAdapterBind.bind();
     ScreenlockMonitorAdapterBind.bind();
@@ -100,7 +95,6 @@ export class JsBindingMethod {
     PasteBoardAdapterBind.bind();
     PopupWindowAdapterBind.bind();
     ShareAdapterBind.bind();
-    ScreenshotAdapterBind.bind();
     TrashAdapterBind.bind();
     SpeechAdapterBind.bind();
     StatusBarManagerAdapterBind.bind();

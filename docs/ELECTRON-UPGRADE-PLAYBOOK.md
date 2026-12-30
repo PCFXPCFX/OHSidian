@@ -150,7 +150,7 @@ git diff --name-status main rebase/electron-oh40 -- web_engine/src/main/ets elec
 | 类别 | 特征 | 处理 |
 | --- | --- | --- |
 | **C1 上游演进** | 只是上游改了我们没碰过的代码 | 直接取上游新版本 |
-| **C2 我们的定制（独立文件）** | `CloudSyncAdapter`、`TrashAdapter`、`ScreenshotAdapter`、`StylusAdapter`、`PdfInkWriter`、`PopupWindowAdapter` 等 | 文件级"整文件移植"，不参与行级冲突 |
+| **C2 我们的定制（独立文件）** | `CloudSyncAdapter`、`TrashAdapter`、`StylusAdapter`、`PdfInkWriter`、`PopupWindowAdapter` 等 | 文件级"整文件移植"，不参与行级冲突 |
 | **C3 我们的定制（改在共享文件里）** | `WebAbility`、`AppWindowAdapter`、`JsBindingMethod`、`AdapterModule`、`CommonInterface` | **必须逐段对齐 + 打 `OHSidian:` 标记** |
 | **C4 我们要删除的旧绕行** | 旧窗口机、MessageBox、SurfaceReady 等 | 确认真机不需要后删除，别搬回去 |
 
@@ -169,7 +169,6 @@ git show rebase/electron-oh40:web_engine/src/main/ets/adapter/TrashAdapter.ets >
 | 文件 | 用途 | 依赖注意 |
 | --- | --- | --- |
 | `adapter/TrashAdapter.ets` | 回收站 | 无 |
-| `adapter/ScreenshotAdapter.ets` | 整文件移植保留；**当前无调用方，未登记 `CUSTOM_SCREEN_CAPTURE`**（2026-12-31 复核） | 无 |
 | `adapter/StylusAdapter.ets` | 手写笔 | `@kit.Penkit` |
 | `adapter/PdfInkWriter.ets` | PDF 墨迹 | `@kit.PDFKit` |
 | `adapter/PasteBoardApadter.ets` | 粘贴板 | `StringUtil.filterFileDocs` |
@@ -192,12 +191,11 @@ git show rebase/electron-oh40:web_engine/src/main/ets/adapter/TrashAdapter.ets >
 | `ability/WebAbility.ets` | 模式文件发布（`systemMode`/`windowDecor`/`insets`/`windows`/`keyboard`/`fontScale`/`documentsDir`/`pandocDir`/`sandbox`/字体三件套）、窗口模式应用与轮询、`obsidian://` 深链队列、系统分享入站、前后台钩子 | 自定义方法以 `ohsidian` 前缀为主；**`onForeground`/`onBackground`/`onDestroy` 是标准 UIAbility 方法名，`git grep -n ohsidian` 看不到**，升级时必须按固定清单逐项核对（2026-12-30 已回接） |
 | `ability/WebBaseAbility.ets` | `getContentPath()` 指向 `pages/Index` | `OHSidian legacy page` |
 | `adapter/AppWindowAdapter.ets` | `setUseNativeFrame` 的 frameStyle 抑制（仅全屏） | `OHSidian` |
-| `jsbindings/JsBindingMethod.ets` | 注册 Trash/Screenshot/PasteBoard/PopupWindow | `Bind();` |
+| `jsbindings/JsBindingMethod.ets` | 注册 Trash/PasteBoard/PopupWindow | `Bind();` |
 | `common/AdapterModule.ets` | 注册 `TrashAdapter` | `bind(TrashAdapter)` |
 | `utils/CmdArgsHelper.ets` | 追加 `EngineFlags` | `EngineFlags.getFlags` |
 | `adapter/DragDropAdapter.ets` | `ingestExternalContent`（分享入站的合成拖放）+ `ctxAdapter` 注入 | `ohsidianDrawableCenter` |
 | `adapter/RunningLockAdapter.ets` | 前后台通知（按 ability 实例去重，最后一个前台窗退后台才释放常亮/保活，`onDestroy` 清理） | `notifyAppForeground` |
-| `adapter/PrintAdapter.ets` | v2.3.0 的 `closePrintFiles` 文件描述符清理与 F54 `jobId:fd` 写入去重（上游模板覆盖后于 2026-12-31 找回） | `closePrintFiles`、`writtenKey` |
 | `adapter/ContextAdapter.ets` | `getActiveWindow()` | 入站内容目标窗口 |
 | `interface/CommonInterface.ts` | `WindowType`/`WindowPreferences`/`NewWindowParam` 扩展字段 | `OHSidian parity` |
 

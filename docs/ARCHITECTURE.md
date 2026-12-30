@@ -86,7 +86,6 @@ web_engine/src/main/ets/adapter/
 ├── Bluetooth.ets               # 蓝牙经典
 ├── BluetoothLowEnergy.ets      # 低功耗蓝牙
 ├── BrowserPolicy.ets           # 浏览器安全策略
-├── CertManager.ets             # 证书管理
 ├── CloudSync.ets               # 华为云同步（本移植版 已停用，未接线）
 ├── Context.ets                 # 应用上下文
 ├── ContextPath.ets             # 文件路径解析
@@ -116,11 +115,9 @@ web_engine/src/main/ets/adapter/
 ├── PermissionManager.ets       # 权限管理
 ├── PopupWindow.ets             # 弹出窗口
 ├── PowerMonitor.ets            # 电源监听
-├── Print.ets                   # 打印服务
 ├── Process.ets                 # 进程管理
 ├── RunningLock.ets             # 唤醒锁
 ├── ScreenlockMonitor.ets       # 锁屏监听
-├── Screenshot.ets              # 屏幕截图
 ├── ShapeDetection.ets          # 形状检测
 ├── Speech.ets                  # 文字转语音
 ├── StatusBar.ets               # 状态栏控制

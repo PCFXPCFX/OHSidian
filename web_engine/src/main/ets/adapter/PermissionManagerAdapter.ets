@@ -55,9 +55,6 @@ export class PermissionManagerAdapter extends BaseAdapter {
     ['bluetooth', [
       'ohos.permission.ACCESS_BLUETOOTH',
     ]],
-    ['screenshot', [
-      'ohos.permission.CUSTOM_SCREEN_CAPTURE',
-    ]],
     // 用户公共目录读写:下载到 下载/桌面/文档 时运行时申请,弹授权框(CPM6218)
     ['directory_download', [
       'ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY',
@@ -346,9 +343,6 @@ export class PermissionManagerAdapter extends BaseAdapter {
       case "pasteboard":
         this.openPasteboardPermissionConfirm(activeContext, confirmParams);
         break;
-      case "screenshot":
-        this.openScreenshotPermissionConfirm(activeContext, confirmParams);
-        break;
       default:
         break;
     }
@@ -362,15 +356,6 @@ export class PermissionManagerAdapter extends BaseAdapter {
   private openPasteboardPermissionConfirm(activeContext: Context, pasteboardConfirmParams: ConfirmParams) {
     pasteboardConfirmParams.title = activeContext.resourceManager.getStringSync($r("app.string.pasteBoard_dialog_title").id);
     pasteboardConfirmParams.content = activeContext.resourceManager.getStringSync($r("app.string.pasteBoard_dialog_content").id);
-    pasteboardConfirmParams.label = activeContext.resourceManager.getStringSync(this.appLabelId);
-    pasteboardConfirmParams.content = pasteboardConfirmParams.content.replace("label", pasteboardConfirmParams.label);
-    pasteboardConfirmParams.confirm = activeContext.resourceManager.getStringSync($r("app.string.dialog_confirm_button").id);
-    pasteboardConfirmParams.cancel = activeContext.resourceManager.getStringSync($r("app.string.dialog_cancel_button").id);
-  }
-
-  private openScreenshotPermissionConfirm(activeContext: Context, pasteboardConfirmParams: ConfirmParams) {
-    pasteboardConfirmParams.title = activeContext.resourceManager.getStringSync($r("app.string.screenshot_dialog_title").id);
-    pasteboardConfirmParams.content = activeContext.resourceManager.getStringSync($r("app.string.screenshot_dialog_content").id);
     pasteboardConfirmParams.label = activeContext.resourceManager.getStringSync(this.appLabelId);
     pasteboardConfirmParams.content = pasteboardConfirmParams.content.replace("label", pasteboardConfirmParams.label);
     pasteboardConfirmParams.confirm = activeContext.resourceManager.getStringSync($r("app.string.dialog_confirm_button").id);

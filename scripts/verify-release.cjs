@@ -166,7 +166,6 @@ try {
   const indexSrc = readSrc('electron/src/main/ets/pages/Index.ets');
   const runningLockSrc = readSrc('web_engine/src/main/ets/adapter/RunningLockAdapter.ets');
   const engineManifest = readSrc('web_engine/src/main/module.json5');
-  const printAdapterSrc = readSrc('web_engine/src/main/ets/adapter/PrintAdapter.ets');
   let enginePermissionEntries = [];
   try {
     enginePermissionEntries = requestPermissionEntriesFromText(engineManifest,
@@ -505,17 +504,6 @@ try {
         .includes('"name": "screen_capture"') &&
       !readSrc('web_engine/src/main/resources/zh_CN/element/string.json')
         .includes('"name": "screen_capture"'),
-    'PRINT parity closePrintFiles closes and clears per-job file descriptors':
-      printAdapterSrc.includes('private printFiles: fs.File [] = [];') &&
-      printAdapterSrc.includes('private closePrintFiles(): void') &&
-      printAdapterSrc.includes('this.closePrintFiles();') &&
-      printAdapterSrc.includes('this.printFiles = [];') &&
-      printAdapterSrc.includes('this.printFilesPath = [];') &&
-      printAdapterSrc.includes('this.printFiles.push(tempFile);'),
-    'PRINT parity duplicate layout write is skipped per jobId:fd (F54)':
-      printAdapterSrc.includes("const writeKey: string = jobId + ':' + fd;") &&
-      printAdapterSrc.includes('if (writeKey !== writtenKey) {') &&
-      printAdapterSrc.includes('writtenKey = writeKey;'),
   };
   const auditFail = Object.entries(auditChecks).filter(([, v]) => !v).map(([k]) => k);
   if (auditFail.length) {

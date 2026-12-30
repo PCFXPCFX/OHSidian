@@ -8,7 +8,6 @@ import type GestureEvent from '@ohos.multimodalInput.gestureEvent';
 import type ConfigurationConstant from '@ohos.app.ability.ConfigurationConstant';
 import type common from '@ohos.app.ability.common';
 import type window from '@ohos.window';
-import print from '@ohos.print';
 import { NodeContent } from '@kit.ArkUI';
 
 export interface ILoginInfo {
@@ -391,33 +390,6 @@ export interface PointCoordinate {
   x: number
   y: number,
   displayId: number,
-}
-
-export interface PrintPageSize {
-  id: string,
-  name: string,
-  width: number,
-  height: number
-}
-
-export interface PrintJobData {
-  printerId: string,
-  jobName: string,
-  copyNumber: number,
-  isLandscape: boolean,
-  colorMode: print.PrintColorMode,
-  duplexMode: print.PrintDuplexMode,
-  pageSize: PrintPageSize,
-  jobId: string,
-  binaryData: ArrayBuffer,
-  printQuality: print.PrintQuality,
-  mediaType: string,
-  isBorderless: boolean,
-  isAutoRotate: boolean,
-  isReverse: boolean,
-  isCollate: boolean,
-  isSequential: boolean,
-  options: string
 }
 
 export enum BrowserCloseResponse {

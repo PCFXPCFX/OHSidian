@@ -4,6 +4,9 @@
 > （2026-12-31）》。本文是该报告的逐项回应与当次证据，不作为当前行为文档；
 > 当前行为以 [ENGINE-NOTES](../ENGINE-NOTES.md) 与构建产物为准。
 
+> 后续清理：首次退权时保留的适配器与绑定已在同日清理删除，文中“adapter 保留”
+> 描述的是退权当时状态；最终状态见文末“后续清理（同日）”。
+
 ## 基线与范围
 
 - 分支 `main`，初始基线 `bfc3b46`；同日屏幕捕获复核基于 `7e126a8`，其余五项
@@ -170,16 +173,37 @@
   `verify-workflows`、`verify-native-libs`、`verify-safety`、`verify-window-machine`、
   `verify-window-shape-machine`、`verify-mode-file`、`verify-asar` 全部通过。
 - 未签名 release 构建（DEVECO SDK、`product=default`、`buildMode=release`、
-  `assembleHap --no-daemon`）：`BUILD SUCCESSFUL in 32 s 403 ms`，49 tasks，
+  `assembleHap --no-daemon`）：`BUILD SUCCESSFUL in 40 s 568 ms`，49 tasks，
   `WARN: No signingConfig found for product default`。本地签名 `build-profile.json5`
   构建前备份、构建后按 SHA-256 校验恢复。
 - 最终产物 `dist/OHSidian-v2.5.0-ohsidian-icon-unsigned-core-permissions.hap`：
-  146,268,546 B，SHA-256
-  `4dd5ebb05853abeb9d26a466f138ef3a29027504b627d28151a6d268e8fc5454`。
+  146,242,998 B，SHA-256
+  `6ad320e73d4558861eb222f94df6c9ea2f4c171865af7c4c4d11e1aa57920e69`。
   ZIP 共 76 条目、0 个签名类似条目；打包后的 `module.json` 含 25 项请求，最终只新增
   `PREPARE_APP_TERMINATE` 与 `WINDOW_TOPMOST`；`PRIVACY_WINDOW`、`PRINT`、
   `ACCESS_CERT_MANAGER`、`CUSTOM_SCREEN_CAPTURE` 均不在。未出现 normal
-  `KEEP_BACKGROUND_RUNNING`、`backgroundModes` 或 `taskKeeping`。未安装。
+  `KEEP_BACKGROUND_RUNNING`、`backgroundModes` 或 `taskKeeping`；资源索引也不含
+  已删的截图/打印文案。未安装。
+
+## 后续清理（同日）
+
+- 按“不要保留没有意义的东西”，首轮退权时暂时保留的适配器全部删除：
+  `adapter/CertManagerAdapter.ets`、`adapter/PrintAdapter.ets`、
+  `adapter/ScreenshotAdapter.ets` 及各自 `jsbindings/*AdapterBind.ets` 共 6 个文件；
+  `JsBindingMethod.ets` 的 import 与 `bind()` 注册同步删除。
+- `PermissionManagerAdapter` 删除 `'screenshot'` 权限映射、确认框分支与
+  `openScreenshotPermissionConfirm`；`CommonInterface` 删除仅打印使用的
+  `PrintPageSize`、`PrintJobData` 与 `@ohos.print` 导入；base/en_US/zh_CN 删除
+  仅这些适配器使用的 7 个打印/截图文案；仅剩 `print_tip_button` 的
+  `base/element/color.json` 整体删除。删除后源码检索无上述符号引用。
+- 清理后的首次资源编译报 `The array or object node 'color' cannot be empty`；
+  删除空颜色资源文件后重建成功（`BUILD SUCCESSFUL in 40 s 568 ms`）。最终构建产物与
+  权限清单见上节，权限数仍为 25，资源索引确认旧截图/打印键不存在。
+- 工作区清理：删除全部 `.dsh-tmp`（旧 HAP 副本、含签名字段的历史配置备份、测试副本、
+  门禁/构建日志、旧内核副本）、`electron/build`、`web_engine/build`、
+  `account_quick_login/build`、`.hvigor` 缓存、`dist` 中的旧 ACL HAP；`dist` 只保留
+  本条最终未签名 HAP，本地 `build-profile.json5` 保留。个人文件
+  `docs/BUG-BACKLOG.md` 不属于本次清理范围，仍未跟踪。
 
 ## 未做与后续真机矩阵
 

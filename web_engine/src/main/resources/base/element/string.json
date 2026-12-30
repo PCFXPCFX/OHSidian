@@ -13,28 +13,12 @@
       "value": "Used to access bluetooth"
     },
     {
-      "name": "reason_print",
-      "value": "Print requires user_grant permission"
-    },
-    {
       "name": "microphone",
       "value": "Microphone requires user_grant permission"
     },
     {
       "name": "camera",
       "value": "Camera requires user_grant permission"
-    },
-    {
-      "name": "print_title",
-      "value": "Print prompt"
-    },
-    {
-      "name": "print_tip",
-      "value": "Preview data has not finished loading, please print after loading!"
-    },
-    {
-      "name": "print_ok",
-      "value": "OK"
     },
     {
       "name": "access_pasteboard",
@@ -53,24 +37,12 @@
       "value": "all file(*.*)"
     },
     {
-      "name": "screenshot",
-      "value": "Screenshot requires user_grant permission"
-    },
-    {
       "name": "pasteBoard_dialog_title",
       "value": "Unable to access system clipboard"
     },
     {
-      "name": "screenshot_dialog_title",
-      "value": "Unable to access system screenshot"
-    },
-    {
       "name": "pasteBoard_dialog_content",
       "value": "You have disabled the clipboard access permission. Go to Settings > Privacy & security > Clipboard and enable the clipboard access permission for label"
-    },
-    {
-      "name": "screenshot_dialog_content",
-      "value": "You have disabled the screenshot access permission. Go to Settings > Privacy & security > Screenshot and enable the screenshot access permission for label"
     },
     {
       "name": "dialog_confirm_button",
