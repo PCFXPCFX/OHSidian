@@ -148,19 +148,20 @@ main 使用旧引擎，rebase 分支使用 v40。两者不是同一套接口，�
 | `UpdateWindowDeviceModeSwitchCB` | 已接，只写模式，不影响缩放 |
 | `SetWindowShadow` / `SetWindowIcon` / `SetFocusable` | 已实现 |
 | `ShiftWindowMouse/TouchEvent` | 已实现 |
-| `setContentProtection` → `setWindowPrivacyMode`（主窗/子窗/悬浮窗） | 已接线。2026-12-31 回补 `PRIVACY_WINDOW`（normal/system_grant；API 9–10 曾为 system_basic，API 11 起为 normal，**不是 ACL**）；防截屏真机行为待验证 |
-| `setAlwaysOnTop` → `setWindowTopmost`（主窗） | 已接线。2026-12-31 回补 `WINDOW_TOPMOST`（normal/system_grant，**不是 ACL**）；官方权限列表只列 PC/2in1，SDK 还规定接口须处于自由窗口状态，否则可能返回 801，adapter 记录失败日志。真机结果待验证 |
+| `setContentProtection` → `setWindowPrivacyMode`（主窗/子窗/悬浮窗） | **未登记 `PRIVACY_WINDOW`**：绑定仍在，但 Obsidian 核心 `app.js` / `main.js` 与 OHSidian 均无 `setContentProtection` 调用，核心不需要；仅第三方插件兼容面，按最少权限撤回声明 |
+| `setAlwaysOnTop` → `setWindowTopmost`（主窗） | 2026-12-31 **保留 `WINDOW_TOPMOST`**：Obsidian 核心有 `window:toggle-always-on-top` 命令和菜单调用 `setAlwaysOnTop`，ArkTS adapter 调 `setWindowTopmost`。但 v40 原生库的 `AppWindow` 绑定清单没有该绑定名，引擎到适配器是否真正走到待验证；权限列表只列 PC/2in1，接口还要求自由窗口状态，否则可能返回 801 |
 | `onPrepareToTerminate` / `onPrepareTerminationAsync`（系统关闭、Dock/托盘退出、关机） | 已接线。2026-12-31 回补 `PREPARE_APP_TERMINATE`（normal/system_grant）；系统回调到引擎 close/before-quit 的端到端结果待 PC 真机验证 |
-| `PrintAdapter`（`@ohos.print`） | 打印绑定原已在链。2026-12-31 回补 `PRINT`（normal/system_grant），并找回 v2.3.0 的 `closePrintFiles` 打印文件描述符清理与 F54 `jobId:fd` 写入去重；物理打印与连续打印真机结果待验证 |
-| `CertManagerAdapter`（mTLS 客户端证书） | 绑定已在本分支。2026-12-31 回补 `ACCESS_CERT_MANAGER`（normal/system_grant）；端到端证书流待真机验证 |
+| `PrintAdapter`（`@ohos.print`） | **未登记 `PRINT`**：Obsidian 核心导出 PDF 走 `printToPDF`，没有 `window.print` / `webContents.print` 调用；仅插件物理打印兼容面。v2.3.0 的 `closePrintFiles` 与 F54 `jobId:fd` 去重修复仍保留，但系统打印权限已撤回 |
+| `CertManagerAdapter`（mTLS 客户端证书） | **未登记 `ACCESS_CERT_MANAGER`**：原生引擎有 `CertManagerAdapter` / `select-client-certificate` 代码，但 Obsidian 核心没有客户端证书处理或调用；普通 HTTPS / 同步不依赖，仅 mTLS 边缘场景可能用到 |
 | `ScreenshotAdapter` / `PermissionManagerAdapter('screenshot')` | **未登记 `CUSTOM_SCREEN_CAPTURE`**：2026-12-31 复核发现只有 adapter 与绑定，Obsidian asar、OHSidian 主进程/补丁和原生绑定均未找到调用方；Obsidian 自带 “Take a screenshot” 走 `webContents.capturePage()`，不走系统全屏捕获。原权限声明与 `reason` 文案已撤回 |
 | `setWindowLimits`（三个适配器） | 已实现，输入按 DIP 处理并换算为像素 |
 | RunningLock / `powerSaveBlocker` | 2026-12-30 回补 `RUNNING_LOCK` 权限并回接 `onForeground`/`onBackground`；按 ability 实例去重，最后一个前台窗退后台才释放。平台上限与真机状态见 [BACKGROUND-BEHAVIOR](BACKGROUND-BEHAVIOR.md) |
 | `HideKeeperAbility`（`WebBaseAbility.hideWindow()` 哨兵） | **未接线**：v40 上游新增的 PC hide 机制，当前无调用者；引擎 hide 走 `AppWindowAdapter.hideWindow(id)` → `hideAbility()` / `minimize()`。与平板后台留存无关，本轮不改 |
 
 `LOCATION`、`APPROXIMATELY_LOCATION`、`ACCESS_BLUETOOTH` 的 `usedScene.abilities` 仍引用本 HAP
-不存在的 `FormAbility`（2026-12-31 反向清查，本版未动）；本轮未登记调用方
-未证实的 `CUSTOM_SCREEN_CAPTURE`。权限请求集合由
+不存在的 `FormAbility`（2026-12-31 反向清查，本版未动）。本轮最终只登记
+`PREPARE_APP_TERMINATE` 与 `WINDOW_TOPMOST` 两项新增权限；`PRIVACY_WINDOW`、
+`PRINT`、`ACCESS_CERT_MANAGER`、`CUSTOM_SCREEN_CAPTURE` 均不登记。权限请求集合由
 `scripts/check-permissions-drift.cjs` 按模块基线校验。
 
 ### 4.1 冷启动的外部实例窗口不应用 BrowserWindow 几何

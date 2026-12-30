@@ -188,7 +188,7 @@ git show rebase/electron-oh40:web_engine/src/main/ets/adapter/TrashAdapter.ets >
 
 | 文件 | 我们的改动 | 定位关键词 |
 | --- | --- | --- |
-| `web_engine/src/main/module.json5` / `electron/src/main/module.json5` | 请求权限集合（含 2026-12-31 回补的五项能力权限；未使用的 `CUSTOM_SCREEN_CAPTURE` 不登记；taskKeeping ACL 只随 HAP，本地安装 APP 会裁剪）**走 `check-permissions-drift` 基线，不依赖人工清单**；增删权限须同提交更新 `scripts/permissions-baseline.json` | `node scripts/check-permissions-drift.cjs`、`requestPermissions` |
+| `web_engine/src/main/module.json5` / `electron/src/main/module.json5` | 请求权限集合（2026-12-31 最终回补 `PREPARE_APP_TERMINATE` 与 `WINDOW_TOPMOST`；`PRIVACY_WINDOW`、`PRINT`、`ACCESS_CERT_MANAGER`、`CUSTOM_SCREEN_CAPTURE` 无核心调用方，不登记；taskKeeping ACL 只随 HAP，本地安装 APP 会裁剪）**走 `check-permissions-drift` 基线，不依赖人工清单**；增删权限须同提交更新 `scripts/permissions-baseline.json` | `node scripts/check-permissions-drift.cjs`、`requestPermissions` |
 | `ability/WebAbility.ets` | 模式文件发布（`systemMode`/`windowDecor`/`insets`/`windows`/`keyboard`/`fontScale`/`documentsDir`/`pandocDir`/`sandbox`/字体三件套）、窗口模式应用与轮询、`obsidian://` 深链队列、系统分享入站、前后台钩子 | 自定义方法以 `ohsidian` 前缀为主；**`onForeground`/`onBackground`/`onDestroy` 是标准 UIAbility 方法名，`git grep -n ohsidian` 看不到**，升级时必须按固定清单逐项核对（2026-12-30 已回接） |
 | `ability/WebBaseAbility.ets` | `getContentPath()` 指向 `pages/Index` | `OHSidian legacy page` |
 | `adapter/AppWindowAdapter.ets` | `setUseNativeFrame` 的 frameStyle 抑制（仅全屏） | `OHSidian` |

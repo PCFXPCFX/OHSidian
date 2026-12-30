@@ -21,4 +21,4 @@
 | [AUDIT-KERNEL-1.16.2-2026-12-27](AUDIT-KERNEL-1.16.2-2026-12-27.md) | Obsidian 1.15.1 → 1.16.2 分析文档核验、重锚实现与验证证据 | 结论已并入代码与顶层文档，真机回归待补 |
 | [AUDIT-PRERELEASE-2026-12-28](AUDIT-PRERELEASE-2026-12-28.md) | 发版前审计报告逐条核验：版本线、手机范围、clamp、谓词误读与门禁实跑 | 版本线已拆为 2.5.0，clamp 已修；真机回归不因本轮静态验证而补记 |
 | [AUDIT-ISSUE3-AVOIDANCE-2026-12-28](AUDIT-ISSUE3-AVOIDANCE-2026-12-28.md) | 分屏/悬浮避让时效、陈旧零值、NAV/CUTOUT 与 resize 即时应用（rev254）的逐条核验 | 代码与门禁已落地；真机过渡期时序和手势区回归待补 |
-| [AUDIT-PERMISSIONS-2026-12-31](AUDIT-PERMISSIONS-2026-12-31.md) | 六项 v40 权限缺口手册的逐项核验、门禁/构建证据、手册修正与未使用屏幕捕获权限撤回 | 五项声明和源码补丁已落地，真机行为未验证；权限清退遗留仍在 |
+| [AUDIT-PERMISSIONS-2026-12-31](AUDIT-PERMISSIONS-2026-12-31.md) | 六项 v40 权限缺口手册的核验、门禁/构建证据与按实际调用方收缩登记 | 最终只新增 `PREPARE_APP_TERMINATE` 与 `WINDOW_TOPMOST`；真机行为未验证 |

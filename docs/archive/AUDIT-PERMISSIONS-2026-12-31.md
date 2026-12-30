@@ -6,8 +6,8 @@
 
 ## 基线与范围
 
-- 分支 `main`，初始基线 `bfc3b46`；同日屏幕捕获复核基于 `7e126a8`。应用
-  `2.5.0 / 2050099`，渲染补丁 `rev 254`，
+- 分支 `main`，初始基线 `bfc3b46`；同日屏幕捕获复核基于 `7e126a8`，其余五项
+  按核心调用方复核基于 `7e5dc1f`。应用 `2.5.0 / 2050099`，渲染补丁 `rev 254`，
   Obsidian `1.16.2`，Electron-OH `40.0.1-release`（三只原生库与版本门禁一致）。
 - 已读 `docs/README.md`、`ENGINE-NOTES.md`、`RELEASE.md`、`AGENT-WORKFLOW.md`、
   `ELECTRON-UPGRADE-PLAYBOOK.md`，并核对本地 SDK 的
@@ -30,44 +30,75 @@
   为 `normal / system_grant / since 10`。
 - 已在 `web_engine` 声明；未上 PC 真机，不能据此宣告“保存钩子已修复”。
 
-### G-2 `PRIVACY_WINDOW`：属实，已回补声明并更正文档
+### G-2 `PRIVACY_WINDOW`：底层有接线，核心无调用；已撤回登记
 
 - `AppWindowAdapter.ets:1462` 等路径调用 `setWindowPrivacyMode`；SDK 对该 API 标注
   `@permission ohos.permission.PRIVACY_WINDOW`。权限定义为
   `normal / system_grant / since 9`，API 9–10 曾为 system_basic，API 11 起为 normal，
   **不是 ACL**。
-- [ENGINE-NOTES](../ENGINE-NOTES.md) §4 原“需要 ACL 权限，当前降级”已改为权限事实与
-  “真机行为待验证”。防截屏效果未在设备上验证。
+- **调用方复核**：Obsidian `app.js` / `main.js` 均无 `setContentProtection` 调用，
+  OHSidian 的 ArkTS、主进程和补丁也无调用；原生 `libadapter.so` 有
+  `AppWindow.SetContentProtection` 绑定名，只能证明插件/引擎 API 可被转发，不能
+  证明当前核心使用。Obsidian 核心不需要防截屏接口。
+- **最终处置**：首轮 `7e126a8` 曾回补声明；按实际调用方复核后撤回，adapter 保留。
+  [ENGINE-NOTES](../ENGINE-NOTES.md) §4 已更正为“未登记，仅插件兼容面”，不再宣称
+  防截屏为当前能力。
 
-### G-3 `PRINT`：属实，已回补声明并找回打印补丁
+### G-3 `PRINT`：适配器与补丁存在，核心无调用；已撤回登记
 
 - `PrintAdapter.showPrintDialog` 调用 `print.print`，`PrintPdfFiles` 调用带
   `PrintDocumentAdapter` 的打印；SDK 对应接口标注 `@permission ohos.permission.PRINT`，
-  权限定义 `normal / system_grant / since 10`。
+  权限定义 `normal / system_grant / since 10`。`libadapter.so` 有
+  `PrintAdapter.ShowPrintDialog` 等原生绑定名，底层可被插件调用转发。
 - 原 HEAD 的 `closePrintFiles`、`printFiles` 数组、打开失败处理、成功/取消/失败关闭
   与空列表保护均缺失；v2.3.0 有完整补丁。已按 v2.3.0 找回（`PrintAdapter.ets:40,85`），
   同时恢复同文件同次被覆盖的 F54 去重（`writtenKey`，`:104-115`；见
   [AUDIT-FIXES](AUDIT-FIXES-2026-09-29.md) F54）。手册只列 fd 清理，未提 F54；
   只恢复 fd 会留下重复布局写入损坏 PDF 的已知回归。
-- 仍只做到静态确认与构建成功；物理打印、取消/失败、连续打印的 fd 计数待真机验证。
+- **调用方复核**：Obsidian `app.js` 中三处 `.print(` 都是其内部 PDF 导出辅助方法
+  （`this.print(...)`），不是 `window.print`；`main.js` 的导出 IPC `print-to-pdf`
+  调用 `printToPDF`。Obsidian 核心没有 `window.print` / `webContents.print`，
+  **导出 PDF 不依赖 `PRINT`**；核心也没有打印按钮。
+- **最终处置**：`7e126a8` 曾回补 `PRINT` 并恢复打印源码补丁；复核后只撤回
+  `PRINT` 权限登记，保留 `closePrintFiles` 与 F54 修复（休眠代码，无系统打印权限）。
+  不把物理打印列为当前可用能力，未来若插件明确需要再重新论证。
 
-### G-4 `ACCESS_CERT_MANAGER`：属实，已回补声明
+### G-4 `ACCESS_CERT_MANAGER`：引擎有边缘路径，核心未调用；已撤回登记
 
 - `CertManagerAdapterBind.ets` 注册安装个人证书、查询用户信任证书、移除、签名、
   取 CRL 和用户 ID 等绑定；adapter 使用 `certManager` / `certificateManager`。
 - SDK `@ohos.security.certManager.d.ts` 对相关接口标注该权限；权限定义为
-  `normal / system_grant / since 9`。未做真实 mTLS 端到端，也未用 `bm dump` 验证授权。
+  `normal / system_grant / since 9`。原生 `libelectron.so` 存在
+  `CertManagerAdapter` C++ 引用与 `select-client-certificate` 事件，
+  `libadapter.so` 有对应 ArkTS 绑定；这证明引擎有客户端证书适配面。
+- **调用方复核**：Obsidian `app.js` / `main.js` 没有 `select-client-certificate`、
+  `certificate-error` 处理或 `CertManager` 调用，OHSidian 也没有。普通 HTTPS /
+  Obsidian Sync 只用服务端证书验证，不需要客户端证书权限；该权限只在 mTLS 客户端
+  证书这种边缘场景可能被引擎网络栈使用，不是当前核心功能的前提。
+- **最终处置**：`7e126a8` 曾回补声明；复核后撤回登记，保留 adapter 与绑定代码。
+  未做真实 mTLS 端到端，也未取得该边缘场景的用户需求。
 
-### G-5 `WINDOW_TOPMOST`：核心属实，设备/API 表述需收窄
+### G-5 `WINDOW_TOPMOST`：核心有调用，引擎到适配器尚未证实；保留登记
 
-- 绑定 `AppWindow.SetAlwaysOnTop` 存在，adapter `ohsidian_setAlwaysOnTop`
-  （`AppWindowAdapter.ets:1444`）调用 `setWindowTopmost`。SDK 权限定义为
-  `normal / system_grant / since 13`，**不是 ACL**；原 ENGINE-NOTES 的 ACL 说法已改。
+- **核心调用成立**：解包 Obsidian 的 `app.js` 有 `window:toggle-always-on-top`
+  命令，直接调用当前窗口的 `setAlwaysOnTop(!isAlwaysOnTop())`；`main.js` 也注册了
+  “Always on Top” 菜单项，并在最大化/进入全屏时调用 `setAlwaysOnTop(false)`。
+  这是实际核心调用面，不是手册推测的插件场景。
+- 绑定 `AppWindow.SetAlwaysOnTop` 与 adapter `ohsidian_setAlwaysOnTop`
+  （`AppWindowAdapter.ets:1444`）都存在，后者调用 `setWindowTopmost`。SDK 权限
+  定义为 `normal / system_grant / since 13`，**不是 ACL**。
+- **接线疑点**：`libadapter.so` 的 38 个 `AppWindow.*` 原生绑定名中没有
+  `AppWindow.SetAlwaysOnTop`；`libadapter.so` / `libelectron.so` 也没有
+  `setWindowTopmost` 或 `WINDOW_TOPMOST`。引擎 JS 内部有 Electron
+  `setAlwaysOnTop` 接口与状态字段，但没有找到它调用该 ArkTS 适配器的证据。
+  因此“核心调用了 `setAlwaysOnTop`”成立，“实际走到 `setWindowTopmost` 并需要
+  该权限”仍待验证。
 - 手册“平板调用会因设备不支持失败”过于绝对。SDK `@ohos.window.d.ts` 的
   `setWindowTopmost` 标注 since 14，设备行为为“仅在支持并处于自由窗口状态时可正常调用”，
   其他状态/设备返回 801；官方权限页仅列支持设备 PC/2in1。文档按
   “权限列表仅列 PC/2in1；接口要求自由窗口，否则可能 801，adapter 记录失败”表述。
-- 未验证置顶效果或其他形态的返回值。
+- **最终处置**：按最小影响原则**保留声明**，因为删掉它可能影响 Obsidian 已有置顶
+  功能；同时明确标注其接线和真机效果未验证，不把它算作“已证明必需”。
 
 ### G-6 `CUSTOM_SCREEN_CAPTURE`：权限事实属实，触发面不成立；已撤回声明
 
@@ -129,30 +160,32 @@
 
 ## 本轮验证
 
-- 权限门禁正向 `PERMISSION-DRIFT: OK (29 requests in 2 modules match ...)`；
-  在 `.dsh-tmp` 副本中分别删除 PRINT、新增 TEST_EXTRA、重复 INTERNET、从 electron
-  删除 VIBRATE（INTERNET 仍同时在两模块）、把已撤回的 `CUSTOM_SCREEN_CAPTURE`
-  加回，五种均退出 1 并准确报错；基线副本退出 0。
+- 权限门禁正向 `PERMISSION-DRIFT: OK (26 requests in 2 modules match ...)`；
+  在 `.dsh-tmp` 副本中分别删除 `PREPARE_APP_TERMINATE`、新增 TEST_EXTRA、重复
+  INTERNET、从 electron 删除 VIBRATE（INTERNET 仍同时在两模块）、把已撤回的
+  `CUSTOM_SCREEN_CAPTURE` / `PRIVACY_WINDOW` / `PRINT` / `ACCESS_CERT_MANAGER`
+  加回，均退出 1 并准确报错；基线副本退出 0。
 - `verify-release.cjs` 通过（仍只有既有的 Issue #2 / S-04 两项声明分支缺口 WARN）；
   `check-docs` 146 links / 0 broken；`check-version-drift` 42 checks OK；
   `verify-workflows`、`verify-native-libs`、`verify-safety`、`verify-window-machine`、
   `verify-window-shape-machine`、`verify-mode-file`、`verify-asar` 全部通过。
 - 未签名 release 构建（DEVECO SDK、`product=default`、`buildMode=release`、
-  `assembleHap --no-daemon`）：`BUILD SUCCESSFUL in 37 s 374 ms`，49 tasks，
+  `assembleHap --no-daemon`）：`BUILD SUCCESSFUL in 32 s 403 ms`，49 tasks，
   `WARN: No signingConfig found for product default`。本地签名 `build-profile.json5`
   构建前备份、构建后按 SHA-256 校验恢复。
-- 最终产物 `dist/OHSidian-v2.5.0-ohsidian-icon-unsigned-five-permissions.hap`：
-  146,268,668 B，SHA-256
-  `226aec63a1720d043d7829f30522193b4a9308bea09f2b25e6efe2fe42648bee`。
-  ZIP 共 76 条目、0 个签名类似条目；打包后的 `module.json` 含 28 项请求，五项新增
-  权限均在，`CUSTOM_SCREEN_CAPTURE` 不在；resources.index 不含 `screen_capture`；
-  未出现 normal
+- 最终产物 `dist/OHSidian-v2.5.0-ohsidian-icon-unsigned-core-permissions.hap`：
+  146,268,546 B，SHA-256
+  `4dd5ebb05853abeb9d26a466f138ef3a29027504b627d28151a6d268e8fc5454`。
+  ZIP 共 76 条目、0 个签名类似条目；打包后的 `module.json` 含 25 项请求，最终只新增
+  `PREPARE_APP_TERMINATE` 与 `WINDOW_TOPMOST`；`PRIVACY_WINDOW`、`PRINT`、
+  `ACCESS_CERT_MANAGER`、`CUSTOM_SCREEN_CAPTURE` 均不在。未出现 normal
   `KEEP_BACKGROUND_RUNNING`、`backgroundModes` 或 `taskKeeping`。未安装。
 
 ## 未做与后续真机矩阵
 
-- G-1 系统 X / Dock 退出 / 关机与 close 拦截；G-2 防截屏；G-3 打印对话框、取消/失败、
-  连续打印 fd；G-4 授权/证书流；G-5 置顶与 801。G-6 未登记，不列入本轮权限真机矩阵。
+- G-1 系统 X / Dock 退出 / 关机与 close 拦截；G-5 置顶与 801，以及验证 v40 引擎是否
+  真正把 Obsidian 的 `setAlwaysOnTop` 接到 ArkTS `setWindowTopmost`。G-2/G-3/G-4/G-6
+  均未登记，不列入本轮权限真机矩阵。
 - 所有新增权限的 `bm dump`/实际 granted 状态；v2.3.0 所谓“用户曾经拥有”只能证明
   当时有清单与实现，不能证明该设备 Profile 实际授予。
 - G-7 的登录模块清退，及历史遗留的三处 `FormAbility`、后台 taskKeeping 运行时。

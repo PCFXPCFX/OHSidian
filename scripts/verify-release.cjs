@@ -481,19 +481,20 @@ try {
         .includes("'ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM'") &&
       readSrc('scripts/ci/prepare-local-install.js')
         .includes('for (const permission of RESTRICTED_PERMISSIONS)'),
-    // 2026-12-31 v40-rebase permission parity round 2 (G-1..G-5): capabilities
-    // whose adapter/bind code is live but whose requestPermissions entries
-    // were dropped by the upstream template. All five are availableLevel normal.
+    // 2026-12-31 v40-rebase permission parity: keep only the two requests with
+    // a current core use path. Both are availableLevel normal, not ACL.
     'v40 parity permission PREPARE_APP_TERMINATE restored (system close -> engine close event)':
       enginePermissionNames.has('ohos.permission.PREPARE_APP_TERMINATE'),
-    'v40 parity permission PRINT restored':
-      enginePermissionNames.has('ohos.permission.PRINT'),
-    'v40 parity permission ACCESS_CERT_MANAGER restored':
-      enginePermissionNames.has('ohos.permission.ACCESS_CERT_MANAGER'),
     'v40 parity permission WINDOW_TOPMOST restored (normal, PC/2in1 only)':
       enginePermissionNames.has('ohos.permission.WINDOW_TOPMOST'),
-    'v40 parity permission PRIVACY_WINDOW restored (normal since API 11)':
-      enginePermissionNames.has('ohos.permission.PRIVACY_WINDOW'),
+    // G-2/G-3/G-4 have no Obsidian core caller: setContentProtection and
+    // window.print/webContents.print are plugin-only, and the certificate
+    // adapter is only an mTLS edge path. Keep their source but not the OS
+    // permission registrations. PDF export uses printToPDF and needs no PRINT.
+    'permissions without a core caller stay out (PRIVACY/PRINT/CERT)':
+      !enginePermissionNames.has('ohos.permission.PRIVACY_WINDOW') &&
+      !enginePermissionNames.has('ohos.permission.PRINT') &&
+      !enginePermissionNames.has('ohos.permission.ACCESS_CERT_MANAGER'),
     // G-6: only the adapter/binding exists. No active caller was found in the
     // Obsidian bundle, OHSidian main process, patches or native bindings, and
     // Obsidian's own "Take a screenshot" uses webContents.capturePage. Least

@@ -10,6 +10,32 @@
 
 ---
 
+### 2026-12-31 按实际调用方撤回三项无核心必要的权限登记
+
+- **撤回声明**：从 `web_engine` 的 `requestPermissions` 移除 `PRIVACY_WINDOW`、
+  `PRINT`、`ACCESS_CERT_MANAGER`，同步删除基线条目。三者均为 normal/system_grant，
+  本次不是因签名或 ACL 撤回，而是当前没有 Obsidian 核心调用方。
+- **逐项依据**：`setContentProtection` 在 Obsidian `app.js` / `main.js` 与 OHSidian
+  均无调用；Obsidian 导出 PDF 走 `printToPDF`，没有 `window.print` /
+  `webContents.print`，`app.js` 的 `.print(` 是内部 PDF 导出辅助方法；客户端证书
+  适配只在 mTLS 边缘场景可能用到，Obsidian 核心没有客户端证书处理，普通 HTTPS /
+  同步不依赖。`PRINT` 撤回后，v2.3.0 的 `closePrintFiles` 与 F54 去重修复仍保留，
+  但系统打印能力不启用；`CertManagerAdapter` 等适配器代码也保留。
+- **保留两项**：`PREPARE_APP_TERMINATE`（PC 系统关闭/退出回调链）与
+  `WINDOW_TOPMOST`（Obsidian 核心有 always-on-top 命令和菜单，调用
+  `setAlwaysOnTop`；v40 引擎到 ArkTS 适配器接线仍待真机验证，按最小影响保留）。
+  最终 `requestPermissions` 基线为 26 项（`web_engine` 24 + `electron` 2）。
+- **门禁**：`verify-release.cjs` 改为只正向断言保留的两项，并断言
+  `PRIVACY_WINDOW` / `PRINT` / `ACCESS_CERT_MANAGER` 未登记；
+  `CUSTOM_SCREEN_CAPTURE` 及其文案继续不得重新入清单。
+- **证据状态**：`STATIC_CONFIRMED`（Obsidian asar 调用面、ArkTS 与原生库引用）、
+  `UNIT_TESTED`（权限漂移门禁正向与负向用例）、`BUILD_VERIFIED`（release 无签名 HAP
+  `OHSidian-v2.5.0-ohsidian-icon-unsigned-core-permissions.hap`，146,268,546 B，
+  SHA-256 `4dd5ebb05853abeb9d26a466f138ef3a29027504b627d28151a6d268e8fc5454`，
+  `BUILD SUCCESSFUL`；开包 25 项请求，只新增 `PREPARE_APP_TERMINATE` /
+  `WINDOW_TOPMOST`，三项撤回权限及 `CUSTOM_SCREEN_CAPTURE` 均不存在，0 个签名条目；
+  未安装）；无 `DEVICE_VERIFIED` / `USER_ACCEPTED`。
+
 ### 2026-12-31 撤回未证实使用的屏幕捕获权限
 
 - **撤回声明**：从 `web_engine` 的 `requestPermissions` 移除
