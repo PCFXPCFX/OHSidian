@@ -81,6 +81,12 @@ Full index: [docs/README.md](docs/README.md) (Chinese).
 ## License
 
 The source code is released under BSD 3-Clause; see [LICENSE][license-file]. Obsidian itself (`obsidian.asar`) is proprietary software and is not covered by this license.
+The bundled Electron-OH runtime comes from the **CPF-Electron** organization's
+[CPF-Electron/Electron][cpf-electron] `v40.0.1`; the upstream root LICENSE is MIT
+(Copyright (c) Electron contributors; Copyright (c) 2013-2020 GitHub Inc.). Its upstream text and
+provenance notice ship in the HAP; see [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES.md).
+CPF-Electron's MIT license covers its Electron-OH project code; Chromium, Node.js, FFmpeg and
+other components inside the runtime retain their own licenses.
 The app **bundles** the official Pandoc 3.10 WebAssembly engine - the engine is GPL-2.0-or-later
 (Copyright © 2006-2024 John MacFarlane and the Pandoc contributors), the `pandoc-wasm` wrapper is MIT,
 and the `browser_wasi_shim` runtime is MIT OR Apache-2.0. Full license texts, exact upstream source
@@ -90,7 +96,7 @@ components are never downloaded by users.
 
 ## Acknowledgments
 
-[Obsidian][obsidian], [Electron][electron], [HarmonyOS][harmonyos], [InversifyJS][inversify], and HanversionOvO (MikannQAQ), the original OHsidian porter.
+[Obsidian][obsidian], [Electron][electron], [CPF-Electron][cpf-electron], [HarmonyOS][harmonyos], [InversifyJS][inversify], and HanversionOvO (MikannQAQ), the original OHsidian porter.
 
 ---
 
@@ -109,5 +115,6 @@ components are never downloaded by users.
 [license-file]: LICENSE
 [obsidian]: https://obsidian.md
 [electron]: https://www.electronjs.org
+[cpf-electron]: https://gitcode.com/CPF-Electron/Electron
 [harmonyos]: https://developer.huawei.com/consumer/cn/harmonyos/
 [inversify]: https://inversify.io

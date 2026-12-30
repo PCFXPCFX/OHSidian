@@ -140,6 +140,9 @@ jobs:
           node scripts/check-version-drift.cjs
           node scripts/check-permissions-drift.cjs
 
+      - name: Verify engine license attribution and packaged texts
+        run: node scripts/verify-engine-license.cjs
+
       - name: Verify workflow shell inputs (no expression interpolation in run)
         run: node scripts/verify-workflows.cjs
 

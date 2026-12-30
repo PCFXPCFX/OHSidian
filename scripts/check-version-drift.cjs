@@ -148,6 +148,7 @@ check('RELEASE.md wires verify-native-libs', releaseDoc.indexOf('verify-native-l
 check('RELEASE.md wires verify-safety', releaseDoc.indexOf('verify-safety') >= 0);
 check('RELEASE.md wires check-version-drift', releaseDoc.indexOf('check-version-drift') >= 0);
 check('RELEASE.md wires check-docs', releaseDoc.indexOf('check-docs') >= 0);
+check('RELEASE.md wires verify-engine-license', releaseDoc.indexOf('verify-engine-license') >= 0);
 check('RELEASE.md states the native library count (' + libNames.length + ' 只 .so)',
   releaseDoc.indexOf(libNames.length + ' 只 `.so`') >= 0 ||
     releaseDoc.indexOf(libNames.length + ' 只 .so') >= 0,
@@ -195,7 +196,7 @@ if (fs.existsSync(workflow)) {
   const wf = fs.readFileSync(workflow, 'utf8');
   for (const gate of ['verify-native-libs.cjs', 'verify-safety.cjs',
     'verify-window-machine.cjs', 'verify-mode-file.cjs', 'verify-workflows.cjs',
-    'check-version-drift.cjs', 'check-docs.cjs']) {
+    'check-version-drift.cjs', 'check-docs.cjs', 'verify-engine-license.cjs']) {
     check('CI runs ' + gate, wf.indexOf(gate) >= 0, 'step missing in build-release.yml');
   }
 } else {

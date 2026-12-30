@@ -11,6 +11,7 @@
 | Chromium | 144.0.7559.76 | `libelectron.so` 字符串与 `process.versions.chrome` |
 | Node | 24.11.1 | 同上 |
 | 发布包 | 385,446,137 B，sha256 `5268fe3c…b1ac` | CPF-Electron releases |
+| 上游归属与许可 | **CPF-Electron** 组织的 **CPF-Electron/Electron**；tag `v40.0.1`（commit `b59ade8e8533e6c6f1b444294256f1004f6436a9`）；根 `LICENSE` 为 **MIT** | GitCode/AtomGit 上游仓库；原文随 HAP `resources/resfile/licenses/engine/CPF-Electron-LICENSE.txt` |
 | `libelectron.so` | 186,990,528 B，sha256 `3afb8387…de46` | `electron/libs/arm64-v8a` |
 | `libadapter.so` | 7,807,136 B，sha256 `d6ab5617…d687` | 同上 |
 | `libffmpeg.so` | 2,206,464 B，sha256 `9e1d6a49…b1b8` | 同上 |

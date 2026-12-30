@@ -3,3 +3,7 @@
 *.dat filter=lfs diff=lfs merge=lfs -text
 *.pak filter=lfs diff=lfs merge=lfs -text
 *.asar filter=lfs diff=lfs merge=lfs -text
+
+# Byte-identical upstream CPF-Electron MIT license (sha256 pinned in
+# scripts/verify-engine-license.cjs). Do not apply autocrlf checkout munging.
+web_engine/src/main/resources/resfile/licenses/engine/CPF-Electron-LICENSE.txt -text

@@ -1,0 +1,26 @@
+CPF-Electron/Electron - Electron-OH v40.0.1
+==================================================
+
+Organization: CPF-Electron
+Repository:   CPF-Electron/Electron
+  GitCode:    https://gitcode.com/CPF-Electron/Electron
+  AtomGit:    https://atomgit.com/CPF-Electron/Electron
+Release tag:  v40.0.1
+Commit:       b59ade8e8533e6c6f1b444294256f1004f6436a9
+Release zip:  v40.0.1.20261028.2-release.zip
+Archive SHA-256: 5268fe3c994ec2ce48a999fd6b5029d9cb0e409b07c0395e2a6072e50cb3e1ac
+Runtime files: libelectron.so, libadapter.so, libffmpeg.so and the bundled
+  Chromium resources (icudtl.dat, *.pak, snapshots, locales, vulkan).
+
+Upstream license: MIT
+Copyright (c) Electron contributors
+Copyright (c) 2013-2020 GitHub Inc.
+Full upstream license text: CPF-Electron-LICENSE.txt
+Upstream license SHA-256: 5154e165bd6c2cc0cfbcd8916498c7abab0497923bafcd5cb07673fe8480087d
+
+The upstream repository's root LICENSE at tag v40.0.1 is this MIT text.
+The MIT license covers CPF-Electron's Electron-OH code; the runtime also
+includes Chromium, Node.js and FFmpeg components under their own licenses.
+The OHSidian BSD-3-Clause license does not relicense this engine. See the
+full THIRD-PARTY-NOTICES.md and OHSidian-LICENSE.txt shipped in this
+licenses directory.

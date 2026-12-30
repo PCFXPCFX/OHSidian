@@ -10,6 +10,34 @@
 
 ---
 
+### 2026-12-31 更正 CPF-Electron/Electron v40.0.1 入库许可与署名
+
+- **上游归属**：明确引擎来自 **CPF-Electron** 组织的
+  **CPF-Electron/Electron** 仓库：[GitCode](https://gitcode.com/CPF-Electron/Electron) /
+  [AtomGit](https://atomgit.com/CPF-Electron/Electron)，使用 release tag `v40.0.1`
+  （commit `b59ade8e8533e6c6f1b444294256f1004f6436a9`，
+  `v40.0.1.20261028.2-release.zip`，sha256 `5268fe3c…b1ac`）。
+- **许可证更正**：上游 tag 根 `LICENSE` 为 **MIT**（Copyright (c) Electron contributors；
+  Copyright (c) 2013-2020 GitHub Inc.）。删除 `LICENSE` 中“libelectron.so 以同 BSD 3-Clause
+  分发的闭源二进制”的旧表述，并关闭 `THIRD-PARTY-NOTICES.md` 里“L0-5 再分发条款尚未取得”
+  的未结项；说明 CPF-Electron MIT 仅覆盖其 Electron-OH 项目代码，Chromium、Node.js、
+  FFmpeg 及 Obsidian 仍按各自许可处理，OHSidian 的 BSD-3-Clause 不覆盖引擎。
+- **随包许可**：新增 `web_engine/src/main/resources/resfile/licenses/`，随 HAP 携带
+  OHSidian `LICENSE`、完整 `THIRD-PARTY-NOTICES.md`、CPF-Electron 上游 MIT 原文
+  （SHA-256 `5154e165…087d`）及带 tag/commit/发布包摘要的 `CPF-Electron-NOTICE.txt`；
+  根 `LICENSE`、README（中英文）、ENGINE-NOTES 和 Electron 升级指南同步署名及链接。
+- **维护门禁**：`scripts/native-libs-manifest.json` 增加上游组织、仓库、tag、commit、
+  license、随包路径与正文 SHA-256；新增 `scripts/verify-engine-license.cjs`（24 项检查），
+  校验许可正文、声明副本逐字节一致及文档归属，并接入两条 CI；`RELEASE.md` 和
+  `check-version-drift.cjs` 同步接线（版本门禁现 44 checks）。
+- **证据状态**：`STATIC_CONFIRMED`（从上游 tag `v40.0.1` 根 `LICENSE` 下载并核对
+  SHA-256；许可声明与代码归属核对）、`UNIT_TESTED`（license 门禁正反用例及全部门禁）、
+  `BUILD_VERIFIED`（清理后重新构建，release 无签名 HAP
+  `OHSidian-v2.5.0-ohsidian-icon-unsigned-core-permissions.hap`，146,259,470 B，
+  SHA-256 `0489d9138e96f50217889d1957d3892d7c7147acd2f7e17cf19aa808b7d90f96`，
+  `BUILD SUCCESSFUL in 22 s 815 ms`；开包 4 个 `licenses/` 条目、上游 MIT 原文散列一致、
+  25 项请求权限、0 个签名条目；未安装）；无 `DEVICE_VERIFIED` / `USER_ACCEPTED`。
+
 ### 2026-12-31 清理已撤回权限的死代码与无意义临时产物
 
 - **删除适配器**：移除 `CertManagerAdapter`、`PrintAdapter`、`ScreenshotAdapter` 及

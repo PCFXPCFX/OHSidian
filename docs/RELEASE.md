@@ -24,6 +24,9 @@
 - [ ] `node scripts/check-permissions-drift.cjs` 通过：`electron` / `web_engine` 的
       `requestPermissions` 按模块对照 `scripts/permissions-baseline.json`，不含
       `definePermissions`；有意增删权限须在同一提交改基线并写一行原因。
+- [ ] `node scripts/verify-engine-license.cjs` 通过：引擎归属写明 **CPF-Electron /
+      CPF-Electron/Electron**，`v40.0.1` tag 的 MIT 原文逐字节一致并随
+      `resources/resfile/licenses/` 打包；项目 LICENSE、第三方声明和随包副本一致。
 - [ ] `node scripts/verify-safety.cjs` 通过：文件安全行为门禁（回收站符号链接越界、
       迁移保存屏障、迁移失败清理、同步异常传播）。它跑的是 `touch-mode.js` 里
       `OH-SAFETY` 标记块的**同一份字节**，不是另写一套逻辑。
@@ -69,6 +72,9 @@ node scripts/check-version-drift.cjs
 
 # 各模块请求权限集合必须与基线一致（权限被上游模板裁掉时红灯）
 node scripts/check-permissions-drift.cjs
+
+# CPF-Electron/Electron 上游许可、随包许可文件与声明一致性
+node scripts/verify-engine-license.cjs
 
 # workflow 的 shell run 正文不得内联 GitHub 表达式（CI-01/02 注入门禁）
 node scripts/verify-workflows.cjs

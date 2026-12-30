@@ -94,6 +94,11 @@ hvigorw assembleHap --mode module -p product=default
 ## 许可
 
 源码以 BSD 3-Clause 发布，见 [LICENSE][license-file]。Obsidian 本体（`obsidian.asar`）为专有软件，不在本许可范围内。
+内置的 Electron-OH 运行时来自 **CPF-Electron** 组织的
+[CPF-Electron/Electron][cpf-electron] `v40.0.1`；上游根 LICENSE 为 MIT（Copyright (c)
+Electron contributors、2013-2020 GitHub Inc.），其原文与来源说明随 HAP 分发，详见
+[THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES.md)。CPF-Electron 的 MIT 仅覆盖其 Electron-OH
+项目代码；引擎内的 Chromium、Node.js、FFmpeg 等组件仍按各自许可分发。
 应用包**内置**官方 Pandoc 3.10（WebAssembly）转换引擎——引擎为 GPL-2.0-or-later（Copyright © 2006-2024
 John MacFarlane 及 Pandoc 贡献者），封装 `pandoc-wasm` 为 MIT，WASI shim `browser_wasi_shim` 为
 MIT OR Apache-2.0；许可证全文、精确源码地址与 GPL-2.0 源码提供声明随包提供（`resources/resfile/pandoc/`），
@@ -101,7 +106,7 @@ MIT OR Apache-2.0；许可证全文、精确源码地址与 GPL-2.0 源码提供
 
 ## 致谢
 
-[Obsidian][obsidian]、[Electron][electron]、[HarmonyOS][harmonyos]、[InversifyJS][inversify]，以及 OHsidian 原始移植作者 HanversionOvO（MikannQAQ）。
+[Obsidian][obsidian]、[Electron][electron]、[CPF-Electron][cpf-electron]、[HarmonyOS][harmonyos]、[InversifyJS][inversify]，以及 OHsidian 原始移植作者 HanversionOvO（MikannQAQ）。
 
 ---
 
@@ -120,5 +125,6 @@ MIT OR Apache-2.0；许可证全文、精确源码地址与 GPL-2.0 源码提供
 [license-file]: LICENSE
 [obsidian]: https://obsidian.md
 [electron]: https://www.electronjs.org
+[cpf-electron]: https://gitcode.com/CPF-Electron/Electron
 [harmonyos]: https://developer.huawei.com/consumer/cn/harmonyos/
 [inversify]: https://inversify.io

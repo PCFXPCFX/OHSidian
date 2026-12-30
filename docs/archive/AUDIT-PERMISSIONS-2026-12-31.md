@@ -9,8 +9,8 @@
 
 ## 基线与范围
 
-- 分支 `main`，初始基线 `bfc3b46`；同日屏幕捕获复核基于 `7e126a8`，其余五项
-  按核心调用方复核基于 `7e5dc1f`。应用 `2.5.0 / 2050099`，渲染补丁 `rev 254`，
+- 分支 `main`，初始基线 `bfc3b46`；同日屏幕捕获复核基于 `b3ea8c1`，其余五项
+  按核心调用方复核基于 `e7951e1`。应用 `2.5.0 / 2050099`，渲染补丁 `rev 254`，
   Obsidian `1.16.2`，Electron-OH `40.0.1-release`（三只原生库与版本门禁一致）。
 - 已读 `docs/README.md`、`ENGINE-NOTES.md`、`RELEASE.md`、`AGENT-WORKFLOW.md`、
   `ELECTRON-UPGRADE-PLAYBOOK.md`，并核对本地 SDK 的
@@ -43,7 +43,7 @@
   OHSidian 的 ArkTS、主进程和补丁也无调用；原生 `libadapter.so` 有
   `AppWindow.SetContentProtection` 绑定名，只能证明插件/引擎 API 可被转发，不能
   证明当前核心使用。Obsidian 核心不需要防截屏接口。
-- **最终处置**：首轮 `7e126a8` 曾回补声明；按实际调用方复核后撤回，adapter 保留。
+- **最终处置**：首轮 `b3ea8c1` 曾回补声明；按实际调用方复核后撤回，adapter 保留。
   [ENGINE-NOTES](../ENGINE-NOTES.md) §4 已更正为“未登记，仅插件兼容面”，不再宣称
   防截屏为当前能力。
 
@@ -62,7 +62,7 @@
   （`this.print(...)`），不是 `window.print`；`main.js` 的导出 IPC `print-to-pdf`
   调用 `printToPDF`。Obsidian 核心没有 `window.print` / `webContents.print`，
   **导出 PDF 不依赖 `PRINT`**；核心也没有打印按钮。
-- **最终处置**：`7e126a8` 曾回补 `PRINT` 并恢复打印源码补丁；复核后只撤回
+- **最终处置**：`b3ea8c1` 曾回补 `PRINT` 并恢复打印源码补丁；复核后只撤回
   `PRINT` 权限登记，保留 `closePrintFiles` 与 F54 修复（休眠代码，无系统打印权限）。
   不把物理打印列为当前可用能力，未来若插件明确需要再重新论证。
 
@@ -78,7 +78,7 @@
   `certificate-error` 处理或 `CertManager` 调用，OHSidian 也没有。普通 HTTPS /
   Obsidian Sync 只用服务端证书验证，不需要客户端证书权限；该权限只在 mTLS 客户端
   证书这种边缘场景可能被引擎网络栈使用，不是当前核心功能的前提。
-- **最终处置**：`7e126a8` 曾回补声明；复核后撤回登记，保留 adapter 与绑定代码。
+- **最终处置**：`b3ea8c1` 曾回补声明；复核后撤回登记，保留 adapter 与绑定代码。
   未做真实 mTLS 端到端，也未取得该边缘场景的用户需求。
 
 ### G-5 `WINDOW_TOPMOST`：核心有调用，引擎到适配器尚未证实；保留登记
@@ -122,7 +122,7 @@
   - Obsidian 自带 “Take a screenshot”（`app.js` 的 dev:screenshot 等路径）使用
     `webContents.capturePage()` 截自身窗口，不经过 `@ohos.screenshot.capture()`；
     其 `getUserMedia` 只用于录音（`audio: true, video: false`）。
-- **最终处置**：首轮提交 `7e126a8` 曾补入 `CUSTOM_SCREEN_CAPTURE` 与
+- **最终处置**：首轮提交 `b3ea8c1` 曾补入 `CUSTOM_SCREEN_CAPTURE` 与
   `screen_capture` 文案；同日复核后按最小权限撤回声明及两份文案，基线删除该条目，
   `verify-release.cjs` 改为断言它与文案不得重新入清单。`ScreenshotAdapter` 和绑定
   代码保留，不删除现有能力面；也没有取得真实授权弹窗或截图结果。插件未来若提出
@@ -169,7 +169,7 @@
   `CUSTOM_SCREEN_CAPTURE` / `PRIVACY_WINDOW` / `PRINT` / `ACCESS_CERT_MANAGER`
   加回，均退出 1 并准确报错；基线副本退出 0。
 - `verify-release.cjs` 通过（仍只有既有的 Issue #2 / S-04 两项声明分支缺口 WARN）；
-  `check-docs` 146 links / 0 broken；`check-version-drift` 42 checks OK；
+  `check-docs` 148 links / 0 broken；`check-version-drift` 44 checks OK；
   `verify-workflows`、`verify-native-libs`、`verify-safety`、`verify-window-machine`、
   `verify-window-shape-machine`、`verify-mode-file`、`verify-asar` 全部通过。
 - 未签名 release 构建（DEVECO SDK、`product=default`、`buildMode=release`、

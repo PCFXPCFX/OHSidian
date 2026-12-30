@@ -8,10 +8,12 @@
 | 项 | 当前值 | 来源 |
 | --- | --- | --- |
 | 运行时 | **Electron-OH v40.0.1**（`electron=electron v40.0.1-release`） | CPF-Electron/Electron release `v40.0.1` |
+| 上游归属 | **CPF-Electron** 组织的 **CPF-Electron/Electron**，tag `v40.0.1`（commit `b59ade8e8533e6c6f1b444294256f1004f6436a9`） | [GitCode](https://gitcode.com/CPF-Electron/Electron) / [AtomGit](https://atomgit.com/CPF-Electron/Electron) |
+| 上游许可证 | **MIT**；原文随 HAP `resources/resfile/licenses/engine/CPF-Electron-LICENSE.txt`，不得被本项目 BSD-3-Clause 覆盖 | 上游 tag `v40.0.1` 根 `LICENSE` |
 | Chromium | **144.0.7559.76** | `libelectron.so` 内字符串 + `process.versions.chrome` |
 | Node | **24.11.1** | 同上 |
 | 发布包 | `v40.0.1.20261028.2-release.zip`（385,446,137 B，sha256 `5268fe3c…b1ac`） | [AtomGit CPF-Electron](https://atomgit.com/CPF-Electron/Electron)、[GitCode 同仓 releases](https://gitcode.com/CPF-Electron/Electron/releases) |
-| 上游源码 | openharmony-sig/electron、openharmony-tpc/chromium_src | 只读参考，不自行编译 |
+| 上游源码 | CPF-Electron/Electron、CPF-Chromium/chromium `v144-openharmony` | 按 CPF-Electron README；只读参考，不自行编译 |
 | 引擎 so | libelectron 186,990,528 / libadapter 7,807,136 / libffmpeg 2,206,464 | v40 包 `electron/libs/arm64-v8a` |
 
 `ArkTS` 壳来自同一发布包的 `ohos_hap/`（含 NodeHandle 窗口族）；OHSidian 只替换/合并
@@ -60,7 +62,9 @@
 7. **真机回归**（见 `docs/ELECTRON-UPGRADE-PHASE0.md` §11 矩阵）：视频硬解、深链、多窗口、
    触控/笔、输入法、弹窗控件、插件加载、pandoc 导出、性能/稳定性。
 8. **收口**：更新 `AppScope/app.json5` 版本（major*1e6+minor*1e4+patch）、CHANGELOG/RELEASE/
-   STYLUS、`THIRD-PARTY-NOTICES.md` 的引擎版本与来源；打 tag 前跑完整门禁与 HAP 真机安装。
+   STYLUS；更新 `THIRD-PARTY-NOTICES.md` 的引擎版本、CPF-Electron 组织/仓库、tag/commit 与
+   许可证，从新 tag 根 `LICENSE` 更新随包原文和 `scripts/native-libs-manifest.json` 的上游字段；
+   重跑 `verify-engine-license.cjs`，打 tag 前跑完整门禁与 HAP 真机安装。
 
 ## 4. 需要长期盯住的兼容点
 
@@ -78,4 +82,4 @@
 - Phase 0 实测与目标选线：[ELECTRON-UPGRADE-PHASE0](archive/ELECTRON-UPGRADE-PHASE0.md)
 - 窗口状态机与历史修正：[window-state-machine](WINDOW-BEHAVIOR.md)
 - HEVC 硬解定谳（旧基座根因）：[HEVC-HARDWARE-DECODE-ANALYSIS](archive/HEVC-HARDWARE-DECODE-ANALYSIS.md)
-- 第三方组件与引擎来源：[THIRD-PARTY-NOTICES](../THIRD-PARTY-NOTICES.md)
+- 第三方组件、引擎来源与许可证：[THIRD-PARTY-NOTICES](../THIRD-PARTY-NOTICES.md)

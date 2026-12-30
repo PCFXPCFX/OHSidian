@@ -43,8 +43,15 @@ Scope note / 适用范围
   based on.
 - The third copyright line covers this fork's modifications and additions
   (PCFXPCFX/OHSidian).
-- The bundled libelectron.so is a closed-source binary distributed by the
-  upstream project under the same BSD 3-Clause statement.
+- The bundled Electron-OH runtime (`libelectron.so`, `libadapter.so`,
+  `libffmpeg.so` and Chromium resources) comes from the **CPF-Electron**
+  organization's **CPF-Electron/Electron** repository at release tag
+  `v40.0.1` (commit `b59ade8e8533e6c6f1b444294256f1004f6436a9`). The upstream
+  repository's root LICENSE is MIT (Copyright (c) Electron contributors;
+  Copyright (c) 2013-2020 GitHub Inc.). Its license text travels with the HAP
+  at `resources/resfile/licenses/engine/CPF-Electron-LICENSE.txt`. The
+  binaries also include Chromium, Node.js and FFmpeg components under their
+  own licenses. This engine is NOT covered by OHSidian's BSD 3-Clause license.
 - The bundled obsidian.asar is proprietary Obsidian software (declared
   UNLICENSED in its package.json) and is NOT covered by this license.
 - Third-party components keep their own licenses; see the 许可协议 (License)
@@ -53,10 +60,13 @@ Scope note / 适用范围
 本文件第一行版权行覆盖继承自上游项目（HanversionOvO/OHSidian）的原始代码，
 上游约 290 个 .ets/.ts 源文件带有文件级 BSD 3-Clause 声明；第二行署名
 OHsidian 原创始人 HanversionOvO（昵称 MikannQAQ），本仓库即基于其上游项目；
-第三行覆盖本 Fork 的修改与新增代码。内含的 libelectron.so 为上游分发的闭源二进制，同样
-以 BSD 3-Clause 声明分发；obsidian.asar 为专有软件（其 package.json 声明为
-UNLICENSED），不受本许可覆盖。第三方组件保留各自许可，见 README.md 的
-“许可协议”一节。
+第三行覆盖本 Fork 的修改与新增代码。内置 Electron-OH 引擎来自 CPF-Electron 组织的
+`CPF-Electron/Electron` 仓库 `v40.0.1`（commit
+`b59ade8e8533e6c6f1b444294256f1004f6436a9`），上游根 LICENSE 为 MIT；其原文随 HAP
+位于 `resources/resfile/licenses/engine/CPF-Electron-LICENSE.txt`。引擎内含的
+Chromium、Node.js、FFmpeg 等组件按各自许可分发，不受本 BSD 许可覆盖。obsidian.asar
+为专有软件（其 package.json 声明为 UNLICENSED），同样不受本许可覆盖。第三方组件
+保留各自许可，完整归属见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 
 --------------------------------------------------------------------------
 
@@ -134,5 +144,6 @@ application package - users are never asked to download it.
 sha256、上游源码地址与 GPL-2.0 §3 源码提供声明）。
 
 Third-party components bundled with OHSidian builds (notably the Electron-OH/CPF-Electron
-runtime, Chromium/Node/FFmpeg and the bundled pandoc WASM) are NOT covered by this license.
-See THIRD-PARTY-NOTICES.md for their provenance and license terms.
+runtime from CPF-Electron/Electron v40.0.1, Chromium/Node/FFmpeg and the bundled pandoc WASM)
+are NOT covered by this license. See THIRD-PARTY-NOTICES.md for their provenance and license
+terms and the `resources/resfile/licenses/` directory for the texts shipped in the HAP.
