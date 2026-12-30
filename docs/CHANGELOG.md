@@ -10,6 +10,28 @@
 
 ---
 
+### 2026-12-31 撤回未证实使用的屏幕捕获权限
+
+- **撤回声明**：从 `web_engine` 的 `requestPermissions` 移除
+  `CUSTOM_SCREEN_CAPTURE`，同时移除 base/zh_CN 的 `screen_capture` 文案和权限基线
+  条目。保留 `ScreenshotAdapter` 及绑定代码，只停止登记这项 OS 权限。
+- **核验依据**：该权限只存在于 `ScreenshotAdapter.StartCapture` 绑定和
+  `PermissionManagerAdapter('screenshot')` 映射中；Obsidian asar、OHSidian 主进程/
+  补丁及 ArkTS 调用方均未找到实际调用者，原生库也未见该精确绑定名的调用证据。
+  Obsidian 自带的 “Take a screenshot” 使用 `webContents.capturePage()` 截取自身窗口，
+  录音使用音频 `getUserMedia`，二者均不依赖 `CUSTOM_SCREEN_CAPTURE`。插件使用
+  `desktopCapturer` / `getDisplayMedia` 的路径仅属未证实的可能性。
+- **保留项**：其余五项权限和打印补丁不变；`scripts/permissions-baseline.json`
+  从 30 项请求收紧为 29 项。`verify-release.cjs` 增加负向断言，若未出现真实调用方
+  又登记 `CUSTOM_SCREEN_CAPTURE` 或 `screen_capture` 文案，发布门禁失败。
+- **证据状态**：`STATIC_CONFIRMED`（源码、Obsidian asar 与原生库引用检查）、
+  `UNIT_TESTED`（权限漂移门禁与发布断言）、`BUILD_VERIFIED`（release 无签名 HAP
+  `OHSidian-v2.5.0-ohsidian-icon-unsigned-five-permissions.hap`，146,268,668 B，
+  SHA-256 `226aec63a1720d043d7829f30522193b4a9308bea09f2b25e6efe2fe42648bee`，
+  `BUILD SUCCESSFUL`；开包 28 项请求、`CUSTOM_SCREEN_CAPTURE` 不存在、
+  `screen_capture` 不在资源索引、0 个签名条目；未安装）；无 `DEVICE_VERIFIED` /
+  `USER_ACCEPTED`。
+
 ### 2026-12-31 恢复六项能力权限声明、打印清理与权限基线门禁（未签名 HAP）
 
 - **退出事件链**：`web_engine` 声明 `PREPARE_APP_TERMINATE`（normal/system_grant），
@@ -28,7 +50,8 @@
   带 `reason: $string:screen_capture`（base/zh_CN 文案已补）与指向
   `EntryAbility`、`BrowserAbility`、`StatelessAbility`、`TaskManagerAbility`
   的 `usedScene`（`inuse`）；不使用模板残留的 `FormAbility`。声明本身不弹窗，
-  只在运行时由 `PermissionManagerAdapter('screenshot')` 申请。
+  只在运行时由 `PermissionManagerAdapter('screenshot')` 申请。**同日复核未找到
+  活跃调用方，已在后续条目撤回该权限及文案。**
 - **权限基线门禁**：新增 `scripts/check-permissions-drift.cjs` 与按模块的
   `scripts/permissions-baseline.json`，只读 `requestPermissions`，校验缺项、新增、
   重复与跨模块差异；`build-release` 与 `build-local-app` 均在门禁阶段运行。

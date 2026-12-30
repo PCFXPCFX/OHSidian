@@ -15,7 +15,6 @@
       "ohos.permission.ACCESS_CERT_MANAGER": "CertManagerAdapter client-certificate and mTLS flows",
       "ohos.permission.WINDOW_TOPMOST": "AppWindow.setAlwaysOnTop; normal, PC/2in1 permission with free-window-state API requirement",
       "ohos.permission.PRIVACY_WINDOW": "AppWindow / SubWindow / SystemFloatingWindow setContentProtection",
-      "ohos.permission.CUSTOM_SCREEN_CAPTURE": "ScreenshotAdapter capture; user_grant requested only at runtime",
       "ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY": "Save exports to the Download folder",
       "ohos.permission.READ_WRITE_DOCUMENTS_DIRECTORY": "Open vaults and manage trash/exports in Documents",
       "ohos.permission.READ_WRITE_DESKTOP_DIRECTORY": "Read/write Desktop files for vault or export workflows",

@@ -6,7 +6,8 @@
 
 ## 基线与范围
 
-- 分支 `main`，基线 `bfc3b46`，应用 `2.5.0 / 2050099`，渲染补丁 `rev 254`，
+- 分支 `main`，初始基线 `bfc3b46`；同日屏幕捕获复核基于 `7e126a8`。应用
+  `2.5.0 / 2050099`，渲染补丁 `rev 254`，
   Obsidian `1.16.2`，Electron-OH `40.0.1-release`（三只原生库与版本门禁一致）。
 - 已读 `docs/README.md`、`ENGINE-NOTES.md`、`RELEASE.md`、`AGENT-WORKFLOW.md`、
   `ELECTRON-UPGRADE-PLAYBOOK.md`，并核对本地 SDK 的
@@ -68,21 +69,30 @@
   “权限列表仅列 PC/2in1；接口要求自由窗口，否则可能 801，adapter 记录失败”表述。
 - 未验证置顶效果或其他形态的返回值。
 
-### G-6 `CUSTOM_SCREEN_CAPTURE`：属实，已补 user_grant 声明与资源
+### G-6 `CUSTOM_SCREEN_CAPTURE`：权限事实属实，触发面不成立；已撤回声明
 
-- `PermissionManagerAdapter.ets:58-60` 有 `'screenshot' -> CUSTOM_SCREEN_CAPTURE`
-  映射并走 `requestPermissionsFromUser`；`ScreenshotAdapter.ets:46` 调
-  `screenshot.capture()`；SDK 对 capture 标注该权限。权限为
-  `normal / user_grant / since 14`；声明本身不弹窗，运行时请求才可能弹。
-- 已补 `reason: $string:screen_capture`、base/zh_CN 文案，以及四个真实 ability 的
-  `usedScene`（`EntryAbility`、`BrowserAbility`、`StatelessAbility`、
-  `TaskManagerAbility`，`when: inuse`）。
-- 手册给出的门禁写法错误：当前清单的三个其他权限（LOCATION、APPROXIMATELY_LOCATION、
-  ACCESS_BLUETOOTH）仍含 `"FormAbility"`，若在整份 manifests 上断言
-  `!includes('"FormAbility"')`，门禁必然常红。本实现改为仅检查
-  `CUSTOM_SCREEN_CAPTURE` 自身条目、真实 ability 列表、`inuse` 与两份文案资源；
-  其余 `FormAbility` 按手册 §3 本版不动。仍属已知残留。
-- 未触发真实授权弹窗或验证授权后的截图结果。
+- 权限定义与底层适配确实存在：`PermissionManagerAdapter.ets:58-60` 有
+  `'screenshot' -> CUSTOM_SCREEN_CAPTURE` 映射并走 `requestPermissionsFromUser`；
+  `ScreenshotAdapter.ets:46` 调 `screenshot.capture()`；SDK 对 capture 标注该权限。
+  `PermissionDefinitions.json` 为 `normal / user_grant / since 14`。
+- **触发面复核（同日追加）**：首轮据 adapter/绑定存在判为“必加”，没有证明有调用方。
+  进一步检查未找到活跃调用：
+  - `ScreenshotAdapterBind.ets:39-47` 只注册 `ScreenshotAdapter.StartCapture`；
+    OHSidian 的 ArkTS、Electron 主进程、`scripts/patches/` 均无调用者。
+  - Obsidian 的 `app.js` / `main.js` 无 `desktopCapturer`、`getDisplayMedia`、
+    `chromeMediaSource` 或 `ScreenshotAdapter` 调用；`@electron/remote` 的声明只
+    表示“能暴露”，不是调用者。
+  - `libadapter.so` / `libelectron.so` 未找到 `ScreenshotAdapter.StartCapture`
+    这个精确绑定名。引擎含 Chromium desktopCapturer、OH_AVScreenCapture 与
+    `CUSTOM_SCREEN_CAPTURE` 字符串，但不足以证明 Obsidian 核心正在走此权限链。
+  - Obsidian 自带 “Take a screenshot”（`app.js` 的 dev:screenshot 等路径）使用
+    `webContents.capturePage()` 截自身窗口，不经过 `@ohos.screenshot.capture()`；
+    其 `getUserMedia` 只用于录音（`audio: true, video: false`）。
+- **最终处置**：首轮提交 `7e126a8` 曾补入 `CUSTOM_SCREEN_CAPTURE` 与
+  `screen_capture` 文案；同日复核后按最小权限撤回声明及两份文案，基线删除该条目，
+  `verify-release.cjs` 改为断言它与文案不得重新入清单。`ScreenshotAdapter` 和绑定
+  代码保留，不删除现有能力面；也没有取得真实授权弹窗或截图结果。插件未来若提出
+  明确桌面捕获需求，应连同真实调用链重新论证，不能沿用本次“必加”结论。
 
 ### G-7 `account_quick_login`：部分属实，本版不动，但“零消费”不成立
 
@@ -102,7 +112,10 @@
 
 1. **版本线**：手册要求进 `2.5.1`，但当前 `AppScope/app.json5` 为 `2.5.0/2050099`，
    仓库没有 2.5.1 版本节；本轮写入现有 2.5.0 节，不擅自 bump。
-2. **G-6 门禁**：不能对整个清单断言没有 `FormAbility`（见 G-6），已改为条目级断言。
+2. **G-6 门禁与权限本身**：手册对整份清单断言没有 `FormAbility` 会常红（另外三处
+   旧权限仍含该值）；更关键的是其“网页/插件 → PermissionManagerAdapter →
+   screenshot.capture”触发链没有实际调用证据。权限最终未登记，无 `screen_capture`
+   文案，发布门禁断言不得重新登记；三处旧 `FormAbility` 仍按手册 §3 本版不动。
 3. **权限漂移门禁**：手册示例用一个 Set 合并两个清单，且全文件正则 `"name"` 会吃进
    `definePermissions`（如 electron 的 `ALLOW_WRITABLE_CODE_MEMORY`）。两大缺陷：
    定义权限被当请求权限；共享权限（INTERNET）只在另一模块也曾出现时，单模块丢失被掩盖。
@@ -116,27 +129,30 @@
 
 ## 本轮验证
 
-- 权限门禁正向 `PERMISSION-DRIFT: OK (30 requests in 2 modules match ...)`；
+- 权限门禁正向 `PERMISSION-DRIFT: OK (29 requests in 2 modules match ...)`；
   在 `.dsh-tmp` 副本中分别删除 PRINT、新增 TEST_EXTRA、重复 INTERNET、从 electron
-  删除 VIBRATE（INTERNET 仍同时在两模块），四种均退出 1 并准确报错；恢复后退出 0。
+  删除 VIBRATE（INTERNET 仍同时在两模块）、把已撤回的 `CUSTOM_SCREEN_CAPTURE`
+  加回，五种均退出 1 并准确报错；基线副本退出 0。
 - `verify-release.cjs` 通过（仍只有既有的 Issue #2 / S-04 两项声明分支缺口 WARN）；
   `check-docs` 146 links / 0 broken；`check-version-drift` 42 checks OK；
-  `verify-workflows` 通过；其余 `verify-*` 门禁在最终提交前实跑。
+  `verify-workflows`、`verify-native-libs`、`verify-safety`、`verify-window-machine`、
+  `verify-window-shape-machine`、`verify-mode-file`、`verify-asar` 全部通过。
 - 未签名 release 构建（DEVECO SDK、`product=default`、`buildMode=release`、
-  `assembleHap --no-daemon`）：`BUILD SUCCESSFUL in 32 s 537 ms`，49 tasks，
+  `assembleHap --no-daemon`）：`BUILD SUCCESSFUL in 37 s 374 ms`，49 tasks，
   `WARN: No signingConfig found for product default`。本地签名 `build-profile.json5`
   构建前备份、构建后按 SHA-256 校验恢复。
-- 产物 `dist/OHSidian-v2.5.0-ohsidian-icon-unsigned-permission-parity.hap`：
-  146,269,050 B，SHA-256
-  `9af2f5f432b8f504a5d8e3ef5c7d5dd20e1b1e6ea464ae0c1f6f2512ef4a4eff`。
-  ZIP 共 76 条目、0 个签名类似条目；打包后的 `module.json` 含 29 项请求，六项均在；
-  `CUSTOM_SCREEN_CAPTURE` 的 reason/usedScene 正确；未出现 normal
+- 最终产物 `dist/OHSidian-v2.5.0-ohsidian-icon-unsigned-five-permissions.hap`：
+  146,268,668 B，SHA-256
+  `226aec63a1720d043d7829f30522193b4a9308bea09f2b25e6efe2fe42648bee`。
+  ZIP 共 76 条目、0 个签名类似条目；打包后的 `module.json` 含 28 项请求，五项新增
+  权限均在，`CUSTOM_SCREEN_CAPTURE` 不在；resources.index 不含 `screen_capture`；
+  未出现 normal
   `KEEP_BACKGROUND_RUNNING`、`backgroundModes` 或 `taskKeeping`。未安装。
 
 ## 未做与后续真机矩阵
 
 - G-1 系统 X / Dock 退出 / 关机与 close 拦截；G-2 防截屏；G-3 打印对话框、取消/失败、
-  连续打印 fd；G-4 授权/证书流；G-5 置顶与 801；G-6 首次授权弹窗/拒绝/允许后截图。
+  连续打印 fd；G-4 授权/证书流；G-5 置顶与 801。G-6 未登记，不列入本轮权限真机矩阵。
 - 所有新增权限的 `bm dump`/实际 granted 状态；v2.3.0 所谓“用户曾经拥有”只能证明
   当时有清单与实现，不能证明该设备 Profile 实际授予。
 - G-7 的登录模块清退，及历史遗留的三处 `FormAbility`、后台 taskKeeping 运行时。

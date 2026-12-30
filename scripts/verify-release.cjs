@@ -176,8 +176,6 @@ try {
     process.exit(1);
   }
   const enginePermissionNames = new Set(enginePermissionEntries.map((entry) => entry.name));
-  const screenCaptureEntry = enginePermissionEntries.find((entry) =>
-    entry.name === 'ohos.permission.CUSTOM_SCREEN_CAPTURE');
   const auditChecks = {
     // W-02: mode-file writers merge into a FRESH read (the renderer's
     // patchModeFile pattern) instead of writing a stale whole-file snapshot.
@@ -483,9 +481,9 @@ try {
         .includes("'ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM'") &&
       readSrc('scripts/ci/prepare-local-install.js')
         .includes('for (const permission of RESTRICTED_PERMISSIONS)'),
-    // 2026-12-31 v40-rebase permission parity round 2 (G-1..G-6): capabilities
+    // 2026-12-31 v40-rebase permission parity round 2 (G-1..G-5): capabilities
     // whose adapter/bind code is live but whose requestPermissions entries
-    // were dropped by the upstream template. All six are availableLevel normal.
+    // were dropped by the upstream template. All five are availableLevel normal.
     'v40 parity permission PREPARE_APP_TERMINATE restored (system close -> engine close event)':
       enginePermissionNames.has('ohos.permission.PREPARE_APP_TERMINATE'),
     'v40 parity permission PRINT restored':
@@ -496,17 +494,16 @@ try {
       enginePermissionNames.has('ohos.permission.WINDOW_TOPMOST'),
     'v40 parity permission PRIVACY_WINDOW restored (normal since API 11)':
       enginePermissionNames.has('ohos.permission.PRIVACY_WINDOW'),
-    'v40 parity permission CUSTOM_SCREEN_CAPTURE restored with real usedScene abilities':
-      !!screenCaptureEntry &&
-      /"reason"\s*:\s*"\$string:screen_capture"/.test(screenCaptureEntry.source) &&
-      ['EntryAbility', 'BrowserAbility', 'StatelessAbility', 'TaskManagerAbility']
-        .every((ability) => screenCaptureEntry.source.includes('"' + ability + '"')) &&
-      !screenCaptureEntry.source.includes('"FormAbility"') &&
-      /"when"\s*:\s*"inuse"/.test(screenCaptureEntry.source) &&
-      /"name"\s*:\s*"screen_capture"/.test(
-        readSrc('web_engine/src/main/resources/base/element/string.json')) &&
-      /"name"\s*:\s*"screen_capture"/.test(
-        readSrc('web_engine/src/main/resources/zh_CN/element/string.json')),
+    // G-6: only the adapter/binding exists. No active caller was found in the
+    // Obsidian bundle, OHSidian main process, patches or native bindings, and
+    // Obsidian's own "Take a screenshot" uses webContents.capturePage. Least
+    // privilege: do not declare an OS screen-capture permission without a user.
+    'unused CUSTOM_SCREEN_CAPTURE stays out of the manifest and reasons':
+      !enginePermissionNames.has('ohos.permission.CUSTOM_SCREEN_CAPTURE') &&
+      !readSrc('web_engine/src/main/resources/base/element/string.json')
+        .includes('"name": "screen_capture"') &&
+      !readSrc('web_engine/src/main/resources/zh_CN/element/string.json')
+        .includes('"name": "screen_capture"'),
     'PRINT parity closePrintFiles closes and clears per-job file descriptors':
       printAdapterSrc.includes('private printFiles: fs.File [] = [];') &&
       printAdapterSrc.includes('private closePrintFiles(): void') &&
