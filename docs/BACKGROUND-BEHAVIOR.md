@@ -4,8 +4,11 @@
 > Obsidian 1.16.2；渲染补丁 rev 254；Electron-OH v40.0.1；Chromium 144.0.7559.76；
 > Node 24.11.1；DevEco SDK 26.0.0.105。
 >
-> **结论先行：本轮只落地 L1（引擎对齐）。平板后台常驻的 L2（长时任务 taskKeeping）**
-> **需要受限 ACL，当前未获批，因此本轮没有实现，不能宣称“后台留存已修复”。**
+> **结论先行：L1（引擎对齐）已落地。平板后台常驻的 L2（长时任务 taskKeeping）**
+> **需要受限 ACL，当前未获批、运行时也未实现，不能宣称“后台留存已修复”。**
+> 2026-12-30 追加：仅为安装试验，在 HAP 清单声明了受限 ACL 请求
+> `KEEP_BACKGROUND_RUNNING_SYSTEM`；本地安装 APP 流水线剥离该请求。**清单声明不是
+> 权限授予，也不等于 taskKeeping 已接线。**
 
 ## 1. 结论
 
@@ -30,7 +33,9 @@
    `phone` 与后台留存是同一字段的两面。
 5. L2 的官方路径是长时任务 `TASK_KEEPING`。普通平板（非 PC/2in1）从 API 21
    起需要受限 ACL `ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM`；没有 ACL
-   时调用只会得到 `9800005`。因此本轮没有声明该受限权限，也没有加入
+   时调用只会得到 `9800005`。2026-12-30 的后续改动把该权限**请求**写入 HAP
+   清单，供未签名 HAP 安装试验；HAP 流水线保留，本地安装 APP 流水线在一次性
+   清单中移除。仍没有加入 `KEEP_BACKGROUND_RUNNING` normal 权限、
    `backgroundModes: ["taskKeeping"]` 或 `startBackgroundRunning` 调用。
 
 ## 2. 对报告《后台留存退化——根因核实与官方修复方案》的核实
@@ -112,7 +117,7 @@ warn 日志，不吞异常后的返回值，不把失败当成功。
 - **不修改渲染层/asar**：渲染补丁 rev 仍为 254，本轮没有运行 `--repatch`，也没有
   新增 renderer 补丁。
 
-## 4. L2 长时任务（taskKeeping）：未实现，等 ACL
+## 4. L2 长时任务（taskKeeping）：运行时未实现，HAP 声明 ACL 请求
 
 报告给出的官方方向成立，但当前仓库没有 AGC ACL 授权，也没有可写入签名 Profile
 的受限权限批准，故本轮不交付“半成品 taskKeeping”。原因与前置条件：
@@ -122,8 +127,8 @@ warn 日志，不吞异常后的返回值，不把失败当成功。
    `"backgroundModes": ["taskKeeping"]`（只给 EntryAbility 会在别的窗口最后退后台
    时校验失败）。
 2. 平板还必须持有受限 ACL `ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM`，
-   需 AGC 申请、承诺书与签名 Profile 授权；PC/2in1 免 ACL。没有 ACL 就把受限
-   权限写进 manifest 只会让平板调用得到 `9800005`，不属于可发布状态。
+   需 AGC 申请、承诺书与签名 Profile 授权；PC/2in1 免 ACL。没有 ACL 时运行时
+   调用只会得到 `9800005`，不属于可发布状态。
 3. 运行时状态机必须基于“**最后一个前台窗口离开**”才 `startBackgroundRunning`，
    “**任一窗口回到前台**”就 `stopBackgroundRunning`；还要处理 start 尚未 resolve
    就回到前台的竞态（resolve 后立即 stop）、进程重建后的残留任务、以及
@@ -136,6 +141,24 @@ warn 日志，不吞异常后的返回值，不把失败当成功。
 平板上按 §5 真机矩阵验证 → 取得 `DEVICE_VERIFIED` 才可写“已修复”。报告提到的
 用户侧“启动管理 → 允许后台活动”与“电脑模式”只能作为说明，本轮没有真机确认。
 
+### 4.1 当前 ACL 试验边界（2026-12-30 追加）
+
+- 按用户要求，[web_engine/src/main/module.json5](../web_engine/src/main/module.json5)
+  的 `requestPermissions` 增加 `ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM`，
+  随 HAP 构建分发，用于验证 unsigned HAP 的安装/授权表现。
+- 本地安装 APP 的 Developer ID Profile 不含该 ACL，故
+  [prepare-local-install.js](../scripts/ci/prepare-local-install.js) 在一次性 APP
+  工作区中移除它（与 `SYSTEM_FLOAT_WINDOW` 一并），APP 包不声明。
+- **ACL 授予是签名 Profile 的属性，不是 manifest 文本。** unsigned HAP 没有签名，
+  清单声明只是向系统请求；安装是否成功、权限是否授予，必须由用户真机尝试后才知道。
+  不得写成“ACL 已获批/已授予”，也不得据此写“taskKeeping 可用”。
+- 当前仍未声明 normal `KEEP_BACKGROUND_RUNNING`、未添加
+  `backgroundModes: ["taskKeeping"]`、未调用 `startBackgroundRunning`；只做装包试验。
+  若安装被拒或权限未授予，仍需走 AGC ACL 申请。
+- 若 CI 配置了 `SIGNING_*`，同一默认 HAP 清单也会带该请求，但其签名 Profile 若没有
+  该 ACL 同样不满足授权条件；ACL 获批前不要将 signed HAP 作为可安装产物，试验只用
+  unsigned HAP。
+
 ## 5. 仍需真机验证（未执行）
 
 | 用例 | 预期 | 当前状态 |
@@ -147,6 +170,7 @@ warn 日志，不吞异常后的返回值，不把失败当成功。
 | 引擎 `prevent-app-suspension` 请求后 hilog 无 201，`holdRunningLock` 成功 | L1 权限回补有效 | **未做** |
 | 退后台/退出窗口后亮屏标志清除；旧 ability 销毁后不再泄漏集合项 | 电池护栏有效 | **未做** |
 | L2 常驻 30 分钟、纯闲置 30 分钟、锁屏 30 分钟、通知消失与任务取消 | ACL 获批并实现后验证 | **本轮未实现，不可测** |
+| 安装带 `KEEP_BACKGROUND_RUNNING_SYSTEM` 请求的 unsigned HAP | 安装是否成功、权限是否授予；失败的精确错误 | **未做**（产物已构建，待用户尝试） |
 
 ## 6. 门禁与证据状态
 
@@ -161,6 +185,8 @@ warn 日志，不吞异常后的返回值，不把失败当成功。
   已修复”或“已常驻”。
 
 ### 6.1 本地 HAP 构建
+
+**L1（引擎对齐，2026-12-30 前段）**
 
 - 命令（`DEVECO_SDK_HOME=D:\program\DevEco Studio\sdk`）：
   `node "D:\program\DevEco Studio\tools\hvigor\bin\hvigorw.js" --mode module -p product=default -p module=electron@default -p buildMode=debug assembleHap --no-daemon`。
@@ -177,6 +203,31 @@ warn 日志，不吞异常后的返回值，不把失败当成功。
   源码改动无关的大量类型错误。此环境修复不在提交内。
 - 该产物只证明 debug 构建链通过（`BUILD_VERIFIED`），不证明权限在设备上已被
   授予、锁创建成功、或后台留存恢复；这些仍属 §5 的未执行真机用例。
+
+**ACL 安装试验（2026-12-30 追加，unsigned release HAP）**
+
+- 先用 `node scripts/ci/gen-build-profile.js`（清空 `SIGNING_JSON` / `LOCAL_INSTALL`）
+  从 example 生成无签名配置，再以同一条 hvigor 命令、`-p buildMode=release`
+  执行 `assembleHap`。
+- 结果：`BUILD SUCCESSFUL in 45 s 774 ms`，42 executed / 7 up-to-date，49 tasks；
+  hvigor 输出 `WARN: No signingConfig found for product default`，表明产物未签名。
+- 产物：`electron/build/default/outputs/default/electron-default-unsigned.hap`，
+  146,267,687 B，SHA-256
+  `29b5e2177ac0b32c900a5eab27fd8b749da7eb005a64d6144197e514afe06ca6`；
+  另复制到 gitignore 的 `dist/OHSidian-v2.5.0-ohsidian-icon-unsigned-acl.hap`
+  供手动安装试验。**未安装**，也没有真机结果。
+- 开包核对 `module.json`：含 `ohos.permission.RUNNING_LOCK` 与
+  `ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM`；不含 normal
+  `ohos.permission.KEEP_BACKGROUND_RUNNING`、`taskKeeping` / `backgroundModes`。
+  HAP zip 中没有 `META-INF`/签名条目；build 后已恢复本地带 debug 签名的
+  `build-profile.json5`（gitignore，未入库）。
+- APP 排除验证：把 `scripts/ci/prepare-local-install.js` 与三份 module 清单复制到
+  `.dsh-tmp` 的一次性副本执行，退出码 0；`web_engine` 同时移除
+  `SYSTEM_FLOAT_WINDOW` 与 `KEEP_BACKGROUND_RUNNING_SYSTEM`，三份 deviceTypes 都
+  变为 `["2in1"]`。**未构建 APP**；该验证只证明 APP 流水线的一次性清单处理不请求
+  两个 ACL，不证明 signed APP 真机安装/运行。
+- 边界：清单里的权限名只是请求，是否授予取决于签名 Profile/系统校验；unsigned
+  HAP 安装与授权结果未知，不能把本次 `BUILD_VERIFIED` 当作 `DEVICE_VERIFIED`。
 
 ## 7. 参考
 

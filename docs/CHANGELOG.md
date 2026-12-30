@@ -10,6 +10,26 @@
 
 ---
 
+### 2026-12-30 未签名 HAP 携带平板 taskKeeping ACL 请求（安装试验）
+
+- **HAP 清单**：`web_engine` 的 `requestPermissions` 增加受限 ACL 请求
+  `ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM`，随 HAP 构建分发，用于验证
+  unsigned HAP 的安装/授权表现。
+- **APP 排除**：`scripts/ci/prepare-local-install.js` 在一次性 APP 工作区同时移除
+  `SYSTEM_FLOAT_WINDOW` 与该 ACL；本地安装 APP 的 Developer ID Profile 不含此能力，
+  APP 包不声明该请求。
+- **仍未实现**：未声明 normal `KEEP_BACKGROUND_RUNNING`、未添加
+  `backgroundModes: ["taskKeeping"]` / `startBackgroundRunning`，taskKeeping 运行时
+  未实现。**清单声明不等于 ACL 获批或已授予**；安装结果待真机尝试。若配置
+  `SIGNING_*`，signed HAP 也会继承该请求，ACL 获批前试验只用 unsigned HAP。
+- **门禁**：`verify-release.cjs` 增加“ACL 请求留在 HAP、APP 清单预处理移除”断言；
+  在 `.dsh-tmp` 的一次性 APP 副本中执行 `prepare-local-install.js`，两份受限权限均被
+  移除。
+- **证据状态**：`STATIC_CONFIRMED`、`UNIT_TESTED`、`BUILD_VERIFIED`（unsigned release
+  HAP 146,267,687 B，SHA-256 `29b5e217…e06ca6`，`BUILD SUCCESSFUL`；开包见
+  `KEEP_BACKGROUND_RUNNING_SYSTEM` 且无签名条目；未安装）；无 `DEVICE_VERIFIED` /
+  `USER_ACCEPTED`。
+
 ### 2026-12-30 后台运行锁与前后台护栏对齐
 
 - **权限回补**：`web_engine` 恢复 `ohos.permission.RUNNING_LOCK`（normal/system_grant）。

@@ -14,7 +14,8 @@
 #   - it uploads a workflow artifact; build-release.yml consumes that artifact
 #     and creates/edits the GitHub Release
 #   - its disposable 2in1 module manifests also drop the restricted
-#     SYSTEM_FLOAT_WINDOW ACL permission; the HAP release keeps it
+#     SYSTEM_FLOAT_WINDOW and KEEP_BACKGROUND_RUNNING_SYSTEM ACL requests;
+#     the HAP release keeps them (the APP signing profile carries neither)
 #
 # Manual runs upload only the workflow artifact; tag releases are invoked by
 # build-release.yml so the HAP and signed APP land in the same Release.
@@ -340,7 +341,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      - name: Prepare 2in1-only manifests and drop SYSTEM_FLOAT_WINDOW
+      - name: Prepare 2in1-only manifests and drop restricted ACL requests
         run: node scripts/ci/prepare-local-install.js
 
       - name: Build signed local-install HAPs and package installer APP variants

@@ -5,10 +5,12 @@
  * patches the module manifests inside its own disposable workspace and never
  * commits the result.
  *
- * It also drops the restricted ohos.permission.SYSTEM_FLOAT_WINDOW from the
- * disposable manifests, because the local-install APP must not request an ACL
- * that is only approved for multi-person video calls / screen sharing. The
- * HAP release workflow is untouched and still declares the permission.
+ * It also drops restricted ACL requests from the disposable manifests because
+ * the local-install APP's Developer ID profile does not carry them:
+ *   - SYSTEM_FLOAT_WINDOW is only approved for video calls / screen sharing;
+ *   - KEEP_BACKGROUND_RUNNING_SYSTEM is the tablet taskKeeping ACL that the
+ *     unsigned HAP release declares for install testing.
+ * The HAP release workflow is untouched and still declares both permissions.
  */
 import fs from 'node:fs';
 
@@ -18,7 +20,10 @@ const modules = [
   'account_quick_login/src/main/module.json5',
 ];
 
-const RESTRICTED_PERMISSION = 'ohos.permission.SYSTEM_FLOAT_WINDOW';
+const RESTRICTED_PERMISSIONS = [
+  'ohos.permission.SYSTEM_FLOAT_WINDOW',
+  'ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM',
+];
 
 function removePermission(text, file, name) {
   const needle = '"' + name + '"';
@@ -55,11 +60,13 @@ for (const file of modules) {
   if (patched.indexOf('"tablet"') >= 0 && /"deviceTypes"\s*:\s*\[[^\]]*"tablet"/.test(patched)) {
     throw new Error('deviceTypes still contains tablet in ' + file);
   }
-  const withoutPermission = removePermission(patched, file, RESTRICTED_PERMISSION);
-  if (withoutPermission !== patched) {
-    console.log('local-install: ' + file + ' removed ' + RESTRICTED_PERMISSION);
+  for (const permission of RESTRICTED_PERMISSIONS) {
+    const withoutPermission = removePermission(patched, file, permission);
+    if (withoutPermission !== patched) {
+      console.log('local-install: ' + file + ' removed ' + permission);
+    }
+    patched = withoutPermission;
   }
-  patched = withoutPermission;
   fs.writeFileSync(file, patched);
   console.log('local-install: ' + file + ' deviceTypes -> ["2in1"]');
 }
