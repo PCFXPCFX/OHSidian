@@ -107,16 +107,25 @@ export class RunningLockAdapter extends BaseAdapter {
     }
   }
 
-  // OHSidian (main 2.3.0 parity): the engine can hold "keep screen on" / an app
-  // suspension lock; those must not outlive app visibility. Recorded here so a
-  // backgrounded window releases them, and foreground re-applies the ones the
-  // renderer asked for.
+  // OHSidian (main 2.3.0 parity, keyed by window identity): the engine can hold
+  // "keep screen on" / an app suspension lock; those must not outlive app
+  // visibility. Recorded here so the LAST backgrounded window releases them,
+  // and the first foreground window re-applies the ones the renderer asked for.
   private ohsidianWantsDisplayOn: boolean = false;
   private ohsidianWantsAppAwake: boolean = false;
-  private ohsidianAppForeground: boolean = true;
+  // The WebAbility instances that are currently foreground. The old boolean
+  // released on the first window to background; a bare counter over-counts a
+  // repeated onForeground and leaks when an ability dies without onBackground.
+  // A set keyed by the ability instance makes both cases idempotent and still
+  // separates an old and a new instance that briefly reuse one abilityId.
+  private ohsidianForegroundWindows: Set<Object> = new Set<Object>();
 
-  notifyAppForeground(): void {
-    this.ohsidianAppForeground = true;
+  notifyAppForeground(window: Object): void {
+    const wasEmpty: boolean = this.ohsidianForegroundWindows.size === 0;
+    this.ohsidianForegroundWindows.add(window);
+    if (!wasEmpty) {
+      return;
+    }
     if (this.ohsidianWantsDisplayOn) {
       this.keepScreenOn(true);
     }
@@ -125,8 +134,22 @@ export class RunningLockAdapter extends BaseAdapter {
     }
   }
 
-  notifyAppBackground(): void {
-    this.ohsidianAppForeground = false;
+  notifyAppBackground(window: Object): void {
+    this.ohsidianForegroundWindows.delete(window);
+    if (this.ohsidianForegroundWindows.size > 0) {
+      return;
+    }
+    this.ohsidianReleaseAppLocks();
+  }
+
+  // WebAbility.onDestroy calls this: an ability destroyed while foreground may
+  // not receive onBackground, so without it its entry would keep the set
+  // non-empty forever and the battery guard would stop releasing the flags.
+  notifyAppWindowDestroyed(window: Object): void {
+    this.notifyAppBackground(window);
+  }
+
+  private ohsidianReleaseAppLocks(): void {
     try {
       this.keepScreenOn(false);
     } catch (displayException) {

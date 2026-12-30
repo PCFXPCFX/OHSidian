@@ -47,6 +47,7 @@
 | [WINDOW-STATE-MACHINE-v2](WINDOW-STATE-MACHINE-v2.md) | 窗口总状态机设计规格 v2.0（布局模式×边框样式×状态栏、决策表、回归矩阵） |
 | [ENGINE-NOTES](ENGINE-NOTES.md) | 引擎基座事实、已知缺陷、与 main 的机制对照 |
 | [PLATFORM-ADAPTATION](PLATFORM-ADAPTATION.md) | 平台能力差异与弱沙箱、插件加载结论 |
+| [BACKGROUND-BEHAVIOR](BACKGROUND-BEHAVIOR.md) | 后台留存与运行锁：报告核实、L1 引擎对齐、L2 taskKeeping 的 ACL 前置条件 |
 | [PHONE-EXPERIMENT](PHONE-EXPERIMENT.md) | 2026-12-28 手机适配实验结论、阻断证据与回撤记录 |
 | [DRAG-DROP-INBOUND](DRAG-DROP-INBOUND.md) | 拖入、分享、碰一碰的入站管线 |
 | [IME-BRIDGE](IME-BRIDGE.md) | 输入法桥接 |

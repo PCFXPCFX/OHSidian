@@ -163,6 +163,7 @@ try {
   const abilitySrc = readSrc('web_engine/src/main/ets/ability/WebAbility.ets');
   const stageSrc = readSrc('web_engine/src/main/ets/application/WebAbilityStage.ets');
   const indexSrc = readSrc('electron/src/main/ets/pages/Index.ets');
+  const runningLockSrc = readSrc('web_engine/src/main/ets/adapter/RunningLockAdapter.ets');
   const auditChecks = {
     // W-02: mode-file writers merge into a FRESH read (the renderer's
     // patchModeFile pattern) instead of writing a stale whole-file snapshot.
@@ -435,6 +436,29 @@ try {
       readSrc('web_engine/src/main/module.json5').includes('reason_documents'),
     'default font stack includes HMOS Color Emoji':
       readSrc('scripts/patches/touch-mode.js').includes('"HMOS Color Emoji"'),
+    // 2026-12-30 background guard parity (v40 rebase dropped both halves):
+    // the upstream adapter calls runningLock.create(), so the normal
+    // RUNNING_LOCK permission is required again, and the standard UIAbility
+    // lifecycle hooks must reach the adapter or the battery guard is dead.
+    'BG parity RUNNING_LOCK permission restored':
+      /"name"\s*:\s*"ohos\.permission\.RUNNING_LOCK"/.test(
+        readSrc('web_engine/src/main/module.json5')),
+    'BG parity lifecycle hooks forward the ability instance':
+      abilitySrc.includes('onForeground(): void {') &&
+      abilitySrc.includes('notifyAppForeground(this)') &&
+      abilitySrc.includes('onBackground(): void {') &&
+      abilitySrc.includes('notifyAppBackground(this)') &&
+      abilitySrc.includes('onDestroy(): void {') &&
+      abilitySrc.includes('notifyAppWindowDestroyed(this)'),
+    'BG parity adapter keeps per-window identity and releases only when none are foreground':
+      runningLockSrc.includes('private ohsidianForegroundWindows: Set<Object> = new Set<Object>();') &&
+      runningLockSrc.includes('notifyAppForeground(window: Object): void') &&
+      runningLockSrc.includes('notifyAppBackground(window: Object): void') &&
+      runningLockSrc.includes('const wasEmpty: boolean = this.ohsidianForegroundWindows.size === 0;') &&
+      runningLockSrc.includes('this.ohsidianForegroundWindows.delete(window);') &&
+      runningLockSrc.includes('if (this.ohsidianForegroundWindows.size > 0) {') &&
+      runningLockSrc.includes('private ohsidianReleaseAppLocks(): void') &&
+      !runningLockSrc.includes('ohsidianAppForeground'),
   };
   const auditFail = Object.entries(auditChecks).filter(([, v]) => !v).map(([k]) => k);
   if (auditFail.length) {

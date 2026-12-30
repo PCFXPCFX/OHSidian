@@ -1066,6 +1066,41 @@ export class WebAbility extends WebBaseAbility {
     GlobalThisHelper.delActiveBrowserId(this.xcomponentId);
   }
 
+  // OHSidian (main 2.3.0 parity): these standard UIAbility lifecycle names are
+  // not prefixed with `ohsidian`, so the upgrade playbook's grep cannot see
+  // them. Every window ability (Entry/Browser/Stateless/TaskManager) extends
+  // WebAbility and forwards here. The ability instance itself is the identity
+  // of one foreground window; RunningLockAdapter keeps the engine's
+  // keep-screen-on / app-awake requests across the background and releases
+  // them only when the last foreground window leaves.
+  onForeground(): void {
+    try {
+      Inject.getOrCreate(RunningLockAdapter).notifyAppForeground(this);
+    } catch (e) {
+      LogUtil.warn(TAG, 'onForeground runningLock notify failed: ' + e);
+    }
+  }
+
+  onBackground(): void {
+    try {
+      Inject.getOrCreate(RunningLockAdapter).notifyAppBackground(this);
+    } catch (e) {
+      LogUtil.warn(TAG, 'onBackground runningLock notify failed: ' + e);
+    }
+  }
+
+  onDestroy(): void {
+    try {
+      // A foreground ability can be destroyed without receiving onBackground
+      // (for example when its window is closed). Drop its entry so a stale one
+      // cannot block the battery guard for the surviving windows.
+      Inject.getOrCreate(RunningLockAdapter).notifyAppWindowDestroyed(this);
+    } catch (e) {
+      LogUtil.warn(TAG, 'onDestroy runningLock notify failed: ' + e);
+    }
+    super.onDestroy();
+  }
+
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     let incomingKeys: string = '';
     try {

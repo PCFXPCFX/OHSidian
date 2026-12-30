@@ -150,6 +150,8 @@ main 使用旧引擎，rebase 分支使用 v40。两者不是同一套接口，�
 | `ShiftWindowMouse/TouchEvent` | 已实现 |
 | `SetContentProtection` / `SetAlwaysOnTop` | 已实现，需要 ACL 权限，当前降级 |
 | `setWindowLimits`（三个适配器） | 已实现，输入按 DIP 处理并换算为像素 |
+| RunningLock / `powerSaveBlocker` | 2026-12-30 回补 `RUNNING_LOCK` 权限并回接 `onForeground`/`onBackground`；按 ability 实例去重，最后一个前台窗退后台才释放。平台上限与真机状态见 [BACKGROUND-BEHAVIOR](BACKGROUND-BEHAVIOR.md) |
+| `HideKeeperAbility`（`WebBaseAbility.hideWindow()` 哨兵） | **未接线**：v40 上游新增的 PC hide 机制，当前无调用者；引擎 hide 走 `AppWindowAdapter.hideWindow(id)` → `hideAbility()` / `minimize()`。与平板后台留存无关，本轮不改 |
 
 ### 4.1 冷启动的外部实例窗口不应用 BrowserWindow 几何
 

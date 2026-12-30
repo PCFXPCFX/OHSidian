@@ -188,14 +188,14 @@ git show rebase/electron-oh40:web_engine/src/main/ets/adapter/TrashAdapter.ets >
 
 | 文件 | 我们的改动 | 定位关键词 |
 | --- | --- | --- |
-| `ability/WebAbility.ets` | 模式文件发布（`systemMode`/`windowDecor`/`insets`/`windows`/`keyboard`/`fontScale`/`documentsDir`/`pandocDir`/`sandbox`/字体三件套）、窗口模式应用与轮询、`obsidian://` 深链队列、系统分享入站、前后台钩子 | 所有定制以 `ohsidian` 前缀方法存在，升级时 `git grep -n ohsidian` 可一次看全 |
+| `ability/WebAbility.ets` | 模式文件发布（`systemMode`/`windowDecor`/`insets`/`windows`/`keyboard`/`fontScale`/`documentsDir`/`pandocDir`/`sandbox`/字体三件套）、窗口模式应用与轮询、`obsidian://` 深链队列、系统分享入站、前后台钩子 | 自定义方法以 `ohsidian` 前缀为主；**`onForeground`/`onBackground`/`onDestroy` 是标准 UIAbility 方法名，`git grep -n ohsidian` 看不到**，升级时必须按固定清单逐项核对（2026-12-30 已回接） |
 | `ability/WebBaseAbility.ets` | `getContentPath()` 指向 `pages/Index` | `OHSidian legacy page` |
 | `adapter/AppWindowAdapter.ets` | `setUseNativeFrame` 的 frameStyle 抑制（仅全屏） | `OHSidian` |
 | `jsbindings/JsBindingMethod.ets` | 注册 Trash/Screenshot/PasteBoard/PopupWindow | `Bind();` |
 | `common/AdapterModule.ets` | 注册 `TrashAdapter` | `bind(TrashAdapter)` |
 | `utils/CmdArgsHelper.ets` | 追加 `EngineFlags` | `EngineFlags.getFlags` |
 | `adapter/DragDropAdapter.ets` | `ingestExternalContent`（分享入站的合成拖放）+ `ctxAdapter` 注入 | `ohsidianDrawableCenter` |
-| `adapter/RunningLockAdapter.ets` | 前后台通知（常亮/保活随可见性释放） | `notifyAppForeground` |
+| `adapter/RunningLockAdapter.ets` | 前后台通知（按 ability 实例去重，最后一个前台窗退后台才释放常亮/保活，`onDestroy` 清理） | `notifyAppForeground` |
 | `adapter/ContextAdapter.ets` | `getActiveWindow()` | 入站内容目标窗口 |
 | `interface/CommonInterface.ts` | `WindowType`/`WindowPreferences`/`NewWindowParam` 扩展字段 | `OHSidian parity` |
 
@@ -411,7 +411,7 @@ node scripts/check-docs.cjs        # 文档链接门禁
 - 启动发布：Documents 目录、pandoc 目录、沙箱字段、系统字体（282 字族 + 沙箱拷贝 +
   指纹跳过 + 重试）、样式字体、主题字体、`fontScale`、键盘高度、`obsidian://` 深链队列；
 - 入站：系统分享/打开方式（Share Kit + 启发式回退 + 合成拖放）；
-- 运行锁：前台/后台随可见性释放与恢复；
+- 运行锁：前台/后台随可见性释放与恢复（2026-12-30 回接 `WebAbility` 生命周期钩子；v40 迁移时这里曾漏接，见 [BACKGROUND-BEHAVIOR](BACKGROUND-BEHAVIOR.md)）；
 - 渲染层：asar 补丁与 main 完全一致（rev233，含 readMode 缓存修复），含视频覆盖层引擎感知开关。
 
 **已知遗留（下次或之后处理）**

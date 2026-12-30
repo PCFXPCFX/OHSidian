@@ -10,6 +10,34 @@
 
 ---
 
+### 2026-12-30 后台运行锁与前后台护栏对齐
+
+- **权限回补**：`web_engine` 恢复 `ohos.permission.RUNNING_LOCK`（normal/system_grant）。
+  v40 上游 `RunningLockAdapter.holdRunningLock()` 的 `runningLock.create(..., BACKGROUND_USER_IDLE)`
+  不再因缺权限必然失败；`sdkApiVersion < 23` 的门保持不变。
+- **生命周期钩子回接**：`WebAbility` 恢复 `onForeground`/`onBackground` 覆盖并新增
+  `onDestroy` 清理，四个用户可见 ability 的现有转发因此生效。v40 迁移时
+  `notifyAppForeground/Background` 只有定义、没有调用者；v2.3.0 的原始钩子只做
+  亮屏保护，不是后台留存机制。
+- **多窗护栏**：adapter 由全局布尔改为按 ability 实例去重的集合；仅最后一个前台窗口
+  退后台才 `keepScreenOn(false)` 并释放 `prevent-app-suspension` 锁，窗口销毁时清理
+  旧实例。避免分屏下首个退后台窗口误释放其他窗口的请求，也避免重复
+  `onForeground` / 漏 `onBackground` 造成计数泄漏。
+- **未做与边界**：不撤 `phone`（分屏入口），不接 `HideKeeperAbility`；平板常驻的
+  taskKeeping 长时任务需要 `KEEP_BACKGROUND_RUNNING_SYSTEM` ACL，当前未获批，本轮
+  未声明受限权限、未加 `backgroundModes` / `startBackgroundRunning`。**后台留存本身
+  仍未修复**；需 ACL 后再实现并按真机矩阵验证。报告中的三版 A/B 与 v2.4.0 回归
+  归因未执行，仍待真机。
+- **文档**：新增 [BACKGROUND-BEHAVIOR](BACKGROUND-BEHAVIOR.md)（报告逐条核实、L1 实现、
+  L2 前置条件与真机矩阵）；修正 [ELECTRON-UPGRADE-PLAYBOOK](ELECTRON-UPGRADE-PLAYBOOK.md)
+  “`git grep ohsidian` 可看全”的不实说法并登记生命周期固定清单；[ENGINE-NOTES](ENGINE-NOTES.md)
+  登记 RunningLock 回接与 HideKeeper 未接线。
+- **门禁**：`verify-release.cjs` 增加 3 条后台护栏源码断言；`check-docs`、
+  `check-version-drift` 等通过。
+- **证据状态**：`STATIC_CONFIRMED`、`UNIT_TESTED`、`BUILD_VERIFIED`（本地 debug HAP
+  148,305,812 B，SHA-256 `8e13eb5c…daf224`，`BUILD SUCCESSFUL`，未安装）；无
+  `DEVICE_VERIFIED` / `USER_ACCEPTED`。
+
 ### 2026-12-28 分屏/悬浮避让时效与过渡期零值（rev 254）
 
 - **避让事件补全**：`avoidAreaChange` 不再丢弃 `NAVIGATION_INDICATOR`（手势条）与
