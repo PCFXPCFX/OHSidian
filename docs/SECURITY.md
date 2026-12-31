@@ -1,5 +1,8 @@
 # 安全说明
 
+> 定位：本文是面向维护者与用户的安全现状说明，记录当前实现的安全属性、已知取舍和
+> 待验证边界；不是隐私政策、漏洞奖励承诺或运行时安全机制。发现安全问题按第 5 节反馈。
+>
 > 本文只写**当前实现真实的安全属性**。任何"加密""安全存储"的说法，若本节未列出，
 > 都视为文档错误。实现改动时同步本节（`check-version-drift` 不检查本文措辞，靠评审）。
 > 相关：2026-12-13 源码审计 OHS-006（明文 SecretStorage）、OHS-002/OHS-001/OHS-005
@@ -53,8 +56,11 @@
 
 - 应用不声明明文流量；所有下载（Obsidian 内核、字体、插件）走 HTTPS，内核 asar 另有
   固定发行证书的 RSA-SHA256 校验（见 [RELEASE](RELEASE.md)）。
-- 引擎依赖的系统权限见 `electron/src/main/module.json5`；需要签名 ACL 的能力
-  （截图防护、置顶）当前降级为可选项，见 [PLATFORM-ADAPTATION](PLATFORM-ADAPTATION.md)。
+- 当前权限以 [permissions-baseline.json](../scripts/permissions-baseline.json) 与各模块
+  `module.json5` 为准。`WINDOW_TOPMOST` 已按 normal/system_grant 声明，供 PC/2in1
+  自由窗的置顶；`PRIVACY_WINDOW`（防截屏）因无核心调用方已撤回，不再声明；
+  `PRINT`、`ACCESS_CERT_MANAGER`、`CUSTOM_SCREEN_CAPTURE` 同样撤回。权限变更由
+  `node scripts/check-permissions-drift.cjs` 对照基线校验。
 - 设备探针（`scripts/patches/ohsidian-probe.js`）仅维护者本地存在，发布门禁
   `verify-release` 禁止其进入仓库与发布包。
 

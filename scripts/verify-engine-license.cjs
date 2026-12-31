@@ -91,6 +91,9 @@ try {
     projectLicense.includes('CPF-Electron/Electron') && projectLicense.includes('MIT') &&
     !projectLicense.includes('under the same BSD 3-Clause statement') &&
     !projectLicense.includes('同样\n以 BSD 3-Clause'));
+  check('OHSidian LICENSE is plain text (no Markdown headings, links, emphasis or code spans)',
+    !projectLicense.includes('**') && !projectLicense.includes('`') &&
+    !/\]\([^)]*\)/.test(projectLicense) && !/^#{1,6}\s/m.test(projectLicense));
 
   const engineNotice = read(NOTICE_REL);
   check('packaged engine notice names organization, repo, tag and commit',

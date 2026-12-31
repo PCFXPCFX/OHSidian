@@ -9,6 +9,28 @@
 
 ---
 
+### 2026-12-31 LICENSE 纯文本化与 SECURITY 现状校正
+
+- **根 LICENSE 去除 Markdown 语法**：删除 `LICENSE` 中的粗体、反引号行内代码和
+  Markdown 链接，改为纯文本；保留 BSD 3-Clause 正文、版权行、范围说明、第三方许可
+  归属与 GPL 源码提供声明。随包 `resources/resfile/licenses/OHSidian-LICENSE.txt`
+  同步（SHA-256 `224144a533acfc35630a5d3fef2020435945b684e77f30c6fc070f75e2af6969`）；
+  `verify-engine-license.cjs` 新增"根 LICENSE 必须是纯文本、无 Markdown 标题/链接/
+  强调/代码跨度"断言（25 checks）。
+- **SECURITY 定位与权限现状**：`docs/SECURITY.md` 开头明确它是面向维护者与用户的
+  **安全现状说明**（记录真实安全属性、已知取舍与待验证边界），不是隐私政策、
+  Windows/GitHub SECURITY 策略或漏洞奖励承诺；第 4 节改为当前权限事实：
+  `WINDOW_TOPMOST` 按 normal/system_grant 声明保留，`PRIVACY_WINDOW`（防截屏）等因
+  无核心调用方已撤回。
+- **证据状态**：`STATIC_CONFIRMED` + `UNIT_TESTED`（14 项门禁，其中
+  `verify-engine-license` 25 checks、`check-docs` 115 links）+ `BUILD_VERIFIED`
+  （release 无签名 HAP `OHSidian-v2.5.1-licensefix-20261231-unsigned.hap`，
+  146,265,267 B，SHA-256
+  `adc08afe51bcf42509236b1c17b27b8fef027edc982623f07b55f2b46fddef56`；
+  `BUILD SUCCESSFUL in 21 s 365 ms`；开包 `module.json` 为 `2.5.1 / 2050199`，
+  包内 `OHSidian-LICENSE.txt` 与根 `LICENSE` 哈希一致、Markdown 语法命中 0、0 个
+  `.sig`）。未安装真机，无 `DEVICE_VERIFIED` / `USER_ACCEPTED`。
+
 ### 2026-12-31 审计修正：2.5.1 版本线、外接屏主屏门与 ACL 安装试验告知
 
 - **版本线（审计 F-1）**：`AppScope/app.json5` 升到 `2.5.1 / 2050199`；`CHANGELOG` 新开
