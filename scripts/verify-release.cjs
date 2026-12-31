@@ -392,13 +392,15 @@ try {
       abilitySrc.includes('if (status === window.WindowStatusType.MAXIMIZE && inWindowForm)') &&
       abilitySrc.includes('if (this.ohsidianHasLiveWindowPlacement(placementStatus))') &&
       abilitySrc.includes('this.ohsidianInFreeWindowMode(winObj))'),
-    'Issue #3 touch floating/split publishes real avoid-area insets without split top blank':
+    'Issue #3 touch floating/split publishes real avoid-area insets':
       abilitySrc.includes('const touchWindowed: boolean = touchLayout && publishedWindowPlacement;') &&
       abilitySrc.includes('if (fullscreenLike || touchWindowed) {') &&
       abilitySrc.includes('if (fullscreenLike && this.ohsidianBarsHidden) {') &&
-      abilitySrc.includes('const skipSplitTop: boolean = touchWindowed && !fullscreenLike &&') &&
-      abilitySrc.includes('publishedStatus === window.WindowStatusType.SPLIT_SCREEN;') &&
-      abilitySrc.includes('if (!skipSplitTop) {'),
+      abilitySrc.includes('private ohsidianTopBarPx(win: window.Window, prop: window.WindowProperties): number'),
+    'rev255 split top and floating top both publish the real safe area; device calibration is gone':
+      !abilitySrc.includes('skipSplitTop') &&
+      !abilitySrc.includes('SPLIT\'s calibrated top=0') &&
+      abilitySrc.includes('topInset = this.ohsidianTopBarPx(frameWindow, prop) / density;'),
     'rev254 P1 avoidAreaChange accepts SYSTEM/NAV/CUTOUT; status-bar side effects stay SYSTEM-only':
       abilitySrc.includes('const avoidType: window.AvoidAreaType = data.type;') &&
       abilitySrc.includes('avoidType !== window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR') &&
@@ -421,8 +423,12 @@ try {
       abilitySrc.includes('snapshot !== \'\' &&') &&
       abilitySrc.includes('snapshot === this.ohsidianWindowedSettlePrev &&') &&
       abilitySrc.includes('(this.ohsidianPublishedInsetsTop > 0 || this.ohsidianPublishedInsetsBottom > 0)'),
-    'rev254 P4 stale-zero guard stays in the windowed branch, preserves SPLIT top=0 and clears on placement change':
-      abilitySrc.includes('if (touchWindowed && !fullscreenLike) {') &&
+    'rev254 P4 stale-zero guard stays armed on transient fullscreen-like windowed frames':
+      abilitySrc.includes('if (touchWindowed) {') &&
+      !abilitySrc.includes('if (touchWindowed && !fullscreenLike) {') &&
+      abilitySrc.includes('topInset = this.ohsidianWindowedGoodInsetTop;') &&
+      abilitySrc.includes('bottomInset = this.ohsidianWindowedGoodInsetBottom;') &&
+      abilitySrc.includes('if (!(fullscreenLike && this.ohsidianBarsHidden)) {') &&
       abilitySrc.includes('topInset === 0 && this.ohsidianWindowedGoodInsetTop > 0') &&
       abilitySrc.includes('bottomInset === 0 && this.ohsidianWindowedGoodInsetBottom > 0') &&
       abilitySrc.includes('stale-zero guard kept insets top=') &&
@@ -431,9 +437,28 @@ try {
       (abilitySrc.match(/this\.ohsidianCancelWindowedSettle\(\);/g) || []).length >= 2 &&
       (abilitySrc.match(/this\.ohsidianResetWindowedSettleState\(\);/g) || []).length >= 2,
     'rev254 P5 bottom inset max includes TYPE_CUTOUT':
-      abilitySrc.includes('let cutoutPx: number = 0;') &&
-      abilitySrc.includes('win.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT).bottomRect.height') &&
-      abilitySrc.includes('Math.max(systemPx, indicatorPx, cutoutPx)'),
+      abilitySrc.includes('const cutoutRect: window.Rect =') &&
+      abilitySrc.includes('win.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT).bottomRect') &&
+      abilitySrc.includes('barPx = Math.max(barPx, this.ohsidianBottomRectPx(cutoutRect, viewportTop, viewportBottom));') &&
+      abilitySrc.includes('private ohsidianBottomRectPx(rect: window.Rect, viewportTop: number,'),
+    'rev255 avoid insets use Rect position and existing drawable carve on both edges':
+      abilitySrc.includes('const rectBottom: number = rect.top + rect.height;') &&
+      abilitySrc.includes('return Math.max(0, Math.min(rectBottom, viewportBottom) - viewportTop);') &&
+      abilitySrc.includes('if (sawAvoidRect) {') &&
+      abilitySrc.includes('Math.min(viewportBottom - rect.top, viewportBottom - viewportTop)'),
+    'rev255 bottom good-value cache survives FLOATING <-> SPLIT but top is re-learned':
+      abilitySrc.includes('const enteredOrLeftFamily: boolean = previous === -1 || placement === -1;') &&
+      abilitySrc.includes('if (enteredOrLeftFamily) {') &&
+      abilitySrc.includes('this.ohsidianWindowedGoodInsetBottom = 0;') &&
+      abilitySrc.includes('this.ohsidianWindowedGoodInsetTop = 0;'),
+    'rev255 touch FLOATING viewport is clamped to the display intersection only':
+      abilitySrc.includes('private ohsidianClampFloatingViewport(bound: WindowBound, status: number): void') &&
+      abilitySrc.includes('status !== window.WindowStatusType.FLOATING || this.ohsidianInWindowForm(status)') &&
+      abilitySrc.includes('const right: number = Math.min(disp.width, bound.left + bound.width);') &&
+      abilitySrc.includes('const bottom: number = Math.min(disp.height, bound.top + bound.height);') &&
+      abilitySrc.includes('bound.width = right - left;') &&
+      abilitySrc.includes('bound.height = bottom - top;') &&
+      abilitySrc.includes('this.ohsidianClampFloatingViewport(bound, clampStatus);'),
     'Issue #3 clamp allows ordinary-tablet FLOATING/SPLIT into the clamp':
       abilitySrc.includes('if (!this.ohsidianInWindowForm(status) && !this.ohsidianHasLiveWindowPlacement(status)) {') &&
       abilitySrc.includes('if (inWindowForm || liveWindowPlacement) {'),

@@ -1,14 +1,39 @@
 # 版本记录
 
 > 本文件只记录对外发布与用户可感知的变化，每条一行。
-> 逐轮实现细节与真机取证见 [archive/CHANGES](archive/README.md)。
 > 版本号以 `AppScope/app.json5` 为准，渲染补丁版本以 `OHSIDIAN_PATCH_REV` 为准。
 
 ## 2.5.0（正式版，待发布）
 
-`versionCode 2050099` · Obsidian 1.16.2 · 渲染补丁 `rev 254` · 内核 `ink rev 64` · pandoc rev 214
+`versionCode 2050099` · Obsidian 1.16.2 · 渲染补丁 `rev 255` · 内核 `ink rev 64` · pandoc rev 214
 
 ---
+
+### 2026-12-31 分屏/悬浮避让：真实安全区、底部缓存与浮窗视口钳制（rev 255）
+
+- **分屏顶部不再设备校准**：删除 `skipSplitTop`，触摸 FLOATING 与 SPLIT 都发布真实顶部
+  安全区。旧机型的拖拽点式横条上方可能重新出现系统色带；这是安全区语义的外观代价，
+  不再用单机常量隐藏系统条。
+- **上下避让按 Rect 位置计算**：`TYPE_SYSTEM` / `NAVIGATION_INDICATOR` / `CUTOUT` 的
+  避让矩形只计算真正进入 `drawableRect` 视口的部分，顶部同时扣除已有 drawable 偏移，
+  底部按视口底边到避让矩形上沿计算；窗口外或已被视口挖除的部分不再重复计为 padding。
+- **拖动过渡不再写坏底部值**：底部有效值在 FLOATING↔SPLIT 互切时保留，进入/离开窗口族
+  和舞台销毁时清空；顶部随摆放切换重学。陈旧零守卫覆盖过渡期的 fullscreen-like 帧，
+  但系统栏主动隐藏时不回填顶部。
+- **浮窗视口钳制（H-A 候选）**：触摸 FLOATING 推送前把校准后的 bound 与主屏可见范围求交，
+  防止 WMS 过渡缩放使布局高度超出实际表面；SPLIT、桌面/自由窗、2in1 不启用。
+- **诊断字段**：视口探针新增 `insetBottom` 与 `.view-content` 的 `vcBottom`，便于真机
+  对照 CSS 底部避让与视口高度。渲染补丁 rev 254 → 255。
+- **文档精简**：移除 `docs/archive/` 的历史审计与逐轮长日志、已关闭的手机实验报告、
+  重复的平板演示文档与 10MB 演示 GIF，以及未引用的架构图变体；文档索引只保留当前
+  行为、设计、发布与模块规范。个人未跟踪的 `docs/BUG-BACKLOG.md` 未改动。
+- **证据状态**：`STATIC_CONFIRMED` + `UNIT_TESTED`（窗口决策、release/asar 源码断言）+
+  `BUILD_VERIFIED`（release 无签名 HAP
+  `OHSidian-v2.5.0-ohsidian-icon-unsigned-core-permissions.hap`，146,261,755 B，
+  SHA-256 `a2c6baac14525c3e3607a1ff34ffa9f3d51949e935efcde322d9993576bcb9b5`；
+  `BUILD SUCCESSFUL in 34 s 741 ms`，包内 `obsidian.asar` 与重锚后的工作树逐字节一致，
+  4 个许可条目、0 个签名条目）；本机无 hdc，顶部可见柄、实际视口与 `bottom=0`
+  过渡帧尚未真机取证，未取得 `DEVICE_VERIFIED` / `USER_ACCEPTED`。
 
 ### 2026-12-31 更正 CPF-Electron/Electron v40.0.1 入库许可与署名
 
@@ -212,8 +237,7 @@
   不再等下一次最多 200ms 的轮询。250ms 视口上报去抖与全局轮询节奏保持不变。
 - **门禁**：`verify-window-machine.cjs` 71 checks（含 resize 双缓存失效断言）；
   `verify-release.cjs` 增加 P1/P2/P4/P5 源码断言；`verify-asar` 同步 rev254 与
-  resize 断言；`check-version-drift` 四处一致。逐条核验见
-  [避让审计](archive/AUDIT-ISSUE3-AVOIDANCE-2026-12-28.md)。
+  resize 断言；`check-version-drift` 四处一致。
 - **证据状态**：`STATIC_CONFIRMED`、`UNIT_TESTED`、`BUILD_VERIFIED`（本地 release HAP
   146,327,818 B，sha256 `8e885bb1…143de`，`BUILD SUCCESSFUL`）；真机过渡期顶部/底部、
   快速切换、退出后幽灵 padding 与手势条显隐回归待执行，未取得 `DEVICE_VERIFIED`。
@@ -228,8 +252,7 @@
 - **支持边界与文档纠正**：手机不在支持范围，`deviceTypes.phone` 只用于普通平板的系统
   多窗口入口；同时修正“手机装不上”、SPLIT 顶部 inset 仍待修等过期表述。
 - **证据状态**：`STATIC_CONFIRMED` + `UNIT_TESTED`（源码门禁与文档门禁）；本轮未上真机，
-  不新增 `DEVICE_VERIFIED` 或 `USER_ACCEPTED`。逐条核验见
-  [发版前审计核验](archive/AUDIT-PRERELEASE-2026-12-28.md)。
+  不新增 `DEVICE_VERIFIED` 或 `USER_ACCEPTED`。
 
 ### 2026-12-27 普通平板分屏/悬浮保持触摸呈现
 
@@ -242,8 +265,7 @@
   TOUCH_FULL 并整屏自愈。PC、2in1、自由多窗规则不变。
 - **验证**：状态机门禁 25 checks、窗口决策 69 checks、release/文档/版本/安全等门禁
   通过；真机普通模式验证浮窗 `systemMode=touch windowDecor=none`、最大化回触摸全屏、
-  分屏 `Mode=105 width=1391` 仍为触摸排版、退出分屏回触摸全屏。详见
-  [多窗内触摸呈现审计](archive/AUDIT-ISSUE3-TOUCH-IN-MULTIWINDOW-2026-12-27.md)。
+  分屏 `Mode=105 width=1391` 仍为触摸排版、退出分屏回触摸全屏。
 - **安全区续修（DEVICE_VERIFIED）**：触摸呈现的 FLOATING/SPLIT 现在也读取
   `getWindowAvoidArea()` 并发布真实上/下 inset，不再因 `windowRect` 不整屏而发布 0。
   真机实测浮窗 `insetsTop=38.67`；分屏底部稳定后 `insetsBottom=28`。分屏顶部随后证伪为
@@ -299,8 +321,7 @@
   `BUILD_VERIFIED`（本地 release HAP 146,316,443 B，sha256
   `e8f0bd4640b96b48a3270e68652950e13f6dc0a9935e898b0230f7abf1f8bce3`；包内
   `obsidian.asar` 与工作树逐字节一致，versionName/versionCode 为 2.4.0/2040099）；
-  `DEVICE_VERIFIED` 待真机按
-  [内核升级审计](archive/AUDIT-KERNEL-1.16.2-2026-12-27.md) 的回归清单执行。
+  `DEVICE_VERIFIED` 待真机按内核升级回归清单执行。
 
 ### 2026-12-26 平板窗口模式切换越界
 
@@ -894,4 +915,4 @@
 - 性能：PDF 墨迹层按需分配、单页像素上限、pdf.js 真 worker；具体数据见
   [PERFORMANCE](PERFORMANCE.md)。
 
-更早的逐轮记录从 [CHANGES-2026-09](archive/CHANGES-2026-09.md) 开始。
+历史逐轮记录可从 git 提交历史追溯。

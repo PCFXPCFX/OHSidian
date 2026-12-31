@@ -47,9 +47,9 @@ FULL_SCREEN 驱逐事件立即调用 `ohsidianForceFullscreenWindow`；若驱逐
 不会启动桌面布局、系统标题栏或桌面侧栏。FLOATING/SPLIT 使用分屏/浮窗的实际
 `drawableRect` 作触摸视口（本机与 `windowRect` 等大），`layoutFullscreen=false`，几何走
 钳制而不是强制整屏。顶部系统条由 `getWindowAvoidArea(...).topRect` 单独报告，不能靠
-`drawableRect` 扣除。触摸 FLOATING 发布真实顶部/底部 inset；触摸 SPLIT 发布真实底部
-inset，顶部按 BKY-W10 的实测留 0（分屏标签栏已自行避开系统拖动点，再叠加 72px 会产生
-空白带）。SPLIT 顶部为 0 是当前设备的校准结果，换机或系统版本变化须复测。
+`drawableRect` 扣除。rev255 起触摸 FLOATING/SPLIT 都发布真实顶部与底部安全区；
+BKY-W10 类拖拽点式横条设备在分屏 tab 行上方可能出现一条系统色带，这是安全区语义的
+外观代价，不再按单机常量隐藏。
 从 `FREE_FLOAT`/`SPLIT` 最大化，以及收到 `FULL_SCREEN`，都落回 `TOUCH_FULL` 并恢复
 整屏交互；PC 模式、2in1、自由多窗的桌面呈现规则不变。
 
@@ -258,8 +258,9 @@ drawableRect 等于 windowRect，与启动时的第 4 步状态一致。
    官方窗口模式文档把 `MAXIMIZE` 定义为自由窗口态下的全屏形态；设备是否在分屏 pane
    内上报该值尚未实测。本轮没有加入“3 秒内见过 SPLIT”的时间短忆守卫，因为它同样会
    把真实的退出分屏/全屏误判为窗口态，且没有可靠的失效来源。
-6. SPLIT 顶部 inset 为 0 是 BKY-W10（2026-12-28 真机）的实测校准值，不是跨设备常量；换机或
-   系统更新后须复测顶部标签与系统拖动点的几何。
+6. 分屏/悬浮顶部遵循系统安全区；安全区可能大于肉眼可见的拖动装饰，尤其在拖拽点式
+   横条设备上会形成同色色带。若实际仍以半个窗口的几何覆盖 tab 行，属于未确认的设备
+   差异，须用第 12 节的视口/避让探针复测，不能再用设备校准表覆盖。
 7. `ohsidianPinTabletTabFocus()` 在平板触摸布局的 `blur` 与轮询中持续补回
    `body.is-focused`，包括切到其他应用的单窗失焦场景；标签仍保持聚焦亮态，这是为了
    避免分屏失焦时文字近黑不可见的视觉取舍。
@@ -307,7 +308,7 @@ reload 次数，还可能把本可合并的一次 reload 拖成两次。原门�
 历史：rev244 只改了重发布（1s），ArkTS 空闲轮询仍退到 5s（设备 WMS 日志实测约 5s 一次），
 最坏约 6s；旧值原为 5s 重发布 ⇒ 最长约 10s（空闲）/6s（活跃）。
 
-## 12. 多窗避让时序（rev254）
+## 12. 多窗避让时序（rev254 起，rev255 更新）
 
 触摸呈现的 FLOATING/SPLIT 仍把真实窗口矩形作为视口；系统条压住的是 Chromium 表面，
 所以在 ArkUI 的 `layoutFullscreen=false` 之外，网页内容继续由 ArkTS 发布的
@@ -350,20 +351,21 @@ reload 次数，还可能把本可合并的一次 reload 拖成两次。原门�
 
 ### 12.3 陈旧零值保护（P4）
 
-`ohsidianPublishSystemMode` 只在 `touchWindowed && !fullscreenLike` 的真实小窗分支
-保留本次摆放会话的上一组有效 insets（CSS px，只在内存中）：
+`ohsidianPublishSystemMode` 在 `touchWindowed` 成立时执行零值保护，包括窗口状态仍是
+FLOATING/SPLIT、但几何短暂 `fullscreenLike` 的拖动过渡帧。有效 insets 以 CSS px
+保存在内存中：
 
 - 本次读到 0、缓存大于 0 ⇒ 使用缓存值，并记录
   `[OHSidian] stale-zero guard kept insets ...`；本次读到非 0 ⇒ 立即更新缓存。
-- `SPLIT_SCREEN` 的 `skipSplitTop` 分支始终发布顶部 0，不读取也不回填顶部缓存。
-  这是 BKY-W10 的 rev253 校准结果；官方布局文档的顶部控制条 32vp 只说明顶部条在
-  FLOATING/整屏布局中通常存在，不是跨设备常量，也不覆盖 SPLIT 的本机校准。
-- 进入、离开、在 FLOATING 与 SPLIT 之间切换都会清空缓存；舞台创建/销毁也清空。
-  离开到触摸全屏、PC、自由多窗或 2in1 后不会留下幽灵 padding。
+- **底部缓存跨 FLOATING↔SPLIT 保留**，因为两种摆放共享同一条底部手势区；
+  **顶部缓存每次摆放切换都清空**并重新学习，两种形态的顶部条高度不同。
+- 进入或离开窗口族时清空顶部和底部缓存；舞台创建/销毁也清空。离开到触摸全屏、PC、
+  自由多窗或 2in1 后不会留下幽灵 padding。
+- 系统栏主动隐藏（`fullscreenLike && ohsidianBarsHidden`）时顶部 0 是期望值，
+  守卫不回填顶部；底部仍按窗口态处理。
 
-缓存不落盘，不跨 `WebAbility` 实例；FLOATING/SPLIT 快速切换时由新一轮阶梯重新读真值。
-稳态真值为 0 时能否进入保护只取决于**同一会话是否曾有正值**，不把 0 当作“属性未更新”
-的永久豁免。
+缓存不落盘，不跨 `WebAbility` 实例。稳态真值为 0 时能否进入保护只取决于同一窗口族
+会话是否曾有正值；进入/离开窗口族会清除缓存，退出后不会永久豁免。
 
 ### 12.4 渲染层即时应用（P3）
 
@@ -372,10 +374,39 @@ touch-mode 的 `resize` 处理器先清 `lastModeRaw` 与 `modeCacheValid`（调
 200ms 轮询。只清原始 key 不够，因为 `readMode()` 会返回旧的已解析 `modeCfgCache`。
 视口上报仍按原 250ms 去抖，200ms/隐藏态 1s 的全局轮询节奏不变。
 
-### 12.5 证据边界
+### 12.5 真实边缘与避让矩形（rev255）
 
-本节实现状态为 `STATIC_CONFIRMED` + `UNIT_TESTED`（窗口决策门禁
-`verify-window-machine.cjs`、释出门禁与文档/版本门禁）+ `BUILD_VERIFIED`（本地 release
-HAP 146,327,818 B，sha256 `8e885bb1…143de`）；真机时序矩阵与逐条核验见
-[分屏/悬浮避让审计](archive/AUDIT-ISSUE3-AVOIDANCE-2026-12-28.md)。在 BKY-W10 上
-完成过渡期录像、hilog 与底部手势区检查前，不标记 `DEVICE_VERIFIED`，也不写“已修复”。
+`getWindowAvoidArea` 返回的是**窗口坐标系**的矩形，不是单一高度值。旧实现只取
+`topRect.height`、`bottomRect.height`，会把窗口外或已被 `drawableRect` 挖除的条重复计入。
+rev255 的 `ohsidianTopBarPx` / `ohsidianBottomBarPx` 改为：
+
+- 顶部：只取 `topRect` 与可绘制视口相交部分的底边到视口上沿（等价于
+  `min(topRect.top + height, viewportBottom) - viewportTop`，负数钳 0），不再重复扣
+  `drawableRect.top`。
+- 底部：`TYPE_SYSTEM`、`NAVIGATION_INDICATOR`、`CUTOUT` 分别计算视口底边到各自
+  `bottomRect.top` 的距离并取最大，已被 `drawableRect` 底部挖除的部分不会重复计入。
+- 三类底部矩形都未上报时保留 `windowRect.height - drawableRect.top - drawableRect.height`
+  差值的回退。矩形存在但完全在视口外时结果为 0，不启用这个回退。
+- 旧版 `skipSplitTop` 设备校准已删除，顶部值只由真实边缘/矩形位置决定。
+
+### 12.6 浮窗视口钳制（rev255，H-A 候选）
+
+`ohsidianPushWindowSize` 在校准倍率应用后，若当前摆放是触摸 `FLOATING`（非 PC/2in1/
+自由多窗），将 bound 与 `display.getDefaultDisplaySync()` 的主屏可见矩形求交：越出
+左/上边界的 origin 收回 0，越出右/下边界的尺寸缩短。仅收缩，不放大；交集为空或
+display 读取失败时保留原 bound 并记日志。`SPLIT_SCREEN`、桌面/自由窗与 2in1 不启用。
+
+这是手册中的 H-A 分支候选：用于 WMS 过渡缩放时 `windowRect` 超出屏幕导致布局低于可见
+表面。是否确实是用户设备的实际超界量，仍需 P2 真机数据；在拿到前不把它写成唯一根因。
+
+### 12.7 证据边界与复测
+
+rev255 的实现状态只到 `STATIC_CONFIRMED` + `UNIT_TESTED`（窗口决策、release/asar
+源码断言、文档/版本门禁）+ `BUILD_VERIFIED`（最终 HAP 见 [CHANGELOG](CHANGELOG.md) 的
+最新 rev255 记录）。本机无连接设备：P1 的可见柄/避让差值、P2 的
+`innerHeight*dpr` 与可见窗高、P3 拖动期间是否出现持续 `top>0,bottom=0` 均待真机。
+
+rev255 的视口探针额外上传 `insetBottom` 与 `.view-content` 的 computed `vcBottom`，
+配合既有 `innerWidth/innerHeight/dpr/padTop/hdrY/insetTop`、hilog 的
+`viewport pushed` 与模式文件即可执行手册 §4 的 P2/部分 P1。完成矩阵前不标记
+`DEVICE_VERIFIED`，不写“已修复”。

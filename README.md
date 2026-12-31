@@ -88,7 +88,6 @@ hvigorw assembleHap --mode module -p product=default
 - [发布流程、签名与校验][release]
 - [技术架构][architecture]
 - [开发环境搭建][dev-env]
-- [平板功能演示][tablet-demo]
 - [版本记录][changelog]
 
 ## 许可
@@ -115,7 +114,6 @@ MIT OR Apache-2.0；许可证全文、精确源码地址与 GPL-2.0 源码提供
 </p>
 
 [upstream]: https://github.com/HanversionOvO/OHSidian
-[tablet-demo]: docs/tablet-demo.md
 [architecture]: docs/ARCHITECTURE.md
 [features]: docs/FEATURES.md
 [stylus]: docs/STYLUS.md

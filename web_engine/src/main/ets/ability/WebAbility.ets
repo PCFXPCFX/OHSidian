@@ -258,9 +258,10 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianWindowedSettleEpoch: number = 0;
   private ohsidianWindowedSettleTries: number = 0;
   private ohsidianWindowedSettlePrev: string = '';
-  // One-placement-session good insets (CSS px) for the stale-zero guard. They
-  // are cleared on every placement change and on stage teardown, so a hidden
-  // system bar can never keep a ghost padding forever across placements.
+  // Good insets (CSS px) for the stale-zero guard. The bottom cache survives
+  // FLOATING <-> SPLIT because both forms share the same gesture strip; the
+  // top cache is always cleared on a placement change because the two forms
+  // have different top bars. Stage teardown clears both.
   private ohsidianWindowedGoodInsetTop: number = 0;
   private ohsidianWindowedGoodInsetBottom: number = 0;
   // Last published insets (CSS px), valid only for the regime the ladder is
@@ -1994,43 +1995,86 @@ export class WebAbility extends WebBaseAbility {
   //                        content avoids the status bar and the pill.
   // Re-asserted on every apply AND by the poll: the WMS re-enables its bars on
   // its own mode transitions, so a latch alone leaves them visible.
-  // Top status-bar stripe in px, measured in the window frame.
-  private ohsidianTopBarPx(win: window.Window): number {
+  // Top status-bar stripe in px. AvoidArea rectangles are window-relative
+  // (HarmonyOS window docs); the old code took only Rect.height and treated an
+  // off-window rectangle as if it covered the viewport top. Compute the part
+  // that actually reaches into the drawable viewport instead. The result is
+  // ready to divide by density; drawableRect.top is already accounted for.
+  private ohsidianTopBarPx(win: window.Window, prop: window.WindowProperties): number {
     try {
-      return win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM).topRect.height;
+      const rect: window.Rect = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM).topRect;
+      const viewportTop: number = prop.drawableRect.top;
+      const viewportHeight: number = prop.drawableRect.height;
+      if (!(rect.width > 0) || !(rect.height > 0) || !(viewportHeight > 0)) {
+        return 0;
+      }
+      const viewportBottom: number = viewportTop + viewportHeight;
+      const rectBottom: number = rect.top + rect.height;
+      if (rectBottom <= viewportTop || rect.top >= viewportBottom) {
+        return 0;
+      }
+      return Math.max(0, Math.min(rectBottom, viewportBottom) - viewportTop);
     } catch (topException) {
       return 0;
     }
   }
 
   // Bottom stripe in px: the gesture indicator has its own avoid area type on
-  // HarmonyOS (the three-button bar reports through TYPE_SYSTEM). Audit S1.
+  // HarmonyOS (the three-button bar reports through TYPE_SYSTEM). AvoidArea
+  // rectangles are window-relative, so only the portion that reaches into the
+  // viewport counts. This mirrors the top calculation and subtracts a bottom
+  // carve already present in drawableRect instead of adding it twice.
   private ohsidianBottomBarPx(win: window.Window, prop: window.WindowProperties): number {
-    let systemPx: number = 0;
-    let indicatorPx: number = 0;
-    let cutoutPx: number = 0;
+    const viewportTop: number = prop.drawableRect.top;
+    const viewportHeight: number = prop.drawableRect.height;
+    if (!(viewportHeight > 0)) {
+      return 0;
+    }
+    const viewportBottom: number = viewportTop + viewportHeight;
+    let barPx: number = 0;
+    let sawAvoidRect: boolean = false;
     try {
-      systemPx = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM).bottomRect.height;
+      const systemRect: window.Rect =
+        win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM).bottomRect;
+      if (systemRect.width > 0 && systemRect.height > 0) {
+        sawAvoidRect = true;
+        barPx = Math.max(barPx, this.ohsidianBottomRectPx(systemRect, viewportTop, viewportBottom));
+      }
     } catch (systemException) {
-      systemPx = 0;
     }
     try {
-      const indicator = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR);
-      indicatorPx = indicator.bottomRect.height;
+      const indicatorRect: window.Rect =
+        win.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR).bottomRect;
+      if (indicatorRect.width > 0 && indicatorRect.height > 0) {
+        sawAvoidRect = true;
+        barPx = Math.max(barPx, this.ohsidianBottomRectPx(indicatorRect, viewportTop, viewportBottom));
+      }
     } catch (indicatorException) {
-      indicatorPx = 0;
     }
     try {
-      cutoutPx = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT).bottomRect.height;
+      const cutoutRect: window.Rect =
+        win.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT).bottomRect;
+      if (cutoutRect.width > 0 && cutoutRect.height > 0) {
+        sawAvoidRect = true;
+        barPx = Math.max(barPx, this.ohsidianBottomRectPx(cutoutRect, viewportTop, viewportBottom));
+      }
     } catch (cutoutException) {
-      cutoutPx = 0;
     }
-    const barPx: number = Math.max(systemPx, indicatorPx, cutoutPx);
-    if (barPx > 0) {
+    if (sawAvoidRect) {
       return barPx;
     }
     // Fallback: the drawable/window difference also reports the reserved strip.
     return Math.max(0, prop.windowRect.height - prop.drawableRect.top - prop.drawableRect.height);
+  }
+
+  private ohsidianBottomRectPx(rect: window.Rect, viewportTop: number,
+    viewportBottom: number): number {
+    const rectBottom: number = rect.top + rect.height;
+    if (!(rect.width > 0) || !(rect.height > 0) ||
+      rect.top >= viewportBottom || rectBottom <= viewportTop) {
+      return 0;
+    }
+    return Math.max(0, Math.min(viewportBottom - rect.top, viewportBottom - viewportTop));
   }
 
   private ohsidianStatusBarContentColor(): string {
@@ -3279,6 +3323,13 @@ export class WebAbility extends WebBaseAbility {
       if (!formInFlux && Math.abs(this.ohsidianViewportScaleH - 1) > 0.001) {
         bound.height = Math.round(bound.height * this.ohsidianViewportScaleH);
       }
+      // rev255 H-A: a touch FLOATING window can report a rect larger than (or
+      // partly outside) the display while WMS animates/rescales it. Pushing
+      // that rect lays out below the visible surface, where CSS padding cannot
+      // recover it. Clamp only the floating touch viewport to the display
+      // intersection; desktop/freeform windows and SPLIT keep their old rules.
+      const clampStatus: number = status >= 0 ? status : this.ohsidianWindowStatusType(frameWindow);
+      this.ohsidianClampFloatingViewport(bound, clampStatus);
       const key: string = bound.left + ',' + bound.top + ',' + bound.width + ',' + bound.height;
       const now: number = Date.now();
       if (!force && key === this.ohsidianLastPushedKey &&
@@ -3343,6 +3394,43 @@ export class WebAbility extends WebBaseAbility {
       width: prop.drawableRect.width,
       height: prop.drawableRect.height
     };
+  }
+
+  // rev255 H-A: keep a touch FLOATING viewport inside the visible display.
+  // windowRect/drawableRect have been observed to overshoot the screen under
+  // WMS animation; Chromium then lays out below the surface and the last rows
+  // are unreachable even with a bottom CSS inset. This is deliberately limited
+  // to the touch FLOATING placement (not SPLIT, desktop, freeform or 2in1), and
+  // it only shrinks an out-of-display intersection. A failed display read leaves
+  // the original bound untouched.
+  private ohsidianClampFloatingViewport(bound: WindowBound, status: number): void {
+    if (status !== window.WindowStatusType.FLOATING || this.ohsidianInWindowForm(status) ||
+      !(bound.width > 0) || !(bound.height > 0)) {
+      return;
+    }
+    try {
+      const disp: display.Display = display.getDefaultDisplaySync();
+      const left: number = Math.max(0, bound.left);
+      const top: number = Math.max(0, bound.top);
+      const right: number = Math.min(disp.width, bound.left + bound.width);
+      const bottom: number = Math.min(disp.height, bound.top + bound.height);
+      if (!(right > left) || !(bottom > top)) {
+        return;
+      }
+      if (left === bound.left && top === bound.top && right === bound.left + bound.width &&
+        bottom === bound.top + bound.height) {
+        return;
+      }
+      const before: string = bound.left + ',' + bound.top + ',' + bound.width + ',' + bound.height;
+      bound.left = left;
+      bound.top = top;
+      bound.width = right - left;
+      bound.height = bottom - top;
+      LogUtil.info(TAG, '[OHSidian] floating viewport clamped: ' + before + ' -> ' +
+        bound.left + ',' + bound.top + ',' + bound.width + ',' + bound.height);
+    } catch (clampException) {
+      LogUtil.warn(TAG, 'floating viewport clamp skipped: ' + JSON.stringify(clampException));
+    }
   }
 
   // A status transition fires BEFORE the WMS animation settles (main Round 88),
@@ -3411,9 +3499,11 @@ export class WebAbility extends WebBaseAbility {
     return this.ohsidianPublishedInsetsTop + ',' + this.ohsidianPublishedInsetsBottom;
   }
 
-  // Enter, leave and FLOATING<->SPLIT switches all reset the ladder. The P4
-  // good-value cache is tied to one placement session and is dropped here, so
-  // a fullscreen/desktop exit can never inherit a ghost padding.
+  // Enter, leave and FLOATING<->SPLIT switches all reset the ladder. The top
+  // good-value cache is tied to one placement (the forms' top bars differ).
+  // Both forms share the bottom gesture strip, so FLOATING<->SPLIT carries the
+  // bottom cache; entering/leaving the windowed family drops it, and a
+  // fullscreen/desktop exit can never inherit a ghost padding.
   private ohsidianTrackWindowedPlacement(frameWindow: window.Window, placement: number): boolean {
     const previous: number = this.ohsidianWindowedPlacementLast;
     if (previous === placement) {
@@ -3425,8 +3515,11 @@ export class WebAbility extends WebBaseAbility {
       this.ohsidianReconcileTimer = -1;
     }
     this.ohsidianWindowedPlacementLast = placement;
+    const enteredOrLeftFamily: boolean = previous === -1 || placement === -1;
     this.ohsidianWindowedGoodInsetTop = 0;
-    this.ohsidianWindowedGoodInsetBottom = 0;
+    if (enteredOrLeftFamily) {
+      this.ohsidianWindowedGoodInsetBottom = 0;
+    }
     this.ohsidianPublishedInsetsTop = 0;
     this.ohsidianPublishedInsetsBottom = 0;
     this.ohsidianPublishedInsetsSeen = false;
@@ -3828,7 +3921,9 @@ export class WebAbility extends WebBaseAbility {
       }
       // Numerator = what we actually PUSH (drawableRect based), not windowRect:
       // the caption strip is not part of the web viewport (§5.4).
+      const liveStatus: number = this.ohsidianWindowStatusType(win);
       const bound = this.ohsidianComputeViewportBound(win.getWindowProperties(), -1);
+      this.ohsidianClampFloatingViewport(bound, liveStatus);
       if (!(bound.width > 0) || !(bound.height > 0)) {
         return;
       }
@@ -4592,45 +4687,41 @@ export class WebAbility extends WebBaseAbility {
               if (fullscreenLike && this.ohsidianBarsHidden) {
                 bottomInset = bottomPx / density;
               } else {
-                // Split touch keeps Obsidian's tablet tab bar visible. The
-                // system handle area's full 72px topRect is not all covered:
-                // publishing it as padding on top of the tablet tab row left
-                // a visibly empty band above the tabs. The tab row itself
-                // already clears the center drag dots, so only FLOATING takes
-                // the top inset; SPLIT still takes the real bottom inset.
-                const skipSplitTop: boolean = touchWindowed && !fullscreenLike &&
-                  publishedStatus === window.WindowStatusType.SPLIT_SCREEN;
-                if (!skipSplitTop) {
-                  const topPx: number = Math.max(0, this.ohsidianTopBarPx(frameWindow) -
-                    prop.drawableRect.top);
-                  topInset = topPx / density;
-                }
+                // rev255: publish the real safe area in BOTH touch windowed
+                // forms. The rev253 SPLIT top=0 was a BKY-W10-only calibration;
+                // on a full-width system bar it let the bar cover the tab row.
+                // topBarPx combines the AvoidArea rect position with
+                // drawableRect's existing top carve, so the total avoidance is
+                // the real safe-area edge on either device (no double padding).
+                topInset = this.ohsidianTopBarPx(frameWindow, prop) / density;
                 bottomInset = bottomPx / density;
-                if (touchWindowed && !fullscreenLike) {
-                  // rev254 P4: during a WMS transition an avoid-area read can
-                  // be a stale zero. Retain this placement session's last good
-                  // value, but ONLY in the real windowed branch. SPLIT's
-                  // calibrated top=0 is deliberate and must never be refilled.
-                  let keptTop: boolean = false;
-                  let keptBottom: boolean = false;
-                  if (!skipSplitTop) {
-                    if (topInset === 0 && this.ohsidianWindowedGoodInsetTop > 0) {
-                      topInset = this.ohsidianWindowedGoodInsetTop;
-                      keptTop = true;
-                    } else if (topInset > 0) {
-                      this.ohsidianWindowedGoodInsetTop = topInset;
-                    }
+              }
+              if (touchWindowed) {
+                // rev255 P4: a windowed status can still report a
+                // fullscreen-like rect during a WMS drag/animation. That
+                // transient branch must not write a stale zero either, so
+                // the guard is keyed on touchWindowed, not !fullscreenLike.
+                // Top is not restored when bars are deliberately hidden;
+                // the regular positive-reading update handles that regime.
+                let keptTop: boolean = false;
+                let keptBottom: boolean = false;
+                if (!(fullscreenLike && this.ohsidianBarsHidden)) {
+                  if (topInset === 0 && this.ohsidianWindowedGoodInsetTop > 0) {
+                    topInset = this.ohsidianWindowedGoodInsetTop;
+                    keptTop = true;
+                  } else if (topInset > 0) {
+                    this.ohsidianWindowedGoodInsetTop = topInset;
                   }
-                  if (bottomInset === 0 && this.ohsidianWindowedGoodInsetBottom > 0) {
-                    bottomInset = this.ohsidianWindowedGoodInsetBottom;
-                    keptBottom = true;
-                  } else if (bottomInset > 0) {
-                    this.ohsidianWindowedGoodInsetBottom = bottomInset;
-                  }
-                  if (keptTop || keptBottom) {
-                    LogUtil.info(TAG, '[OHSidian] stale-zero guard kept insets top=' +
-                      topInset + ' bottom=' + bottomInset + ' window=' + this.xcomponentId);
-                  }
+                }
+                if (bottomInset === 0 && this.ohsidianWindowedGoodInsetBottom > 0) {
+                  bottomInset = this.ohsidianWindowedGoodInsetBottom;
+                  keptBottom = true;
+                } else if (bottomInset > 0) {
+                  this.ohsidianWindowedGoodInsetBottom = bottomInset;
+                }
+                if (keptTop || keptBottom) {
+                  LogUtil.info(TAG, '[OHSidian] stale-zero guard kept insets top=' +
+                    topInset + ' bottom=' + bottomInset + ' window=' + this.xcomponentId);
                 }
               }
             }

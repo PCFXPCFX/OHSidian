@@ -1,7 +1,7 @@
 # Electron-OH 基座升级与 Chromium 跟随指南
 
 > 面向维护者：如何在后续 Electron-OH / CPF-Electron 发版时，把 OHSidian 平滑升级到新的
-> Chromium / Electron 内核。Phase 0 的实测依据见 [ELECTRON-UPGRADE-PHASE0](archive/ELECTRON-UPGRADE-PHASE0.md)。
+> Chromium / Electron 内核。
 
 ## 1. 当前基座（2026-12-09 起）
 
@@ -59,7 +59,7 @@
      被 .gitignore 忽略，需要 `!` 例外 + `git add -f`（本仓已处理）。
    - 本机 debug 签名 profile 绑定 `com.mikannqaq.obsidian` + 设备 UDID，且只授予固定 ACL；
      壳请求的受限权限安装时会报 `9568289`，冒烟时按需裁掉，正式发版走 CI/AGC 签名与 ACL 申请。
-7. **真机回归**（见 `docs/ELECTRON-UPGRADE-PHASE0.md` §11 矩阵）：视频硬解、深链、多窗口、
+7. **真机回归**：视频硬解、深链、多窗口、
    触控/笔、输入法、弹窗控件、插件加载、pandoc 导出、性能/稳定性。
 8. **收口**：更新 `AppScope/app.json5` 版本（major*1e6+minor*1e4+patch）、CHANGELOG/RELEASE/
    STYLUS；更新 `THIRD-PARTY-NOTICES.md` 的引擎版本、CPF-Electron 组织/仓库、tag/commit 与
@@ -79,7 +79,5 @@
 
 ## 5. 相关文档
 
-- Phase 0 实测与目标选线：[ELECTRON-UPGRADE-PHASE0](archive/ELECTRON-UPGRADE-PHASE0.md)
 - 窗口状态机与历史修正：[window-state-machine](WINDOW-BEHAVIOR.md)
-- HEVC 硬解定谳（旧基座根因）：[HEVC-HARDWARE-DECODE-ANALYSIS](archive/HEVC-HARDWARE-DECODE-ANALYSIS.md)
 - 第三方组件、引擎来源与许可证：[THIRD-PARTY-NOTICES](../THIRD-PARTY-NOTICES.md)

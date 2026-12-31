@@ -1,7 +1,6 @@
 # 引擎事实与已知问题
 
 > 本文记录代码无法表达的内容：当前引擎基座、实测取证、向引擎上游反馈的问题。
-> 迁移过程的逐轮记录已归档到 `archive/ELECTRON-UPGRADE-PHASE0.md`。
 
 ## 1. 当前基座
 
@@ -16,7 +15,7 @@
 | `libadapter.so` | 7,807,136 B，sha256 `d6ab5617…d687` | 同上 |
 | `libffmpeg.so` | 2,206,464 B，sha256 `9e1d6a49…b1b8` | 同上 |
 | Obsidian | 1.16.2，asar sha256 `2cd0ee58…48d84` | `scripts/obsidian-artifacts.json` |
-| 渲染补丁 | rev 254 | `scripts/patches/touch-mode.js` |
+| 渲染补丁 | rev 255 | `scripts/patches/touch-mode.js` |
 
 JS 侧 `process.versions.electron` 由 `main-process.js` 与 `touch-mode.js` 的 shim 统一为
 `28.2.3`（引擎原生值 `v40.0.1-release` 的 major 解析为非数，shim 走兜底）。主进程

@@ -1,7 +1,6 @@
 # Electron-OH 基座升级 Playbook（可执行手册）
 
 > 目标：把「升级 Electron / Chromium 基座」从一次性的探险变成**照单执行**的流程。
-> 背景与实测数据见 [ELECTRON-UPGRADE-PHASE0](archive/ELECTRON-UPGRADE-PHASE0.md)；
 > 跟随策略与流程概览见 [ELECTRON-UPGRADE-GUIDE](ELECTRON-UPGRADE-GUIDE.md)。
 > 本文件是操作层：命令、检查点、验收表、回滚路径。
 
@@ -300,7 +299,7 @@ git checkout -- AppScope/app.json5
 ## 8. 步骤 F：收口（文档 + 提交 + 分支策略）
 
 1. **更新文档**：
-   - `docs/ELECTRON-UPGRADE-PHASE0.md` 追加本次升级章节（下载量/sha256、引擎三连、合并量、回归结果、已知问题）；
+   - 在 `docs/ENGINE-NOTES.md` 与 `docs/CHANGELOG.md` 记录本次升级的下载量/sha256、引擎三连、合并量与回归结果；
    - `THIRD-PARTY-NOTICES.md` 更新引擎版本、发行包、sha256；
    - 若壳结构变化，更新本 playbook 的 §1/§5.3 表格。
 2. **提交规范**：

@@ -6,7 +6,7 @@
 # OHSidian 窗口总状态机规格 v2.0——布局模式 × 边框样式 × 系统状态栏统一设计
 
 > **文档性质**：设计稿（规格），供实现与回归对照。基线代码 `rebase/electron-oh40 @ 138eaaa`（渲染补丁 rev 242，2026-12-13 拉取，为分支尖端）。
-> **设计依据**：三方资料 + 全量代码取证——① 华为官方 FAQ/最佳实践（窗口装饰、沉浸式、自由多窗语义）；② Obsidian 官方文档与论坛（Window frame style 三值语义）；③ CPF-Electron 引擎（Electron-OH v40.0.1，AtomGit `CPF-Electron/Electron`，含 `libadapter.so` 符号取证）；④ 本仓库 40+ 轮真机实证（docs/ENGINE-NOTES.md、docs/WINDOW-BEHAVIOR.md、历轮审计台账）。
+> **设计依据**：三方资料 + 全量代码取证——① 华为官方 FAQ/最佳实践（窗口装饰、沉浸式、自由多窗语义）；② Obsidian 官方文档与论坛（Window frame style 三值语义）；③ CPF-Electron 引擎（Electron-OH v40.0.1，AtomGit `CPF-Electron/Electron`，含 `libadapter.so` 符号取证）；④ 本仓库真机实证（docs/ENGINE-NOTES.md、docs/WINDOW-BEHAVIOR.md 与 git 提交记录）。
 > **覆盖维度**（用户点名）：窗口模式（Obsidian 触摸/桌面）、窗口边框样式（隐藏/原生/Obsidian 风格）、是否隐藏系统状态栏、各状态切换注意事项。
 > **原则**：与代码冲突时以代码与真机实证为准；本规格只定义「应该是什么」，落地差距见 §10。
 
@@ -687,7 +687,7 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走显示区钳制（按�
 `obsidian0`，mode 文件的 `windows[]` 却有 `browser1/browser4/browser6` 三条；WMS 日志约 5s 一次
 印证空闲轮询；`probe`/旧 `dbg*` 字段自 2026-10-18 残留）直接支持了死条目与 D-8 两条结论。
 
-修正（详见 `docs/archive/ELECTRON-UPGRADE-PHASE0.md` §52）：
+修正：
 
 - **撤销 B-01 非主窗新鲜读**：ArkTS 写者都在同一 UI 线程同步执行，A 窗读→B 窗写→A 窗写回的
   交错不可达（与归档 round-31 同一结论）；该补丁还会把本 pass 刚清掉的 `focusedWindow` 复活。
@@ -795,5 +795,19 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走显示区钳制（按�
 - 证据状态：`STATIC_CONFIRMED` + `UNIT_TESTED`（窗口决策 71 checks、release 源码
   断言、rev254 版本/文档门禁）+ `BUILD_VERIFIED`（本地 release HAP 146,327,818 B，
   sha256 `8e885bb1…143de`，本地编译通过）；真机时序与 BKY-W10 手势区回归待执行，
-  本轮未取得 `DEVICE_VERIFIED`。详见
-  [避让审计](archive/AUDIT-ISSUE3-AVOIDANCE-2026-12-28.md)。
+  本轮未取得 `DEVICE_VERIFIED`。
+
+### 落地记录：2026-12-31 分屏顶部安全区、避让 Rect 语义与浮窗视口（rev255）
+
+- **顶部统一安全区**：删除 SPLIT 单机校准 `skipSplitTop`，FLOATING/SPLIT 都按真实
+  顶部避让发布；BKY-W10 类设备上可能出现系统控制条色带，这是声明的外观变化。
+- **避免矩形按位置裁剪**：顶部取避让矩形底边进入视口的部分，底部取视口底边到避让矩形
+  上沿的部分；`drawableRect` 已挖除的上下区域不重复计数，窗口外矩形不产生 padding。
+- **过渡期零值保护**：底部好值缓存跨 FLOATING↔SPLIT 保留；顶部随摆放切换清空。
+  守卫扩大到 `touchWindowed`，覆盖仍然是窗口摆放但 `fullscreenLike` 的过渡帧；
+  系统栏主动隐藏时不回填顶部。进入/离开窗口族与舞台销毁仍清空全部缓存。
+- **浮窗视口 H-A 候选**：仅触摸 FLOATING，在视口校准后与主屏求交并收缩越界 bound；
+  SPLIT、桌面/自由窗与 2in1 不受影响。失败保留原值并记日志。
+- **探针与证据边界**：rev255 的视口探针新增 `insetBottom` / `vcBottom`。当前只有
+  静态推导、门禁与构建证据；P1/P2/P3 的分屏/浮窗实测值未在本轮取得，不能据此
+  标记 `DEVICE_VERIFIED`，也不把 H-A 候选当作已唯一确诊的根因。

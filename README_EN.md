@@ -75,7 +75,6 @@ Full index: [docs/README.md](docs/README.md) (Chinese).
 - [Release, signing and checksums][release] (Chinese)
 - [Architecture][architecture] (Chinese)
 - [Development environment][dev-env] (Chinese)
-- [Tablet feature demo][tablet-demo] (Chinese)
 - [Changelog][changelog] (Chinese)
 
 ## License
@@ -105,7 +104,6 @@ components are never downloaded by users.
 </p>
 
 [upstream]: https://github.com/HanversionOvO/OHSidian
-[tablet-demo]: docs/tablet-demo.md
 [architecture]: docs/ARCHITECTURE.md
 [features]: docs/FEATURES.md
 [stylus]: docs/STYLUS.md

@@ -1,7 +1,7 @@
 # 发布流程：构建、门禁、签名与 Release
 
 > 适用版本：**v2.5.0（正式版，待发布）**。发布前按第 1 节逐项打勾；构建细节与
-> CI 实现见第 2–5 节。安装包体积分析已归档到 [archive/HAP-SIZE](archive/HAP-SIZE.md)。
+> CI 实现见第 2–5 节。
 >
 > 预发布（RC）流程见 [PRE-RELEASE](pre-release/README.md)。
 
@@ -50,7 +50,7 @@
       本文件三处同提交更新）。
 - [ ] HAP 原生库压缩未被误删：`hvigor/hvigor-config.json5` 必须保留
       `"ohos.pack.compressLevel": "standard"`；`verify-release` 会断言。丢失后 `.so`
-      会以 STORED 打包，包体积可翻倍（见 [HAP-SIZE](archive/HAP-SIZE.md)）。
+      会以 STORED 打包，包体积可翻倍。
 - [ ] Issue #2 改动需真机回归（清单见 [IME-BRIDGE](IME-BRIDGE.md) §4）；未过真机前，
       发布说明只能写"缓解"，不得写"修复"。
 - [ ] Issue #3 改动需真机回归：普通平板模式窗口菜单是否出现分屏、手势/兼容模式进入分屏、

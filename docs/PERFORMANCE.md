@@ -1,9 +1,6 @@
 # 性能结论（真机）
 
-> 本文只保留**结论与已落地改动**，详细取证、代码锚点与公式在
-> [archive/APP-PERF-AUDIT](archive/APP-PERF-AUDIT.md)、
-> [archive/PDF-PERF-AUDIT](archive/PDF-PERF-AUDIT.md) 与
-> [HEVC-HARDWARE-DECODE-ANALYSIS](archive/HEVC-HARDWARE-DECODE-ANALYSIS.md)。
+> 本文只保留**结论与已落地改动**；历史取证可在 git 提交记录中追溯。
 > 设备：BKY-W10，2800×1840，dpr 2.25，HarmonyOS 7.0.0.111。
 
 ## 1. 当前基线
@@ -33,12 +30,10 @@
   拆分长笔记、用阅读模式、减少重插件/嵌入。
 - **首次打开左右抽屉**会构建文件树（476 文件/180 文件夹），停顿 233–366 ms；预热收益
   不足且会闪抽屉，已回滚。
-- **HEVC/H.265 应用内播放**：引擎 Chromium 132 只走平台解码，OHOS 移植的呈现环有缺陷；
-  换引擎、开开关、软解都被证否。可行路线是原生覆盖层/W 方案，详见
-  [HEVC 分析](archive/HEVC-HARDWARE-DECODE-ANALYSIS.md)。
+- **HEVC/H.265 应用内播放**：旧引擎的 OHOS 平台解码呈现环有缺陷；原生覆盖层保留为
+  设置项并默认关闭，是否可随新引擎恢复以实测为准。
 
 ## 4. 复测方式
 
 agent 构建内含 rAF/longtask 探针；滚动 PDF 采样默认**关闭**，只在显式
-`window.__ohsidianPerfScroll = true` 时运行。复测步骤见
-[STYLUS](STYLUS.md) 第 9 节与 [archive/APP-PERF-AUDIT](archive/APP-PERF-AUDIT.md)。
+`window.__ohsidianPerfScroll = true` 时运行。复测步骤见 [STYLUS](STYLUS.md) 第 9 节。

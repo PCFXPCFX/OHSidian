@@ -1,6 +1,6 @@
 # 文档索引
 
-> 文档与代码冲突时，以代码为准。本文索引之外的内容属于历史取证，不作为行为依据。
+> 文档与代码冲突时，以代码为准。这里只保留当前行为、设计和发布需要的文档。
 >
 > 新增内容请并入下面对应文件，不要另建平行文档。
 
@@ -33,7 +33,6 @@
 |---|---|
 | [README](../README.md) / [README_EN](../README_EN.md) | 项目介绍、构建、文档入口 |
 | [FEATURES](FEATURES.md) | 相对原版 Obsidian 的功能差异 |
-| [tablet-demo](tablet-demo.md) | 平板功能演示（含 GIF） |
 
 ## 开发与设计
 
@@ -48,26 +47,15 @@
 | [ENGINE-NOTES](ENGINE-NOTES.md) | 引擎基座事实、已知缺陷、与 main 的机制对照 |
 | [PLATFORM-ADAPTATION](PLATFORM-ADAPTATION.md) | 平台能力差异与弱沙箱、插件加载结论 |
 | [BACKGROUND-BEHAVIOR](BACKGROUND-BEHAVIOR.md) | 后台留存与运行锁：报告核实、L1 引擎对齐、L2 taskKeeping 的 ACL 前置条件 |
-| [PHONE-EXPERIMENT](PHONE-EXPERIMENT.md) | 2026-12-28 手机适配实验结论、阻断证据与回撤记录 |
 | [DRAG-DROP-INBOUND](DRAG-DROP-INBOUND.md) | 拖入、分享、碰一碰的入站管线 |
 | [IME-BRIDGE](IME-BRIDGE.md) | 输入法桥接 |
 | [ELECTRON-UPGRADE-GUIDE](ELECTRON-UPGRADE-GUIDE.md) | 何时升级、升到哪个版本 |
 | [ELECTRON-UPGRADE-PLAYBOOK](ELECTRON-UPGRADE-PLAYBOOK.md) | 升级操作步骤、合并方法、回归矩阵、回滚 |
 
-## 历史取证
-
-| 位置 | 说明 |
-|---|---|
-| [archive/](archive/README.md) | 逐轮开发日志、审计报告、迁移期记录。只用于追溯，不作为行为依据 |
-
-历史结论已合并进 `WINDOW-BEHAVIOR`、`ENGINE-NOTES` 与 `PLATFORM-ADAPTATION`。
-两份视频文档的结论：HEVC 硬解受限于引擎解码桥缺少像素格式，等上游修复；
-原生视频覆盖层保留为设置项，默认关闭。
-
 ## 维护约定
 
 1. 一个主题一个文件。手写只改 `STYLUS.md`，发布只改 `RELEASE.md`。
-2. 当前行为写进顶层文档。一次性取证、审计、长日志放 `archive/`。
+2. 当前行为写进顶层文档。一次性取证、审计与逐轮长日志不留在仓库，结论并入对应主题文档。
 3. 版本号只以 `AppScope/app.json5` 与 `OHSIDIAN_PATCH_REV` 为准。写文档前核对。
 4. 发布前执行 `node scripts/check-docs.cjs` 与 `node scripts/check-version-drift.cjs`：
    相对链接必须存在，版本 / 补丁 rev / 原生库清单 / 文档必须一致。

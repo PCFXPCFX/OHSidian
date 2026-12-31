@@ -1149,6 +1149,11 @@ function ohsidianPublishViewport(){
       }
       next.mobile=!!(document.body&&document.body.classList&&document.body.classList.contains("is-mobile"));
       next.insetTop=parseFloat(cs.getPropertyValue("--safe-area-inset-top"))||0;
+      next.insetBottom=parseFloat(cs.getPropertyValue("--safe-area-inset-bottom"))||0;
+      var vc=document.querySelector(".workspace-leaf-content .view-content");
+      if(vc&&window.getComputedStyle){
+        next.vcBottom=parseFloat(window.getComputedStyle(vc).paddingBottom)||0;
+      }
     }catch(eProbe){}
     /* Spec v2.0 D-6 / Round-21: echo the causal identity of the push this
        renderer has seen (id + per-stage nonce + seq). readPushSignal is
@@ -1167,6 +1172,7 @@ function ohsidianPublishViewport(){
     try{prev=JSON.parse(fs.readFileSync(p,"utf8").replace(/^\uFEFF/,""))}catch(e0){}
     if(prev&&prev.w===next.w&&prev.h===next.h&&Math.abs((prev.dpr||0)-next.dpr)<0.001&&
       prev.padTop===next.padTop&&prev.hdrY===next.hdrY&&prev.mobile===next.mobile&&
+      prev.insetBottom===next.insetBottom&&prev.vcBottom===next.vcBottom&&
       prev.pushSeq===next.pushSeq&&prev.pushId===next.pushId&&
       prev.pushKey===next.pushKey&&prev.pushNonce===next.pushNonce)return;
     fs.writeFileSync(p,JSON.stringify(next));
@@ -7026,7 +7032,7 @@ function ohsidianRunPluginIntegrityProbe(onClose){
    It reports the patch revision this file was packed with, whether the
    settings section registered (and why not), and whether the two most recent
    behavioural fixes are live. Costs nothing until someone runs it. */
-var OHSIDIAN_PATCH_REV="254";
+var OHSIDIAN_PATCH_REV="255";
 /* The frame style lives in Obsidian's GLOBAL config (<userData>/obsidian.json,
    key "frame"), not in the vault, so the renderer has to read that file itself.
    ArkTS cannot answer "did the user pick 隐藏?" on its own - this is how the

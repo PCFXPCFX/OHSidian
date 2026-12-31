@@ -407,6 +407,11 @@ check('renderer cancels an armed flip when resolveWant is null (Round-21)',
     resizeBlock.includes('if(vpTimer!==-1)clearTimeout(vpTimer);') &&
     resizeBlock.includes('vpTimer=setTimeout(function(){vpTimer=-1;ohsidianPublishViewport();},250);'));
 }
+/* ---- rev255: the viewport report exposes both bottom facts for P2 ---- */
+check('rev255 viewport probe reports bottom inset and view-content padding',
+  SRC.includes('next.insetBottom=parseFloat(cs.getPropertyValue("--safe-area-inset-bottom"))||0;') &&
+  SRC.includes('next.vcBottom=parseFloat(window.getComputedStyle(vc).paddingBottom)||0;') &&
+  SRC.includes('prev.insetBottom===next.insetBottom&&prev.vcBottom===next.vcBottom'));
 
 console.log('WINDOW-MACHINE VERIFY: pure decisions from OH-WINDOW + OH-WINDOW-ID (spec v2.0 M1/D-5/D-6)');
 for (const line of results) console.log(line);

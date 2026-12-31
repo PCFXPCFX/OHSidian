@@ -100,7 +100,11 @@ try {
     'app settings engine diagnostics':
       app.includes('Obsidian 内核') && app.includes('Chromium 内核') &&
       app.includes('Electron 版本') && app.includes('Node 版本'),
-    'app touch patch rev 254': app.includes('var OHSIDIAN_PATCH_REV="254";'),
+    'app touch patch rev 255': app.includes('var OHSIDIAN_PATCH_REV="255";'),
+    'app viewport probe reports bottom safe area and content padding (rev255)':
+      app.includes('next.insetBottom=parseFloat(cs.getPropertyValue("--safe-area-inset-bottom"))||0;') &&
+      app.includes('next.vcBottom=parseFloat(window.getComputedStyle(vc).paddingBottom)||0;') &&
+      app.includes('prev.insetBottom===next.insetBottom&&prev.vcBottom===next.vcBottom'),
     'app touch patch keeps tablet tab chrome visible after split-pane blur':
       app.includes('OHSIDIAN-TAB-FOCUS-PIN') &&
       app.includes('function ohsidianPinTabletTabFocus(){') &&
