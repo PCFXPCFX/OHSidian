@@ -9,85 +9,39 @@
 
 ---
 
-### 2026-12-31 分屏底部截断：底部 inset 补含 72px 分屏顶条占用的可视高度
+### 2026-12-31 分屏避让改为官方安全区语义：视口取实际安全区，不再补魔法 inset
 
-- **真机复现（文件列表侧栏）**：分屏左窗宽 1855、文件列表打开时，
-  `ohsidian-viewport.json` 回显渲染层为 `w=825,h=818,dpr=2.25,insetTop=0,
-  insetBottom=28`（825×2.25≈1856、818×2.25=1840）；同一时刻 UI 树中的
-  `XComponent[browser1]` 实际为 `[0,72][1828,1777]`，即可见 Web 表面只有
-  1828×1705。两者高度差 135px = 72px 分屏顶条 + 63px 系统手势区，而当前底部只让出
-  63px，所以按 818 CSS 高排版的页面底部仍有 32 CSS px 在可视区之外；侧栏底部的
-  搜索输入、齿轮、图钉和“14 个文件，1 个文件夹”状态行在 y≈1777 处被裁掉。
-- **修正**：稳态触摸 SPLIT（`skipSplitTop=true`）继续保持 `insetsTop=0`，同时令
-  `splitTopReservePx = barRefPx`（本机 72px）并令
-  `bottomPublishPx = bottomPx + splitTopReservePx`，即
-  `insetsBottom=(63+72)/2.25=60 CSS px`。这样渲染层的可视内容区正好结束在
-  XComponent 底边 y=1777；顶部标签行不再多空白，底部不再少避让。FLOATING、全屏、
-  窗口形态及过渡帧的 `skipSplitTop=false`，`splitTopReservePx=0`，发布值不变。
-- **真机复测**：1391px 与通过系统分隔条拖到 1855px 两种宽度均得到
-  `avoid inputs: ... avoidTop=72 barsB=0/63/0 carve=0 overhang=0 skipSplitTop=true
-  splitTopReserve=72 ... -> insets 0.0,60.0`，视口报告同步为 `insetBottom=60`。
-  文件列表打开后，底部搜索框、齿轮、图钉与文件计数全部位于窗内；顶部标签行仍正常，
-  没有被 32px 空白带顶下去。
-- **门禁与文档**：`verify-release.cjs` 增加 `splitTopReservePx / bottomPublishPx`
-  断言；`docs/WINDOW-BEHAVIOR.md` §12.5/§12.8 与
-  `docs/WINDOW-STATE-MACHINE-v2.md` 落地记录同步。渲染补丁零改动，
-  `OHSIDIAN_PATCH_REV` 仍为 255，版本仍为 `2.5.1 / 2050199`。
-- **构建**：release 签名 HAP `OHSidian-v2.5.1-split-bottom-20261231-signed.hap`
-  （`electron-default-signed.hap`），146,328,274 B，SHA-256
-  `f583bf12e955d46f73c1654f9a47c3e476bfa32363d10b305a2331dfd0139348`；
-  `BUILD SUCCESSFUL in 25 s 591 ms`；无签名副本
-  `OHSidian-v2.5.1-split-bottom-20261231-unsigned.hap`，146,265,473 B，SHA-256
-  `393a6fa909bbde273a1433cec763ca64fc5df2d022758c1786867e7f1264459b`。
-- **证据状态**：`STATIC_CONFIRMED` + `UNIT_TESTED`（14 项门禁全通过）+
-  `BUILD_VERIFIED`（HAP 摘要见上条） + `DEVICE_VERIFIED`（MatePad Air /
-  BKY-W10，API 26，密度 2.25；1391 与 1855 两宽度、文件列表侧栏打开）。
-  未取得 `USER_ACCEPTED`，未做 PC/自由多窗真机回归。
-
-### 2026-12-31 分屏回退修复：顶部 32 CSS px 幽灵避让与系统分屏动画被抢
-
-- **分屏顶部过避让**：rev255 删除 `skipSplitTop` 后，稳定触摸 SPLIT 仍把
-  `TYPE_SYSTEM.topRect=72px` 换算成 32 CSS px 顶部 inset；该设备分屏标签行本身已避开
-  系统居中拖动点，这 32 px 只是标签行上方的空白带。恢复稳态 SPLIT 的专用
-  `skipSplitTop`（仅 `touchWindowed && !fullscreenLike && status=SPLIT_SCREEN`）：顶部
-  固定发布 0，并清掉顶部好值缓存，避免从过渡期正值得回退；FLOATING、全屏以及尚未
-  离开展开态的过渡帧仍走屏幕交集公式。当前真机配对后日志为
-  `win=0,0,1391,1840 draw=0,0,1391,1840 avoidTop=72 barsB=0/63/0 carve=0 overhang=0
-  skipSplitTop=true status=5 -> insets 0.0,28.0`（修正前为 `32.0,28.0`），标签行与
-  顶部导航恢复完整且不再多出空白带。
-- **不抢系统分屏动画**：`ohsidianClampWindowToWorkArea` 对普通平板触摸态的 FLOATING
-  与 SPLIT 都不再移动窗口。真机从全屏点“分屏”时，WMS 的 one-step 过渡会先报
-  `win=-1265,0,1391,1840`；旧代码读到这一动画帧便 `moveWindowTo(0,0)`，WMS 虽
-  接受请求，但应用侧 `windowRect` 仍为 -1265，4 秒后截图仍是左侧窄条；该帧属于
-  one-step 等待第二应用的过渡态，不应由应用改动几何。本轮去掉这次主动移动，分屏
-  配对完成后 WMS 自行完成 `[0,0,1391,1840]`；窗口形态/自由多窗的工作区钳制不变。
-- **底部复核（已随后更正）**：这一轮当时只滚了“欢迎”笔记主区域，没有覆盖文件列表
-  侧栏打开时的底部工具条；底部 28 CSS px 对侧栏不够，真实复现与修正见顶部最新条目。
-- **旧日志说明**：用户提供的 1,607 行 HiLog 全部是 11:03:01–11:03:09 的 2.5.0
-  (`2050099`) 冷启动，`status=4 / mode=102` 始终是 954×1696 的 FLOATING，并无
-  SPLIT 事件；其中的 `floating viewport clamped` 也是已撤除的旧逻辑，不能用于判断
-  当前分屏。真机证据来自本次新拉的 hilog 与截图（不入库）。
-- **门禁与文档**：`verify-release.cjs` 改为断言两种触摸摆放不进入通用钳制、稳态 SPLIT
-  顶部固定 0 且清缓存；`docs/WINDOW-BEHAVIOR.md`、`docs/WINDOW-STATE-MACHINE-v2.md`
-  同步。渲染补丁零改动，`OHSIDIAN_PATCH_REV` 保持 255，版本保持
+- **官方依据**：华为《应用布局适配智慧多窗》要求用 `windowSizeChange` / `windowRect` 按窗口尺寸调整布局；《开发应用沉浸式效果》说明 `setWindowLayoutFullScreen(false)` 时组件布局避让状态栏/导航条，`true` 时布局延伸到整个窗口，需用 `getWindowAvoidArea()` / `avoidAreaChange` 获取避让区并自行 padding；`Window.getWindowAvoidArea()` 明确用于获取当前窗口避让区，`WindowProperties.drawableRect` 是“窗口内的可绘制区域”。
+- **真机根因**：非沉浸式触摸分屏的 UI 树中，Web `XComponent` 是 `[0,72][1828,1777]`（1828×1705），而我们的引擎视口仍使用完整 `windowRect`（1855×1840），渲染层因此报告 `w=825,h=818@2.25`。二者高度差 135px 正好是 72px 顶部分屏条 + 63px 底部手势避让区（60 CSS px），所以页面底部被裁。rev255 直接发布 32px 顶部 inset 与这次底部补偿都只是在错误视口上叠 CSS，前者让顶部多空带，后者只是把 72px “搬”到底部，语义不对。
+- **修正**：触摸 SPLIT 保持非沉浸式布局（ArkUI 自己把 XComponent 放进安全区），
+  `ohsidianComputeViewportBound(prop, status, frameWindow)` 对 SPLIT 用
+  `getWindowAvoidArea` 的顶部/底部值、底部 carve 和 overhang 从高度里扣除：
+  本机 `1840 - 72 - 63 = 1705px`。`windowSizeChange` / `windowRectChange` /
+  `windowEvent` / `avoidAreaChange` 与视口推送都传 `Window` 以此计算；SPLIT 的 CSS
+  insets 发布 `0,0`，不再二次 padding。FLOATING、全屏、窗口形态仍走各自原路径。
+- **删除临时补丁**：`skipSplitTop`、`splitTopReservePx`、`bottomPublishPx` 及把顶条
+  高度加到 `insetsBottom` 的逻辑全部删除；代码中没有 72/60 这类设备常量，数值全部
+  来自 `getWindowAvoidArea`。
+- **真机复测**：1391px 与拖分隔条到 1855px 两种宽度，渲染层报告均为 `h=758`、
+  `insetTop=0, insetBottom=0`，推送为 `1391×1705` / `1855×1705`，日志
+  `avoidTop=72 barsB=0/63/0 carve=0 overhang=0 -> insets 0,0`。打开文件列表侧栏后，
+  底部搜索框、齿轮、图钉与“14 个文件，1 个文件夹”全部在窗内；顶部标签行正常。
+- **不抢系统分屏动画**：`ohsidianClampWindowToWorkArea` 对普通平板触摸 FLOATING /
+  SPLIT 都不移动窗口，避免在 WMS one-step 过渡帧 `win=-1265` 上调用 `moveWindowTo`。
+- **门禁与文档**：`verify-release.cjs` 改为断言官方安全区视口、SPLIT CSS insets=0、
+  无上述临时变量；`docs/WINDOW-BEHAVIOR.md`、`docs/WINDOW-STATE-MACHINE-v2.md` 同步
+  并列出官方文档链接。渲染补丁零改动，`OHSIDIAN_PATCH_REV` 仍为 255，版本仍为
   `2.5.1 / 2050199`。
-- **证据状态**：`STATIC_CONFIRMED` + `UNIT_TESTED`（check-docs 119 links、
-  check-version-drift 44、check-permissions-drift 25、verify-window-machine 72、
-  verify-window-shape-machine 25、verify-mode-file 19、verify-engine-license 25、
-  verify-safety 35、verify-native-libs、verify-workflows、verify-release、verify-asar、
-  verify-plugin-install、verify-pandoc-wasm 全部通过）+ `BUILD_VERIFIED`
-  （release 签名 HAP `electron-default-signed.hap` / 存档
-  `OHSidian-v2.5.1-split-avoidance-20261231-signed.hap`，146,328,332 B，SHA-256
-  `93438fb55a250c0678d775904343f3a37b7a3b2a9bd0bff4f7a863ce3efde383`；
-  `BUILD SUCCESSFUL in 25 s 875 ms`；无签名副本
-  `OHSidian-v2.5.1-split-avoidance-20261231-unsigned.hap`，146,265,417 B，SHA-256
-  `69346e34cc1731018f9e062cb6ae3b2b8296d349f7f66c799ce7fc2c0b4b586a`）+
-  `DEVICE_VERIFIED`
-  （MatePad Air / BKY-W10，API 26，2.25 密度：经系统“分屏”入口进入、右侧配对
-  浏览器后及重启恢复后，顶部 0 / 底部 28 的日志与截图一致；底部结论以顶部最新条目
-  为准）。
-  未取得
-  `USER_ACCEPTED`，未做 PC/自由多窗真机回归。
+- **构建**：release 签名 HAP `OHSidian-v2.5.1-split-safe-viewport-20261231-signed.hap`
+  （`electron-default-signed.hap`），146,327,763 B，SHA-256
+  `d06d29712e4c2aa73edb1d4a5fae0b06439b97e844a9ef1653042a929a96df59`；
+  `BUILD SUCCESSFUL in 22 s 481 ms`；无签名副本
+  `OHSidian-v2.5.1-split-safe-viewport-20261231-unsigned.hap`，146,265,985 B，
+  SHA-256 `b7638a8fe0550d38e40a9a262c5b3977f4194268baa6bd26bcb4f0f8268a6b37`。
+- **证据状态**：`STATIC_CONFIRMED`（官方文档 + 本机 `getWindowAvoidArea` 与 UI 树
+  实测）+ `UNIT_TESTED`（14 项门禁全通过）+ `BUILD_VERIFIED`（HAP 摘要见下条）+
+  `DEVICE_VERIFIED`（MatePad Air / BKY-W10，API 26，密度 2.25；1391 与 1855
+  两宽度、文件列表侧栏打开）。未取得 `USER_ACCEPTED`，未做 PC/自由多窗真机回归。
 
 ### 2026-12-31 撤回 taskKeeping ACL 安装试验请求
 

@@ -551,7 +551,8 @@ export class WebAbility extends WebBaseAbility {
           // Per-side border arithmetic lives in ONE place now (main
           // computeViewportBound): the old inline formula subtracted
           // drawableRect.left twice and used left for the height.
-          const windowBound: WindowBound = this.ohsidianComputeViewportBound(data.getWindowProperties());
+          const windowBound: WindowBound =
+            this.ohsidianComputeViewportBound(data.getWindowProperties(), -1, data);
           this.nativeContext.OnWindowSizeChange(this.xcomponentId, windowBound);
           // Debounced: one shared-file rewrite per settle, not per frame.
           this.ohsidianSchedulePublishMode(data);
@@ -562,7 +563,8 @@ export class WebAbility extends WebBaseAbility {
 
       try {
         data.on("windowRectChange", (option) => {
-          const windowBound: WindowBound = this.ohsidianComputeViewportBound(data.getWindowProperties());
+          const windowBound: WindowBound =
+            this.ohsidianComputeViewportBound(data.getWindowProperties(), -1, data);
           this.nativeContext.OnWindowRectChange(this.xcomponentId,
             windowBound,
             option.reason.valueOf());
@@ -575,7 +577,8 @@ export class WebAbility extends WebBaseAbility {
       try {
         data.on('windowEvent', (type) => {
           if (type == window.WindowEventType.WINDOW_SHOWN) {
-            const windowBound: WindowBound = this.ohsidianComputeViewportBound(data.getWindowProperties());
+            const windowBound: WindowBound =
+              this.ohsidianComputeViewportBound(data.getWindowProperties(), -1, data);
             this.nativeContext.OnWindowRectChange(this.xcomponentId, windowBound, 0);
             this.ohsidianSchedulePublishMode(data);
           }
@@ -3320,7 +3323,8 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianPushWindowSize(frameWindow: window.Window, force: boolean = false,
     status: number = -1): void {
     try {
-      const bound: WindowBound = this.ohsidianComputeViewportBound(frameWindow.getWindowProperties(), status);
+      const bound: WindowBound =
+        this.ohsidianComputeViewportBound(frameWindow.getWindowProperties(), status, frameWindow);
       // Audit R-03: the latched factor belongs to the rect it was learned from.
       // Two situations must NOT use it: (a) the leave-window-form settle timer
       // is still pending, so the form decision (and the engine scale that goes
@@ -3386,7 +3390,8 @@ export class WebAbility extends WebBaseAbility {
   // the system placed in FLOATING/SPLIT, uses drawableRect so the system
   // caption/window chrome is carved out of the viewport. Presentation remains
   // touch; only the physical content rectangle changes.
-  private ohsidianComputeViewportBound(prop: window.WindowProperties, status: number = -1): WindowBound {
+  private ohsidianComputeViewportBound(prop: window.WindowProperties, status: number = -1,
+    frameWindow?: window.Window): WindowBound {
     const windowedPlacement: boolean = this.ohsidianHasLiveWindowPlacement(status) ||
       !this.ohsidianCoversDisplay(prop.windowRect);
     if (!this.ohsidianInWindowForm(status) && !windowedPlacement) {
@@ -3405,12 +3410,43 @@ export class WebAbility extends WebBaseAbility {
         height: prop.windowRect.height
       };
     }
-    return {
+    const base: WindowBound = {
       left: prop.windowRect.left + prop.drawableRect.left,
       top: prop.windowRect.top + prop.drawableRect.top,
       width: prop.drawableRect.width,
       height: prop.drawableRect.height
     };
+    // 2026-12-31 device verification + official HarmonyOS immersive guide:
+    // with setWindowLayoutFullScreen(false), ArkUI already puts the Web
+    // XComponent inside the safe area. For touch SPLIT the actual surface is
+    // the window minus the top window-control strip (72px here) and the
+    // bottom navigation avoid area (63px here). Our engine viewport used the
+    // full windowRect (1840px), which made the web page 60 CSS px taller than
+    // its XComponent and clipped the file-explorer bottom controls. Feed the
+    // measured safe viewport size instead of moving that height into a CSS
+    // bottom inset. Floating keeps its existing geometry; only SPLIT owns this
+    // non-immersive safe viewport.
+    const liveStatus: number = status >= 0 ? status : this.ohsidianWindowStatusType(frameWindow);
+    if (frameWindow !== undefined && !this.ohsidianInWindowForm(liveStatus) &&
+      liveStatus === window.WindowStatusType.SPLIT_SCREEN) {
+      const rawTop: number = this.ohsidianTopBarPx(frameWindow, prop);
+      const referenceTop: number = this.ohsidianStatusBarPx > 0
+        ? Math.min(rawTop, this.ohsidianStatusBarPx) : rawTop;
+      const topPx: number = Math.max(0,
+        referenceTop - prop.windowRect.top - prop.drawableRect.top);
+      const bars: OhsidianBottomBars = this.ohsidianBottomBarPx(frameWindow, prop);
+      const bottomCarvePx: number = Math.max(0,
+        prop.windowRect.height - prop.drawableRect.top - prop.drawableRect.height);
+      const vpBottomPx: number = prop.windowRect.top + prop.windowRect.height - bottomCarvePx;
+      const primaryDisp = display.getPrimaryDisplaySync();
+      const onPrimaryDisplay: boolean = prop.displayId === primaryDisp.id;
+      const overhangPx: number = onPrimaryDisplay && primaryDisp.height > 0
+        ? Math.max(0, vpBottomPx - primaryDisp.height) : 0;
+      const bottomPx: number = Math.max(bars.systemPx, bars.indicatorPx, bars.cutoutPx,
+        bottomCarvePx, overhangPx);
+      base.height = Math.max(0, base.height - topPx - bottomPx);
+    }
+    return base;
   }
 
   // A status transition fires BEFORE the WMS animation settles (main Round 88),
@@ -3931,7 +3967,7 @@ export class WebAbility extends WebBaseAbility {
       }
       // Numerator = what we actually PUSH (drawableRect based), not windowRect:
       // the caption strip is not part of the web viewport (§5.4).
-      const bound = this.ohsidianComputeViewportBound(win.getWindowProperties(), -1);
+      const bound = this.ohsidianComputeViewportBound(win.getWindowProperties(), -1, win);
       if (!(bound.width > 0) || !(bound.height > 0)) {
         return;
       }
@@ -4773,17 +4809,6 @@ export class WebAbility extends WebBaseAbility {
           const onPrimaryDisplay: boolean = prop.displayId === primaryDisp.id;
           const density: number = disp.densityPixels;
           const fullscreenLike: boolean = this.ohsidianCoversDisplay(prop.windowRect);
-          // The stable split pane already has its own system tab row, which
-          // sits below the centered drag handle. Adding the whole pre-split
-          // top inset on top of that row is the over-avoidance reported on
-          // BKY-W10: after entering SPLIT the 72px topRect produced a 32 CSS px
-          // blank band before the tab row even though the pane no longer owns
-          // the status-bar strip. Keep the measured top while a windowed
-          // transition is still fullscreen-like; a stable touch SPLIT publishes
-          // top=0. Floating still uses the screen-intersection formula and
-          // fullscreen is unchanged.
-          const skipSplitTop: boolean = touchWindowed && !fullscreenLike &&
-            publishedStatus === window.WindowStatusType.SPLIT_SCREEN;
           if (density > 0) {
             // Insets = the system-bar strips the CONTENT must avoid:
             //   bars hidden  -> only the gesture pill still floats (main round 90
@@ -4814,7 +4839,7 @@ export class WebAbility extends WebBaseAbility {
               }
               const barRefPx: number = this.ohsidianStatusBarPx > 0
                 ? Math.min(avoidTopPx, this.ohsidianStatusBarPx) : avoidTopPx;
-              const topPx: number = skipSplitTop ? 0 : Math.max(0,
+              const topPx: number = Math.max(0,
                 barRefPx - prop.windowRect.top - prop.drawableRect.top);
               // 2026-12-31 FIX-B: bottom avoidance is the max of the three
               // system bars, the drawable bottom carve, and the part of the
@@ -4833,25 +4858,23 @@ export class WebAbility extends WebBaseAbility {
                 ? Math.max(0, vpBottomPx - primaryDisp.height) : 0;
               const bottomPx: number = Math.max(bars.systemPx, bars.indicatorPx, bars.cutoutPx,
                 bottomCarvePx, overhangPx);
-              // 2026-12-31 split bottom device evidence: the renderer still
-              // measures innerHeight as the full window (818 CSS for a
-              // 1855x1840 SPLIT), while the actual Web XComponent is
-              // 1828x1705: the 72px split title strip is above it and the
-              // 63px gesture area is below it. skipSplitTop publishes top=0
-              // so the tab row starts below that strip; without moving the
-              // lost 72px to the bottom, the renderer's content box is 32 CSS
-              // px taller than the visible surface and the sidebar bottom bar
-              // is clipped at y=1777. Reserve the same top strip from the
-              // bottom for stable split: 72 + 63 = 135px / 2.25 = 60 CSS px.
-              const splitTopReservePx: number = skipSplitTop ? barRefPx : 0;
-              const bottomPublishPx: number = bottomPx + splitTopReservePx;
-              if (fullscreenLike && this.ohsidianBarsHidden) {
-                bottomInset = bottomPublishPx / density;
+              const splitViewportOwnsAvoidance: boolean =
+                touchWindowed && publishedStatus === window.WindowStatusType.SPLIT_SCREEN;
+              if (splitViewportOwnsAvoidance) {
+                // Non-immersive ArkUI layout already places the XComponent in
+                // the safe area. The engine viewport below is now the real
+                // XComponent rectangle (window minus the measured avoid
+                // strips), so applying getWindowAvoidArea values here again
+                // would double-pad the web content.
+                topInset = 0;
+                bottomInset = 0;
+              } else if (fullscreenLike && this.ohsidianBarsHidden) {
+                bottomInset = bottomPx / density;
               } else {
                 // Publish the real safe area in BOTH touch windowed forms. The
                 // rev253 SPLIT top=0 calibration stays retired.
                 topInset = topPx / density;
-                bottomInset = bottomPublishPx / density;
+                bottomInset = bottomPx / density;
               }
               // FIX-H: one throttled line makes the next drag log answer which
               // input was dirty (drawableTop, drawableHeight, avoid, bars).
@@ -4864,7 +4887,6 @@ export class WebAbility extends WebBaseAbility {
                   prop.drawableRect.width + ',' + prop.drawableRect.height +
                   ' avoidTop=' + avoidTopPx + ' barsB=' + bars.systemPx + '/' + bars.indicatorPx +
                   '/' + bars.cutoutPx + ' carve=' + bottomCarvePx + ' overhang=' + overhangPx +
-                  ' skipSplitTop=' + skipSplitTop + ' splitTopReserve=' + splitTopReservePx +
                   ' status=' + publishedStatus + ' touchWin=' + touchWindowed + ' full=' + fullscreenLike +
                   ' -> insets ' + topInset.toFixed(1) + ',' + bottomInset.toFixed(1));
               }
@@ -4878,11 +4900,7 @@ export class WebAbility extends WebBaseAbility {
                 let keptTop: boolean = false;
                 let keptBottom: boolean = false;
                 if (!(fullscreenLike && this.ohsidianBarsHidden)) {
-                  if (skipSplitTop) {
-                    // Never let a pre-split/stale fullscreen-like frame restore
-                    // the top inset after the stable split rect is published.
-                    this.ohsidianWindowedGoodInsetTop = 0;
-                  } else if (topInset === 0 && this.ohsidianWindowedGoodInsetTop > 0) {
+                  if (topInset === 0 && this.ohsidianWindowedGoodInsetTop > 0) {
                     topInset = this.ohsidianWindowedGoodInsetTop;
                     keptTop = true;
                   } else if (topInset > 0) {
@@ -5168,7 +5186,7 @@ export class WebAbility extends WebBaseAbility {
       // Same per-side viewport computation as the geometry listeners (the old
       // inline formula subtracted the status bar a second time).
       this.nativeContext.OnWindowRectChange(this.xcomponentId,
-        this.ohsidianComputeViewportBound(windowClass.getWindowProperties()), 0);
+        this.ohsidianComputeViewportBound(windowClass.getWindowProperties(), -1, windowClass), 0);
     });
   }
 

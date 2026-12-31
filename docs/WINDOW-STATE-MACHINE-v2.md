@@ -816,16 +816,15 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走显示区钳制（按�
 
 ### 落地记录：2026-12-31 避让几何按屏幕交集、拖动后重武装与浮窗入场归位
 
-> 2026-12-31 稍后真机复核更正：稳态触摸 SPLIT 的顶部重新固定为 0（`skipSplitTop`），
-> 仅 FLOATING/全屏/过渡帧按屏幕交集发布；通用工作区钳制也不再移动普通平板触摸
-> FLOATING/SPLIT。MatePad Air 配对后实测 `win=0,0,1391,1840`、
-> `avoidTop=72 barsB=0/63/0 carve=0 overhang=0 -> insets 0,60`，顶部空带不再存在；
-> 分屏 one-step 动画帧 `win=-1265,0,...` 不再触发 `moveWindowTo`。后续进一步发现
-> 渲染层 innerHeight=818 CSS 而 Web XComponent 仅 1705px 高（界面树
-> `[0,72][1828,1777]`），于是稳态 SPLIT 的底部 inset 另加 72px 顶条占用：
-> `splitTopReservePx=barRefPx`、`bottomPublishPx=bottomPx+splitTopReservePx`。
-> 1391 与 1855 两宽度均实测 `insets 0,60`，侧栏底部工具条完整可见。详见顶部最新
-> CHANGELOG 条目与 `WINDOW-BEHAVIOR.md` §12.5/§12.8。
+> 2026-12-31 真机复核 + 华为官方安全区语义：触摸 SPLIT 保持非沉浸式布局
+> （`setWindowLayoutFullScreen(false)`），ArkUI 已把组件放进状态栏/导航条避让后的
+> 安全区；引擎视口不能再取完整 `windowRect`。`ohsidianComputeViewportBound` 对 SPLIT
+> 扣除 `getWindowAvoidArea` 的 `topPx` / `bottomPx`：本机 1840 - 72 - 63 = 1705px。
+> MatePad Air 实测推送 1391×1705 / 1855×1705，渲染层报告 `w=619/825, h=758@2.25`，
+> `insets=0,0`，侧栏底部工具条完整可见。`skipSplitTop`、`splitTopReservePx` 与
+> “把顶条高度加到底部 inset”的临时逻辑已全部删除。分屏 one-step 动画帧
+> `win=-1265,0,...` 也不再触发 `moveWindowTo`。详见顶部最新 CHANGELOG 条目与
+> `WINDOW-BEHAVIOR.md` §12.5/§12.8。
 
 - **顶部 FIX-A / 底部 FIX-B**：顶 inset = `max(0, 状态栏参考高 - windowRect.top -
   drawableRect.top)`；底 inset = `max(三系统条, drawable carve, 视口底边出屏量)`。

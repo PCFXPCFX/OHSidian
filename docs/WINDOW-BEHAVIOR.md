@@ -44,12 +44,13 @@ FULL_SCREEN 驱逐事件立即调用 `ohsidianForceFullscreenWindow`；若驱逐
 
 **形态与物理摆放分离（I6）**：普通平板、非 PC、非自由多窗时，`WindowShape` 仍可记录
 `FREE_FLOAT`/`SPLIT`/`MAXIMIZED` 等真实系统摆放，但 `publishValue()` 始终发布 `TOUCH`：
-不会启动桌面布局、系统标题栏或桌面侧栏。FLOATING/SPLIT 使用分屏/浮窗的实际
-`drawableRect` 作触摸视口（本机与 `windowRect` 等大），`layoutFullscreen=false`，几何走
-钳制而不是强制整屏。顶部系统条由 `getWindowAvoidArea(...).topRect` 单独报告，不能靠
-`drawableRect` 扣除。触摸 FLOATING 继续按屏幕交集发布真实顶部安全区；稳定触摸 SPLIT
-的顶部发布 0（分屏标签行自行避开系统居中拖动点，叠加整块顶部 inset 会出现额外空白），
-底部仍发布真实安全区；
+不会启动桌面布局、系统标题栏或桌面侧栏。FLOATING 使用实际 `drawableRect` 作触摸
+视口，`layoutFullscreen=false`，几何走钳制而不是强制整屏。触摸 SPLIT 同样保持
+`layoutFullscreen=false`：按华为官方语义，ArkUI 已自动把组件放进状态栏/导航条避让后的
+安全区，因此引擎视口取 `windowRect` 扣除 `getWindowAvoidArea` 顶部、底部避让后的
+实际 XComponent 区域（2026-12-31 本机为 72px 顶条 + 63px 手势区，高度 1705px），
+不在浏览器内重复发布顶部或底部 padding；FLOATING 仍按屏幕交集发布真实顶部安全区、
+按底部三源/出屏量发布底部安全区；
 2026-12-31 的日志实证修正：顶部避让 = 屏幕锚定状态栏与视口**屏幕顶边**的交集（浮窗在
 状态栏下方时正确值为 0），底部再并入 `drawableRect` 雕刻量与视口底边出屏量；rev255 的
 浮窗视口钳制已撤除（窗口化摆放的引擎不采纳推送，且会污染闭环校准），改由 insets +
@@ -410,11 +411,6 @@ carve 也为 0，但窗口底边在屏幕外 98px，发布 `bottom=0`。现改�
   `topPx = max(0, barRefPx - windowRect.top - drawableRect.top)`，
   `insetsTop = topPx / densityPixels`。日志场景：`87 - 242 - 0 = 0`；全屏保持同一
   数值。浮窗低于状态栏时不再产生幽灵空带。
-- **稳态分屏顶部为 0**：当 `touchWindowed && !fullscreenLike` 且状态为
-  `SPLIT_SCREEN` 时，`skipSplitTop=true`，`topPx=0`，并清空顶部好值缓存，避免过渡期
-  的 32 CSS px 正读数被后续零值守卫复活。分屏标签行自身避开系统居中拖动点；真机
-  配对后发布 `insetsTop=0`。尚未离开展开态的 fullscreen-like 过渡帧、FLOATING 与
-  全屏仍按上面的屏幕交集公式处理。
 - **底部（FIX-B）**：`ohsidianBottomBarPx` 返回 `OhsidianBottomBars`，分别保留
   `systemPx` / `indicatorPx` / `cutoutPx`（每个仍与 `drawableRect` 视口求交，避免与
   雕刻重复计入）。发布段再计算
@@ -424,28 +420,32 @@ carve 也为 0，但窗口底边在屏幕外 98px，发布 `bottom=0`。现改�
   按 `max(0, vpBottomPx - primaryDisplay.height)` 计算；外接屏/扩展屏上的窗口合法地位于
   主屏之外，不产生幻象 overhang（审计 F-2）。最终
   `bottomPx = max(systemPx, indicatorPx, cutoutPx, bottomCarvePx, overhangPx)`。
-  一般形态发布 `insetsBottom = bottomPx / densityPixels`；稳态触摸 SPLIT 的底部
-  另加顶部分屏条占用的高度（见下段）。日志场景：
+  一般形态发布 `insetsBottom = bottomPx / densityPixels`；稳定触摸 SPLIT 的底部值
+  用于缩减安全区视口高度（见下段），不再发布到 CSS。日志场景：
   `242 + 1696 - 0 - 1840 = 98px = 43.6dip`，大于 32px CSS 地板，因此必须进入 inset。
   出屏量不再只是"三源都读不到"时的回退，而是始终参与 `max`；三源缺失不能抹掉它。
   系统栏主动隐藏的 `fullscreenLike && ohsidianBarsHidden` 分支仍只发布底部。
-- **稳态分屏底部补偿（2026-12-31 真机）**：渲染层的 `innerHeight` 仍是整个窗口
-  （分屏 1855×1840 时回显 `w=825,h=818@2.25`），但真正的 Web XComponent 被上下
-  分屏区域夹住：真机 UI 树实测为 `[0,72][1828,1777]`（1828×1705），即顶部 72px
-  分屏条在 XComponent 之上、底部 63px 手势区在它之下。`skipSplitTop` 已把顶部发布为
-  0（标签行从顶条下方开始），因此必须把顶部 72px 也从底部让出，否则按 818 CSS px
-  排版的页面底部还有 32 CSS px 在可视区外。稳定 SPLIT 时：
-  `splitTopReservePx = skipSplitTop ? barRefPx : 0`，
-  `bottomPublishPx = bottomPx + splitTopReservePx`，
-  `insetsBottom = bottomPublishPx / densityPixels`。本机 `(63+72)/2.25=60 CSS px`。
-  FLOATING、全屏、窗口形态与过渡帧的 `splitTopReservePx=0`，不受影响。
-- 旧版 `skipSplitTop` 的稳态 SPLIT 顶部 0 在 rev255 被删除，2026-12-31 真机复核恢复；
-  `fullscreenLike || touchWindowed` 外层门不动
-  （PC 自由窗仍由自身标题栏/窗口形态处理，不进入这条移动安全区路径）。
+- **触摸 SPLIT 安全区视口（2026-12-31 官方语义）**：华为《开发应用沉浸式效果》规定
+  `setWindowLayoutFullScreen(false)` 时组件布局已避让状态栏/导航条，`true` 时才需要
+  页面按 `getWindowAvoidArea()` 的避让区自行 padding；《应用布局适配智慧多窗》要求用
+  `windowSizeChange` / `windowRect` 按窗口尺寸调整布局
+  （[官方文档](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/arkts-develop-apply-immersive-effects)、
+  [智慧多窗](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/multi-window-layout-adapt)）。
+  本机 UI 树实测 Web XComponent 为 `[0,72][1828,1777]`（1828×1705），渲染层却因
+  `OnWindowSizeChange` 拿到完整 1855×1840 而报告 `w=825,h=818@2.25`，底部 32 CSS px
+  被裁。`ohsidianComputeViewportBound(prop, status, frameWindow)` 现在对
+  `!inWindowForm && status=SPLIT_SCREEN` 用本节的 `topPx`、底部 `bottomPx`
+  （三源、carve、overhang）计算 `height = windowRect.height - topPx - bottomPx`：
+  本机 `1840 - 72 - 63 = 1705px`。`windowSizeChange` / `windowRectChange` /
+  `windowEvent` / `avoidAreaChange` 与 `ohsidianPushWindowSize` 都传 `Window` 走同一
+  函数。SPLIT 的 CSS `insetsTop/insetsBottom` 发布 0，因为安全区已经由 ArkUI 放进
+  XComponent 的实际尺寸，不再需要二次 padding。代码中无 72 / 60 常量；数值全部来自
+  `getWindowAvoidArea`。`skipSplitTop`、`splitTopReservePx`、`bottomPublishPx` 均不存在。
+  FLOATING、全屏、PC/自由窗保持原路径。
 
 **诊断（FIX-H）**：发布段在守卫前以 500ms 节流输出
 `[OHSidian] avoid inputs: win=l,t,w,h draw=l,t,w,h avoidTop= barsB=sys/nav/cutout carve=
-overhang= skipSplitTop= splitTopReserve= status= touchWin= full= -> insets top,bottom`。
+overhang= status= touchWin= full= -> insets top,bottom`。
 下一份拖动日志可直接看出是
 `drawableTop`、`drawableHeight`、`avoid` 还是 `bars` 在过渡期变脏。
 
@@ -497,12 +497,12 @@ FIX-B 的 insets 与 FIX-F 的入场归位表达，不再借用无效的视口�
 `BUILD_VERIFIED`（最终 HAP 摘要见 [CHANGELOG](CHANGELOG.md) 本轮条目）+
 `DEVICE_VERIFIED`（2026-12-31 MatePad Air / BKY-W10，API 26，密度 2.25）：
 系统“分屏”入口配对浏览器后 `win=0,0,1391,1840`、`avoidTop=72`、`barsB=0/63/0`、
-`carve=0`、`overhang=0`、`skipSplitTop=true`、`splitTopReserve=72`，稳定发布
-`insets=0,60`；随后把分隔条拖到 1855×1840，日志与视图宽度同步变化而
-`insets` 仍为 `0,60`，渲染层回显 `insetTop=0, insetBottom=60`。UI 树实测
-XComponent 为 1828×1705，而渲染层为 825×818 CSS@2.25；文件列表侧栏打开后，
-底部搜索输入、齿轮、图钉和文件计数均完整位于窗内，顶部标签行也没有额外空白。
-未取得 `USER_ACCEPTED`，未做 PC/自由多窗真机回归。
+`carve=0`、`overhang=0`，稳定发布 `insets=0,0`，推送视口 `1391×1705`，渲染层报告
+`w=619,h=758@2.25, insetTop=0, insetBottom=0`。把分隔条拖到 1855×1840 后，推送
+`1855×1705`，渲染层报告 `w=825,h=758@2.25`，insets 仍为 `0,0`。UI 树实测
+XComponent 分别为 1364×1705 / 1828×1705（对应窗口 1391 / 1855 减去 72px 顶条与
+63px 底条）；文件列表侧栏打开后，底部搜索输入、齿轮、图钉和文件计数均完整位于窗内，
+顶部标签行也正常。未取得 `USER_ACCEPTED`，未做 PC/自由多窗真机回归。
 
 复测时抓取 `[OHSidian] avoid inputs`、`viewport pushed`、`windowed settle`、
 `stale-zero guard kept insets`、`windowed geometry changed, settle re-armed`、

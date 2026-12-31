@@ -404,13 +404,16 @@ try {
       abilitySrc.includes('? Math.min(avoidTopPx, this.ohsidianStatusBarPx) : avoidTopPx;') &&
       abilitySrc.includes('barRefPx - prop.windowRect.top - prop.drawableRect.top') &&
       abilitySrc.includes('topInset = topPx / density;'),
-    'stable touch SPLIT does not add the pre-split top inset above its own tab row':
-      abilitySrc.includes('const skipSplitTop: boolean = touchWindowed && !fullscreenLike &&') &&
-      abilitySrc.includes('publishedStatus === window.WindowStatusType.SPLIT_SCREEN;') &&
-      abilitySrc.includes('const topPx: number = skipSplitTop ? 0 : Math.max(0,') &&
-      abilitySrc.includes('if (skipSplitTop) {') &&
-      abilitySrc.includes('this.ohsidianWindowedGoodInsetTop = 0;') &&
-      abilitySrc.includes("' skipSplitTop=' + skipSplitTop + ' splitTopReserve=' + splitTopReservePx +"),
+    'non-immersive touch SPLIT feeds its measured safe viewport (official pattern)':
+      abilitySrc.includes('const splitViewportOwnsAvoidance: boolean =') &&
+      abilitySrc.includes('touchWindowed && publishedStatus === window.WindowStatusType.SPLIT_SCREEN;') &&
+      abilitySrc.includes('topInset = 0;') &&
+      abilitySrc.includes('bottomInset = 0;') &&
+      abilitySrc.includes('liveStatus === window.WindowStatusType.SPLIT_SCREEN) {') &&
+      abilitySrc.includes('base.height = Math.max(0, base.height - topPx - bottomPx);') &&
+      abilitySrc.includes('this.ohsidianComputeViewportBound(data.getWindowProperties(), -1, data);') &&
+      !abilitySrc.includes('skipSplitTop') &&
+      !abilitySrc.includes('splitTopReservePx'),
     'rev254 P1 avoidAreaChange accepts SYSTEM/NAV/CUTOUT; status-bar side effects stay SYSTEM-only':
       abilitySrc.includes('const avoidType: window.AvoidAreaType = data.type;') &&
       abilitySrc.includes('avoidType !== window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR') &&
@@ -459,9 +462,7 @@ try {
       abilitySrc.includes('? Math.max(0, vpBottomPx - primaryDisp.height) : 0;') &&
       abilitySrc.includes('const bottomPx: number = Math.max(bars.systemPx, bars.indicatorPx, bars.cutoutPx,') &&
       abilitySrc.includes('bottomCarvePx, overhangPx);') &&
-      abilitySrc.includes('const splitTopReservePx: number = skipSplitTop ? barRefPx : 0;') &&
-      abilitySrc.includes('const bottomPublishPx: number = bottomPx + splitTopReservePx;') &&
-      abilitySrc.includes('bottomInset = bottomPublishPx / density;'),
+      abilitySrc.includes('bottomInset = bottomPx / density;'),
     'rev255 bottom good-value cache survives FLOATING <-> SPLIT but top is re-learned':
       abilitySrc.includes('const enteredOrLeftFamily: boolean = previous === -1 || placement === -1;') &&
       abilitySrc.includes('if (enteredOrLeftFamily) {') &&
@@ -471,7 +472,8 @@ try {
       !abilitySrc.includes('ohsidianClampFloatingViewport') &&
       !abilitySrc.includes('clampStatus') &&
       !abilitySrc.includes('floating viewport clamped') &&
-      abilitySrc.includes('private ohsidianComputeViewportBound(prop: window.WindowProperties, status: number = -1): WindowBound'),
+      abilitySrc.includes('private ohsidianComputeViewportBound(prop: window.WindowProperties, status: number = -1,') &&
+      abilitySrc.includes('frameWindow?: window.Window): WindowBound'),
     'viewport calibration refuses to learn in touch-windowed placement (FIX-G)':
       abilitySrc.includes('if (this.ohsidianTouchWindowedPlacement(this.ohsidianWindowStatusType(win)) !== -1) {') &&
       !abilitySrc.includes('this.ohsidianClampFloatingViewport(bound, liveStatus);'),
