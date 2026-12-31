@@ -397,10 +397,15 @@ try {
       abilitySrc.includes('if (fullscreenLike || touchWindowed) {') &&
       abilitySrc.includes('if (fullscreenLike && this.ohsidianBarsHidden) {') &&
       abilitySrc.includes('private ohsidianTopBarPx(win: window.Window, prop: window.WindowProperties): number'),
-    'rev255 split top and floating top both publish the real safe area; device calibration is gone':
+    'screen-intersection top inset: status bar minus window screen top and drawable offset':
       !abilitySrc.includes('skipSplitTop') &&
       !abilitySrc.includes('SPLIT\'s calibrated top=0') &&
-      abilitySrc.includes('topInset = this.ohsidianTopBarPx(frameWindow, prop) / density;'),
+      abilitySrc.includes('private ohsidianStatusBarPx: number = 0;') &&
+      abilitySrc.includes('if (publishedStatus !== window.WindowStatusType.SPLIT_SCREEN && avoidTopPx > 0) {') &&
+      abilitySrc.includes('this.ohsidianStatusBarPx = avoidTopPx;') &&
+      abilitySrc.includes('? Math.min(avoidTopPx, this.ohsidianStatusBarPx) : avoidTopPx;') &&
+      abilitySrc.includes('barRefPx - prop.windowRect.top - prop.drawableRect.top') &&
+      abilitySrc.includes('topInset = topPx / density;'),
     'rev254 P1 avoidAreaChange accepts SYSTEM/NAV/CUTOUT; status-bar side effects stay SYSTEM-only':
       abilitySrc.includes('const avoidType: window.AvoidAreaType = data.type;') &&
       abilitySrc.includes('avoidType !== window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR') &&
@@ -436,29 +441,59 @@ try {
       abilitySrc.includes('this.ohsidianWindowedGoodInsetBottom = 0;') &&
       (abilitySrc.match(/this\.ohsidianCancelWindowedSettle\(\);/g) || []).length >= 2 &&
       (abilitySrc.match(/this\.ohsidianResetWindowedSettleState\(\);/g) || []).length >= 2,
-    'rev254 P5 bottom inset max includes TYPE_CUTOUT':
+    'rev254 P5 bottom bars keep TYPE_SYSTEM/NAV/CUTOUT as separate components':
+      abilitySrc.includes('class OhsidianBottomBars {') &&
       abilitySrc.includes('const cutoutRect: window.Rect =') &&
       abilitySrc.includes('win.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT).bottomRect') &&
-      abilitySrc.includes('barPx = Math.max(barPx, this.ohsidianBottomRectPx(cutoutRect, viewportTop, viewportBottom));') &&
-      abilitySrc.includes('private ohsidianBottomRectPx(rect: window.Rect, viewportTop: number,'),
-    'rev255 avoid insets use Rect position and existing drawable carve on both edges':
-      abilitySrc.includes('const rectBottom: number = rect.top + rect.height;') &&
-      abilitySrc.includes('return Math.max(0, Math.min(rectBottom, viewportBottom) - viewportTop);') &&
-      abilitySrc.includes('if (sawAvoidRect) {') &&
+      abilitySrc.includes('out.cutoutPx = this.ohsidianBottomRectPx(cutoutRect, viewportTop, viewportBottom);') &&
       abilitySrc.includes('Math.min(viewportBottom - rect.top, viewportBottom - viewportTop)'),
+    'bottom inset max combines bars, drawable carve and off-screen overhang':
+      abilitySrc.includes('const bottomCarvePx: number = Math.max(0,') &&
+      abilitySrc.includes('prop.windowRect.height - prop.drawableRect.top - prop.drawableRect.height);') &&
+      abilitySrc.includes('const vpBottomPx: number = prop.windowRect.top + prop.windowRect.height - bottomCarvePx;') &&
+      abilitySrc.includes('const overhangPx: number = Math.max(0, vpBottomPx - disp.height);') &&
+      abilitySrc.includes('const bottomPx: number = Math.max(bars.systemPx, bars.indicatorPx, bars.cutoutPx,') &&
+      abilitySrc.includes('bottomCarvePx, overhangPx);') &&
+      abilitySrc.includes('bottomInset = bottomPx / density;'),
     'rev255 bottom good-value cache survives FLOATING <-> SPLIT but top is re-learned':
       abilitySrc.includes('const enteredOrLeftFamily: boolean = previous === -1 || placement === -1;') &&
       abilitySrc.includes('if (enteredOrLeftFamily) {') &&
       abilitySrc.includes('this.ohsidianWindowedGoodInsetBottom = 0;') &&
       abilitySrc.includes('this.ohsidianWindowedGoodInsetTop = 0;'),
-    'rev255 touch FLOATING viewport is clamped to the display intersection only':
-      abilitySrc.includes('private ohsidianClampFloatingViewport(bound: WindowBound, status: number): void') &&
-      abilitySrc.includes('status !== window.WindowStatusType.FLOATING || this.ohsidianInWindowForm(status)') &&
-      abilitySrc.includes('const right: number = Math.min(disp.width, bound.left + bound.width);') &&
-      abilitySrc.includes('const bottom: number = Math.min(disp.height, bound.top + bound.height);') &&
-      abilitySrc.includes('bound.width = right - left;') &&
-      abilitySrc.includes('bound.height = bottom - top;') &&
-      abilitySrc.includes('this.ohsidianClampFloatingViewport(bound, clampStatus);'),
+    'rev255 viewport clamp is withdrawn; no floating viewport clamping remains':
+      !abilitySrc.includes('ohsidianClampFloatingViewport') &&
+      !abilitySrc.includes('clampStatus') &&
+      !abilitySrc.includes('floating viewport clamped') &&
+      abilitySrc.includes('private ohsidianComputeViewportBound(prop: window.WindowProperties, status: number = -1): WindowBound'),
+    'viewport calibration refuses to learn in touch-windowed placement (FIX-G)':
+      abilitySrc.includes('if (this.ohsidianTouchWindowedPlacement(this.ohsidianWindowStatusType(win)) !== -1) {') &&
+      !abilitySrc.includes('this.ohsidianClampFloatingViewport(bound, liveStatus);'),
+    'same-placement geometry change re-arms the ladder and invalidates good caches (FIX-C/D)':
+      abilitySrc.includes('private ohsidianWindowedSettleRectSig: string = \'\';') &&
+      abilitySrc.includes('private ohsidianWindowedRectSignature(frameWindow: window.Window): string') &&
+      abilitySrc.includes('const sig: string = this.ohsidianWindowedRectSignature(frameWindow);') &&
+      abilitySrc.includes('if (sig !== \'\' && sig !== this.ohsidianWindowedSettleRectSig) {') &&
+      abilitySrc.includes('this.ohsidianWindowedSettleRectSig = sig;') &&
+      abilitySrc.includes('windowed geometry changed, settle re-armed') &&
+      abilitySrc.includes('this.ohsidianWindowedSettlePrev = this.ohsidianPublishedInsetsSnapshot();') &&
+      abilitySrc.includes('this.ohsidianArmWindowedSettle(frameWindow,') &&
+      abilitySrc.includes('OHSIDIAN_WINDOWED_SETTLE_FIRST_MS);'),
+    'restored touch FLOATING window is moved on-screen only at placement entry (FIX-F)':
+      abilitySrc.includes('private ohsidianMoveFloatingOnScreen(winObj: window.Window): void') &&
+      abilitySrc.includes('const overL: number = Math.max(0, -rect.left);') &&
+      abilitySrc.includes('const overR: number = Math.max(0, rect.left + rect.width - disp.width);') &&
+      abilitySrc.includes('const overB: number = Math.max(0, rect.top + rect.height - disp.height);') &&
+      abilitySrc.includes('if (worst <= 24 || this.ohsidianOverhangMoves >= 2) {') &&
+      abilitySrc.includes('winObj.moveWindowTo(clampedLeft, clampedTop)') &&
+      abilitySrc.includes('if (this.ohsidianTouchWindowedPlacement(status) === window.WindowStatusType.FLOATING) {') &&
+      abilitySrc.includes('windowedPlacement === window.WindowStatusType.FLOATING') &&
+      abilitySrc.includes('this.ohsidianMoveFloatingOnScreen(frameWindow);'),
+    'windowed avoid inputs diagnostic line is present (FIX-H)':
+      abilitySrc.includes('[OHSidian] avoid inputs: win=') &&
+      abilitySrc.includes('avoidTop=') &&
+      abilitySrc.includes('barsB=') &&
+      abilitySrc.includes('overhang=') &&
+      abilitySrc.includes('avoidLogNow - this.ohsidianAvoidInputsLogAt >= 500'),
     'Issue #3 clamp allows ordinary-tablet FLOATING/SPLIT into the clamp':
       abilitySrc.includes('if (!this.ohsidianInWindowForm(status) && !this.ohsidianHasLiveWindowPlacement(status)) {') &&
       abilitySrc.includes('if (inWindowForm || liveWindowPlacement) {'),

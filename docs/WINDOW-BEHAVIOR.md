@@ -48,8 +48,11 @@ FULL_SCREEN 驱逐事件立即调用 `ohsidianForceFullscreenWindow`；若驱逐
 `drawableRect` 作触摸视口（本机与 `windowRect` 等大），`layoutFullscreen=false`，几何走
 钳制而不是强制整屏。顶部系统条由 `getWindowAvoidArea(...).topRect` 单独报告，不能靠
 `drawableRect` 扣除。rev255 起触摸 FLOATING/SPLIT 都发布真实顶部与底部安全区；
-BKY-W10 类拖拽点式横条设备在分屏 tab 行上方可能出现一条系统色带，这是安全区语义的
-外观代价，不再按单机常量隐藏。
+2026-12-31 的日志实证修正：顶部避让 = 屏幕锚定状态栏与视口**屏幕顶边**的交集（浮窗在
+状态栏下方时正确值为 0），底部再并入 `drawableRect` 雕刻量与视口底边出屏量；rev255 的
+浮窗视口钳制已撤除（窗口化摆放的引擎不采纳推送，且会污染闭环校准），改由 insets +
+FLOATING 入场归位处理。BKY-W10 类拖拽点式横条设备在分屏 tab 行上方可能出现一条系统
+色带，这是安全区语义的外观代价，不再按单机常量隐藏。
 从 `FREE_FLOAT`/`SPLIT` 最大化，以及收到 `FULL_SCREEN`，都落回 `TOUCH_FULL` 并恢复
 整屏交互；PC 模式、2in1、自由多窗的桌面呈现规则不变。
 
@@ -122,7 +125,8 @@ BKY-W10 类拖拽点式横条设备在分屏 tab 行上方可能出现一条系�
 
 | 形态 | 函数 | 行为 |
 |---|---|---|
-| 窗口形态，及普通平板实时 FLOATING/SPLIT（触摸呈现） | `ohsidianClampWindowToWorkArea` | 只处理 FLOATING/SPLIT、主显示器（尺寸取主显示区）；越界时平移回显示区并保留用户尺寸；任何窗口大于显示区时缩到显示区（含 browser2+）。8 像素内偏差不纠正；只在窗口状态/模式应用时触发（拖动中不抢窗口） |
+| 窗口形态，及普通平板实时 SPLIT（触摸呈现） | `ohsidianClampWindowToWorkArea` | 只处理 FLOATING/SPLIT、主显示器（尺寸取主显示区）；越界时平移回显示区并保留用户尺寸；任何窗口大于显示区时缩到显示区（含 browser2+）。8 像素内偏差不纠正；只在窗口状态/模式应用时触发（拖动中不抢窗口） |
+| 普通平板触摸 FLOATING（仅摆放进入时） | `ohsidianMoveFloatingOnScreen` | 恢复态窗口超出屏幕 >24px 时平移回显示区（保留尺寸，不缩放）；只由摆放进入 FLOATING 触发，每舞台最多 2 次，失败只记日志。拖动期间的几何事件不调用它，用户可主动把窗口停在屏边 |
 | 其余触摸形态 | `ohsidianForceFullscreenWindow` | 矩形与显示区近似相等且位于原点时跳过；否则缩放为显示区并移到原点 |
 
 失败重试上限一次。错误码 1300002 表示系统仍在过渡，此时等待 350 毫秒再试一次。
@@ -349,6 +353,15 @@ reload 次数，还可能把本可合并的一次 reload 拖成两次。原门�
 期间 `ohsidianScheduleViewportReconcile` 不另排 300ms 定时器，避免重复发布或把有界
 截止时间不断后移。阶梯结束后的普通窗口事件仍走原有单次 reconcile。
 
+**同摆放的几何后置梯（2026-12-31）**：拖动 divider 只改变 `windowRect`，摆放仍是
+SPLIT，所以只按摆放变化武装的阶梯不会启动，而 180ms 去抖发布可能读到 WMS 过渡值。
+因此 `ohsidianSchedulePublishMode` 在去抖回调发布之后，用 8px 粒度的
+`ohsidianWindowedRectSignature`（`ohsidianWindowedSettleRectSig`）比较窗口矩形：同一
+触摸摆放内矩形发生实质变化时，取消在飞样本、**清空顶部与底部好值缓存**，再按同一
+300/800/1500ms 阶梯重新武装。比较在去抖回调里进行，连续拖动只会不断重置去抖，安静
+后才开始阶梯；摆放进入时记录当前签名，避免入场后的首个几何事件重复武装。阶梯步直接
+调用发布，不经过本函数，不会递归。
+
 ### 12.3 陈旧零值保护（P4）
 
 `ohsidianPublishSystemMode` 在 `touchWindowed` 成立时执行零值保护，包括窗口状态仍是
@@ -359,6 +372,10 @@ FLOATING/SPLIT、但几何短暂 `fullscreenLike` 的拖动过渡帧。有效 in
   `[OHSidian] stale-zero guard kept insets ...`；本次读到非 0 ⇒ 立即更新缓存。
 - **底部缓存跨 FLOATING↔SPLIT 保留**，因为两种摆放共享同一条底部手势区；
   **顶部缓存每次摆放切换都清空**并重新学习，两种形态的顶部条高度不同。
+- **几何签名变化即失效（2026-12-31）**：同一摆放内 `windowRect` 变化超过 8px 粒度时
+  顶部与底部缓存一并清空，下一个阶梯步以当前几何重新填充。缓存只是过渡零值的短期
+  保护，不是"曾经非零就永久保留"；它曾把浮窗低于状态栏时正确的 0 顶回 38.67dip，
+  该幽灵值由几何交集公式与签名失效共同消除。
 - 进入或离开窗口族时清空顶部和底部缓存；舞台创建/销毁也清空。离开到触摸全屏、PC、
   自由多窗或 2in1 后不会留下幽灵 padding。
 - 系统栏主动隐藏（`fullscreenLike && ohsidianBarsHidden`）时顶部 0 是期望值，
@@ -374,39 +391,86 @@ touch-mode 的 `resize` 处理器先清 `lastModeRaw` 与 `modeCacheValid`（调
 200ms 轮询。只清原始 key 不够，因为 `readMode()` 会返回旧的已解析 `modeCfgCache`。
 视口上报仍按原 250ms 去抖，200ms/隐藏态 1s 的全局轮询节奏不变。
 
-### 12.5 真实边缘与避让矩形（rev255）
+### 12.5 避让几何：屏幕交集与底部溢出（2026-12-31 修正）
 
-`getWindowAvoidArea` 返回的是**窗口坐标系**的矩形，不是单一高度值。旧实现只取
-`topRect.height`、`bottomRect.height`，会把窗口外或已被 `drawableRect` 挖除的条重复计入。
-rev255 的 `ohsidianTopBarPx` / `ohsidianBottomBarPx` 改为：
+rev255 曾把 `getWindowAvoidArea` 当作窗口内矩形并与 `drawableRect` 求交。2026-12-31
+的 MatePad Air HiLog（外部取证，未入库）证明这一假设不成立：窗口位于屏幕
+`1983,242 954×1696`、屏幕 `2800×1840` 时，`TYPE_SYSTEM.topRect` 仍上报完整状态栏
+87px（`Avoidarea changes,type:0,statusBarHeight:87`），而 `drawableRect.top=0`，
+旧公式发布了 `87/2.25 = 38.67dip`；窗口顶边实际比状态栏下沿低 155px。底部三源全 0、
+carve 也为 0，但窗口底边在屏幕外 98px，发布 `bottom=0`。现改为：
 
-- 顶部：只取 `topRect` 与可绘制视口相交部分的底边到视口上沿（等价于
-  `min(topRect.top + height, viewportBottom) - viewportTop`，负数钳 0），不再重复扣
-  `drawableRect.top`。
-- 底部：`TYPE_SYSTEM`、`NAVIGATION_INDICATOR`、`CUTOUT` 分别计算视口底边到各自
-  `bottomRect.top` 的距离并取最大，已被 `drawableRect` 底部挖除的部分不会重复计入。
-- 三类底部矩形都未上报时保留 `windowRect.height - drawableRect.top - drawableRect.height`
-  差值的回退。矩形存在但完全在视口外时结果为 0，不启用这个回退。
-- 旧版 `skipSplitTop` 设备校准已删除，顶部值只由真实边缘/矩形位置决定。
+- **顶部（FIX-A）**：`ohsidianTopBarPx` 只读 `TYPE_SYSTEM.topRect.height`（原始状态栏
+  高度，物理 px）。发布段在 `publishedStatus !== SPLIT_SCREEN && avoidTopPx > 0` 时刷新
+  `ohsidianStatusBarPx`；SPLIT 的 `topRect` 可能并入拖拽把手，因此参考值取
+  `min(avoidTopPx, ohsidianStatusBarPx)`（尚未采样时回落当次 `avoidTopPx`）。
+  `topPx = max(0, barRefPx - windowRect.top - drawableRect.top)`，
+  `insetsTop = topPx / densityPixels`。日志场景：`87 - 242 - 0 = 0`；分屏顶边在屏幕
+  0 处时为 38.67dip；全屏保持同一数值。浮窗低于状态栏时不再产生幽灵空带。
+- **底部（FIX-B）**：`ohsidianBottomBarPx` 返回 `OhsidianBottomBars`，分别保留
+  `systemPx` / `indicatorPx` / `cutoutPx`（每个仍与 `drawableRect` 视口求交，避免与
+  雕刻重复计入）。发布段再计算
+  `bottomCarvePx = max(0, windowRect.height - drawableRect.top - drawableRect.height)`，
+  `vpBottomPx = windowRect.top + windowRect.height - bottomCarvePx`，
+  `overhangPx = max(0, vpBottomPx - display.height)`，最终
+  `bottomPx = max(systemPx, indicatorPx, cutoutPx, bottomCarvePx, overhangPx)`，
+  `insetsBottom = bottomPx / densityPixels`。日志场景：
+  `242 + 1696 - 0 - 1840 = 98px = 43.6dip`，大于 32px CSS 地板，因此必须进入 inset。
+  出屏量不再只是"三源都读不到"时的回退，而是始终参与 `max`；三源缺失不能抹掉它。
+  系统栏主动隐藏的 `fullscreenLike && ohsidianBarsHidden` 分支仍只发布底部。
+- 旧版 `skipSplitTop` 设备校准保持删除；`fullscreenLike || touchWindowed` 外层门不动
+  （PC 自由窗仍由自身标题栏/窗口形态处理，不进入这条移动安全区路径）。
 
-### 12.6 浮窗视口钳制（rev255，H-A 候选）
+**诊断（FIX-H）**：发布段在守卫前以 500ms 节流输出
+`[OHSidian] avoid inputs: win=l,t,w,h draw=l,t,w,h avoidTop= barsB=sys/nav/cutout carve=
+overhang= status= touchWin= full= -> insets top,bottom`。下一份拖动日志可直接看出是
+`drawableTop`、`drawableHeight`、`avoid` 还是 `bars` 在过渡期变脏。
 
-`ohsidianPushWindowSize` 在校准倍率应用后，若当前摆放是触摸 `FLOATING`（非 PC/2in1/
-自由多窗），将 bound 与 `display.getDefaultDisplaySync()` 的主屏可见矩形求交：越出
-左/上边界的 origin 收回 0，越出右/下边界的尺寸缩短。仅收缩，不放大；交集为空或
-display 读取失败时保留原 bound 并记日志。`SPLIT_SCREEN`、桌面/自由窗与 2in1 不启用。
+### 12.6 视口模型：撤除 rev255 钳制与校准学习门
 
-这是手册中的 H-A 分支候选：用于 WMS 过渡缩放时 `windowRect` 超出屏幕导致布局低于可见
-表面。是否确实是用户设备的实际超界量，仍需 P2 真机数据；在拿到前不把它写成唯一根因。
+rev255 的 `ohsidianClampFloatingViewport` 已**整体删除**（`ohsidianPushWindowSize` 与
+`ohsidianCalibrateViewport` 都不再调用），`ohsidianComputeViewportBound` 回到原来的
+窗口形态 `drawableRect` / 触摸全屏 `windowRect` 口径，不做任何屏幕交集钳制。
 
-### 12.7 证据边界与复测
+撤除依据是 MatePad Air 日志的因果观测：本应用把 `817×1598` 推送了五到六次，渲染器
+回显了最新 `pushId/nonce/seq`，但 `clientWidth×dpr` 始终是 `956×1699`（整窗尺寸）；
+窗口化摆放的引擎几何由 WMS 所有，推送信号被看见并不改变布局。钳制值参与闭环校准后
+学出了无物理根据的 `817/956 = 0.854` 与 `1598/1699 = 0.941` 并锁存。出屏条带改由
+FIX-B 的 insets 与 FIX-F 的入场归位表达，不再借用无效的视口通道。
 
-rev255 的实现状态只到 `STATIC_CONFIRMED` + `UNIT_TESTED`（窗口决策、release/asar
-源码断言、文档/版本门禁）+ `BUILD_VERIFIED`（最终 HAP 见 [CHANGELOG](CHANGELOG.md) 的
-最新 rev255 记录）。本机无连接设备：P1 的可见柄/避让差值、P2 的
-`innerHeight*dpr` 与可见窗高、P3 拖动期间是否出现持续 `top>0,bottom=0` 均待真机。
+**FIX-G 学习门**：`ohsidianCalibrateViewport` 开头若
+`ohsidianTouchWindowedPlacement(live status) !== -1` 直接返回。自由多窗/窗口形态的
+密度校准不受影响（`ohsidianTouchWindowedPlacement` 对 `inWindowForm` 返回 -1）。
+此判断使用实时状态；过渡帧读到窗口摆放时跳过本轮学习是安全方向。
 
-rev255 的视口探针额外上传 `insetBottom` 与 `.view-content` 的 computed `vcBottom`，
-配合既有 `innerWidth/innerHeight/dpr/padTop/hdrY/insetTop`、hilog 的
-`viewport pushed` 与模式文件即可执行手册 §4 的 P2/部分 P1。完成矩阵前不标记
-`DEVICE_VERIFIED`，不写“已修复”。
+### 12.7 浮窗入场归位（FIX-F）
+
+右侧出屏量没有 CSS 通道（Obsidian 只消费 top/bottom 安全区），所以恢复态窗口必须
+自己移回屏内。`ohsidianMoveFloatingOnScreen` 只在
+`ohsidianTrackWindowedPlacement` 返回 true 且新摆放为 `FLOATING` 时由
+`ohsidianApplyWindowMode` 调用（首次启动即以浮窗建立摆放也包括在内）；几何监听、
+180ms 去抖与阶梯都不调用它，用户拖动中可以把窗口停在屏边。
+
+- 出屏量 `worst = max(-left, -top, left+width-display.width, top+height-display.height)`；
+  `worst <= 24px` 不处理；每个 ability 舞台最多移动 2 次
+  （`ohsidianOverhangMoves`，`ohsidianResetWindowedSettleState` 复位）。
+- 目标 `left/top` 分别钳在 `[0, display - size]`，保留窗口尺寸；窗口本身大于显示区时
+  无法靠移动完全归位，本路径不缩放它，直接返回。`moveWindowTo` 成功后强制重推视口，
+  失败只记录日志。日志前缀 `[OHSidian] floating window moved on-screen:`。
+- 触摸 `FLOATING` 不再走 `ohsidianClampWindowToWorkArea`（该函数开头直接返回）；该
+  通用钳制继续服务窗口形态、自由窗与触摸 SPLIT，避免两处 mover 同时下发移动指令。
+
+### 12.8 证据边界与复测
+
+当前实现状态为 `STATIC_CONFIRMED`（代码路径 + 手册引用的外部 HiLog 算术闭环；原始
+日志文件不在仓库内）+ `UNIT_TESTED`（窗口决策、release/asar 源码断言、文档/版本门禁）
++ `BUILD_VERIFIED`（最终 HAP 摘要见 [CHANGELOG](CHANGELOG.md) 本轮条目）。本机未连接
+设备，未安装真机：拖 divider 的具体脏读、BKY-W10 分屏空带、FLOATING 入场归位是否被
+WMS 采纳、以及悬浮窗底部 inset 的视觉效果均待真机取证，不标记 `DEVICE_VERIFIED` /
+`USER_ACCEPTED`，也不把"已修复"写成已验收结论。
+
+复测时抓取 `[OHSidian] avoid inputs`、`viewport pushed`、`windowed settle`、
+`stale-zero guard kept insets`、`windowed geometry changed, settle re-armed`、
+`floating window moved on-screen` 六类行：进入分屏静止 2s；拖动 divider 后停 3s，期望
+去抖发布一次后出现 1/3 阶梯并收敛到稳态；退出分屏回全屏；浮窗入屏与恢复态出屏各一次。
+rev255 已转正的视口探针 `insetBottom` / `vcBottom` 继续用于对照 CSS 底部避让。

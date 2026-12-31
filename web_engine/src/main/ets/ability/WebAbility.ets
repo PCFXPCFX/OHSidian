@@ -72,6 +72,15 @@ interface OhsidianWindowStateRecord {
   zoom?: number;
 }
 
+// Bottom system-bar components in physical px. They are kept separate from the
+// drawable carve and the off-screen overhang: the three are different physical
+// bands that the publish path combines with max().
+class OhsidianBottomBars {
+  systemPx: number = 0;
+  indicatorPx: number = 0;
+  cutoutPx: number = 0;
+}
+
 export class WebAbility extends WebBaseAbility {
   private static WINDOW_CLOSE: number = 1000;
   private abilityManager: AbilityManager | undefined = undefined;
@@ -264,6 +273,19 @@ export class WebAbility extends WebBaseAbility {
   // have different top bars. Stage teardown clears both.
   private ohsidianWindowedGoodInsetTop: number = 0;
   private ohsidianWindowedGoodInsetBottom: number = 0;
+  // 2026-12-31 geometry model (WINDOW-BEHAVIOR §12.5). Sampled real status-bar
+  // height in physical px. Refreshed only outside SPLIT, where TYPE_SYSTEM's top
+  // rectangle is a pure status bar and cannot include a split handle.
+  private ohsidianStatusBarPx: number = 0;
+  // 8px-granularity windowRect signature the current settle ladder knows. A
+  // material rect change with the SAME placement re-arms the ladder because a
+  // divider drag does not change the placement and otherwise never re-arms.
+  private ohsidianWindowedSettleRectSig: string = '';
+  // Per-ability budget for pulling a restored FLOATING window back on-screen.
+  // Only placement entry may spend it; dragging the window is never fought.
+  private ohsidianOverhangMoves: number = 0;
+  // 500ms throttle for the "avoid inputs" diagnostic line.
+  private ohsidianAvoidInputsLogAt: number = 0;
   // Last published insets (CSS px), valid only for the regime the ladder is
   // currently settling. The ladder stops early only after two equal, non-zero
   // readings from that regime.
@@ -1800,6 +1822,13 @@ export class WebAbility extends WebBaseAbility {
       const windowedPlacement: number = this.ohsidianTouchWindowedPlacement(status);
       const windowedPlacementChanged: boolean =
         this.ohsidianTrackWindowedPlacement(frameWindow, windowedPlacement);
+      if (windowedPlacementChanged &&
+        windowedPlacement === window.WindowStatusType.FLOATING) {
+        // 2026-12-31 FIX-F: only placement entry may pull a restored floating
+        // window back on-screen. Never run this from geometry listeners: the
+        // user is allowed to park the window partly off-screen while dragging.
+        this.ohsidianMoveFloatingOnScreen(frameWindow);
+      }
       this.ohsidianPublishSystemMode(frameWindow, status);
       this.ohsidianPushWindowSize(frameWindow, false, status);
       if (windowedPlacementChanged) {
@@ -1995,50 +2024,45 @@ export class WebAbility extends WebBaseAbility {
   //                        content avoids the status bar and the pill.
   // Re-asserted on every apply AND by the poll: the WMS re-enables its bars on
   // its own mode transitions, so a latch alone leaves them visible.
-  // Top status-bar stripe in px. AvoidArea rectangles are window-relative
-  // (HarmonyOS window docs); the old code took only Rect.height and treated an
-  // off-window rectangle as if it covered the viewport top. Compute the part
-  // that actually reaches into the drawable viewport instead. The result is
-  // ready to divide by density; drawableRect.top is already accounted for.
+  // Raw top status-bar height in physical px. On this platform TYPE_SYSTEM's
+  // top rectangle is reported screen-anchored: the 2026-12-31 device log shows
+  // a 954x1696 floating window at screen y=242 still reading 87px (the whole
+  // status bar), although it does not overlap it. The value is therefore NOT
+  // the avoidance amount by itself. The publish path intersects it with the
+  // viewport's SCREEN top edge (windowRect.top + drawableRect.top). SPLIT may
+  // merge its handle into this rectangle, so the publish path caps it with the
+  // sampled pure status-bar height (ohsidianStatusBarPx).
   private ohsidianTopBarPx(win: window.Window, prop: window.WindowProperties): number {
     try {
       const rect: window.Rect = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM).topRect;
-      const viewportTop: number = prop.drawableRect.top;
-      const viewportHeight: number = prop.drawableRect.height;
-      if (!(rect.width > 0) || !(rect.height > 0) || !(viewportHeight > 0)) {
+      if (!(rect.width > 0) || !(rect.height > 0)) {
         return 0;
       }
-      const viewportBottom: number = viewportTop + viewportHeight;
-      const rectBottom: number = rect.top + rect.height;
-      if (rectBottom <= viewportTop || rect.top >= viewportBottom) {
-        return 0;
-      }
-      return Math.max(0, Math.min(rectBottom, viewportBottom) - viewportTop);
+      return rect.height;
     } catch (topException) {
       return 0;
     }
   }
 
-  // Bottom stripe in px: the gesture indicator has its own avoid area type on
-  // HarmonyOS (the three-button bar reports through TYPE_SYSTEM). AvoidArea
-  // rectangles are window-relative, so only the portion that reaches into the
-  // viewport counts. This mirrors the top calculation and subtracts a bottom
-  // carve already present in drawableRect instead of adding it twice.
-  private ohsidianBottomBarPx(win: window.Window, prop: window.WindowProperties): number {
+  // Bottom system-bar components in physical px: the gesture indicator has its
+  // own avoid area type (the three-button bar reports through TYPE_SYSTEM), and
+  // cutout is the third source (rev254 P5). Each rect is intersected with the
+  // drawable viewport, so a strip already carved out by drawableRect is not
+  // counted twice. The caller takes max() with the drawable carve and the
+  // off-screen overhang: those are different physical bands, not a fallback.
+  private ohsidianBottomBarPx(win: window.Window, prop: window.WindowProperties): OhsidianBottomBars {
+    const out: OhsidianBottomBars = new OhsidianBottomBars();
     const viewportTop: number = prop.drawableRect.top;
     const viewportHeight: number = prop.drawableRect.height;
     if (!(viewportHeight > 0)) {
-      return 0;
+      return out;
     }
     const viewportBottom: number = viewportTop + viewportHeight;
-    let barPx: number = 0;
-    let sawAvoidRect: boolean = false;
     try {
       const systemRect: window.Rect =
         win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM).bottomRect;
       if (systemRect.width > 0 && systemRect.height > 0) {
-        sawAvoidRect = true;
-        barPx = Math.max(barPx, this.ohsidianBottomRectPx(systemRect, viewportTop, viewportBottom));
+        out.systemPx = this.ohsidianBottomRectPx(systemRect, viewportTop, viewportBottom);
       }
     } catch (systemException) {
     }
@@ -2046,8 +2070,7 @@ export class WebAbility extends WebBaseAbility {
       const indicatorRect: window.Rect =
         win.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR).bottomRect;
       if (indicatorRect.width > 0 && indicatorRect.height > 0) {
-        sawAvoidRect = true;
-        barPx = Math.max(barPx, this.ohsidianBottomRectPx(indicatorRect, viewportTop, viewportBottom));
+        out.indicatorPx = this.ohsidianBottomRectPx(indicatorRect, viewportTop, viewportBottom);
       }
     } catch (indicatorException) {
     }
@@ -2055,16 +2078,11 @@ export class WebAbility extends WebBaseAbility {
       const cutoutRect: window.Rect =
         win.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT).bottomRect;
       if (cutoutRect.width > 0 && cutoutRect.height > 0) {
-        sawAvoidRect = true;
-        barPx = Math.max(barPx, this.ohsidianBottomRectPx(cutoutRect, viewportTop, viewportBottom));
+        out.cutoutPx = this.ohsidianBottomRectPx(cutoutRect, viewportTop, viewportBottom);
       }
     } catch (cutoutException) {
     }
-    if (sawAvoidRect) {
-      return barPx;
-    }
-    // Fallback: the drawable/window difference also reports the reserved strip.
-    return Math.max(0, prop.windowRect.height - prop.drawableRect.top - prop.drawableRect.height);
+    return out;
   }
 
   private ohsidianBottomRectPx(rect: window.Rect, viewportTop: number,
@@ -3323,13 +3341,12 @@ export class WebAbility extends WebBaseAbility {
       if (!formInFlux && Math.abs(this.ohsidianViewportScaleH - 1) > 0.001) {
         bound.height = Math.round(bound.height * this.ohsidianViewportScaleH);
       }
-      // rev255 H-A: a touch FLOATING window can report a rect larger than (or
-      // partly outside) the display while WMS animates/rescales it. Pushing
-      // that rect lays out below the visible surface, where CSS padding cannot
-      // recover it. Clamp only the floating touch viewport to the display
-      // intersection; desktop/freeform windows and SPLIT keep their old rules.
-      const clampStatus: number = status >= 0 ? status : this.ohsidianWindowStatusType(frameWindow);
-      this.ohsidianClampFloatingViewport(bound, clampStatus);
+      // 2026-12-31: the rev255 floating viewport clamp is WITHDRAWN. The device
+      // log shows the engine ignores viewport pushes for touch-windowed
+      // placement (it keeps laying out the whole window), while the clamp
+      // itself distorted the closed-loop calibration into latching 0.854/0.941.
+      // Off-screen overflow is expressed by insets and on-screen placement
+      // instead (WINDOW-BEHAVIOR §12.6/§12.7).
       const key: string = bound.left + ',' + bound.top + ',' + bound.width + ',' + bound.height;
       const now: number = Date.now();
       if (!force && key === this.ohsidianLastPushedKey &&
@@ -3396,43 +3413,6 @@ export class WebAbility extends WebBaseAbility {
     };
   }
 
-  // rev255 H-A: keep a touch FLOATING viewport inside the visible display.
-  // windowRect/drawableRect have been observed to overshoot the screen under
-  // WMS animation; Chromium then lays out below the surface and the last rows
-  // are unreachable even with a bottom CSS inset. This is deliberately limited
-  // to the touch FLOATING placement (not SPLIT, desktop, freeform or 2in1), and
-  // it only shrinks an out-of-display intersection. A failed display read leaves
-  // the original bound untouched.
-  private ohsidianClampFloatingViewport(bound: WindowBound, status: number): void {
-    if (status !== window.WindowStatusType.FLOATING || this.ohsidianInWindowForm(status) ||
-      !(bound.width > 0) || !(bound.height > 0)) {
-      return;
-    }
-    try {
-      const disp: display.Display = display.getDefaultDisplaySync();
-      const left: number = Math.max(0, bound.left);
-      const top: number = Math.max(0, bound.top);
-      const right: number = Math.min(disp.width, bound.left + bound.width);
-      const bottom: number = Math.min(disp.height, bound.top + bound.height);
-      if (!(right > left) || !(bottom > top)) {
-        return;
-      }
-      if (left === bound.left && top === bound.top && right === bound.left + bound.width &&
-        bottom === bound.top + bound.height) {
-        return;
-      }
-      const before: string = bound.left + ',' + bound.top + ',' + bound.width + ',' + bound.height;
-      bound.left = left;
-      bound.top = top;
-      bound.width = right - left;
-      bound.height = bottom - top;
-      LogUtil.info(TAG, '[OHSidian] floating viewport clamped: ' + before + ' -> ' +
-        bound.left + ',' + bound.top + ',' + bound.width + ',' + bound.height);
-    } catch (clampException) {
-      LogUtil.warn(TAG, 'floating viewport clamp skipped: ' + JSON.stringify(clampException));
-    }
-  }
-
   // A status transition fires BEFORE the WMS animation settles (main Round 88),
   // and the trailing windowSizeChange is not guaranteed on this device. The
   // generic path schedules one forced re-assert 300ms later. rev254 adds a
@@ -3485,6 +3465,9 @@ export class WebAbility extends WebBaseAbility {
   private ohsidianResetWindowedSettleState(): void {
     this.ohsidianCancelWindowedSettle();
     this.ohsidianWindowedPlacementLast = -1;
+    this.ohsidianWindowedSettleRectSig = '';
+    this.ohsidianStatusBarPx = 0;
+    this.ohsidianOverhangMoves = 0;
     this.ohsidianWindowedGoodInsetTop = 0;
     this.ohsidianWindowedGoodInsetBottom = 0;
     this.ohsidianPublishedInsetsTop = 0;
@@ -3497,6 +3480,18 @@ export class WebAbility extends WebBaseAbility {
       return '';
     }
     return this.ohsidianPublishedInsetsTop + ',' + this.ohsidianPublishedInsetsBottom;
+  }
+
+  // 8px-granularity signature of the window rectangle. Used to detect a
+  // material geometry change while the placement stays FLOATING/SPLIT.
+  private ohsidianWindowedRectSignature(frameWindow: window.Window): string {
+    try {
+      const rect: window.Rect = frameWindow.getWindowProperties().windowRect;
+      return Math.floor(rect.left / 8) + ',' + Math.floor(rect.top / 8) + ',' +
+        Math.floor(rect.width / 8) + ',' + Math.floor(rect.height / 8);
+    } catch (signatureException) {
+      return '';
+    }
   }
 
   // Enter, leave and FLOATING<->SPLIT switches all reset the ladder. The top
@@ -3515,6 +3510,11 @@ export class WebAbility extends WebBaseAbility {
       this.ohsidianReconcileTimer = -1;
     }
     this.ohsidianWindowedPlacementLast = placement;
+    // Remember the rect this placement ladder was armed for. Otherwise the
+    // first trailing geometry publish after entry would mistake the new
+    // placement's own rect for a drag and would re-arm the ladder a second time.
+    this.ohsidianWindowedSettleRectSig = placement === -1 ? '' :
+      this.ohsidianWindowedRectSignature(frameWindow);
     const enteredOrLeftFamily: boolean = previous === -1 || placement === -1;
     this.ohsidianWindowedGoodInsetTop = 0;
     if (enteredOrLeftFamily) {
@@ -3870,6 +3870,16 @@ export class WebAbility extends WebBaseAbility {
       if (this.ohsidianKeyboardCss > 0) {
         return;
       }
+      // 2026-12-31 FIX-G: never learn in touch-windowed placement. The MatePad
+      // Air log proves the engine ignores viewport pushes there (the renderer
+      // echoes the causal seq but keeps its whole-window layout), so the
+      // bound-vs-rendered ratio is not a density error; learning it latched
+      // meaningless 0.854/0.941 factors. Free-window/window-form calibration
+      // (ohsidianInWindowForm) is untouched: touch-windowed placement is -1 for
+      // those forms.
+      if (this.ohsidianTouchWindowedPlacement(this.ohsidianWindowStatusType(win)) !== -1) {
+        return;
+      }
       const p: string = this.ohsidianViewportReportPath();
       if (!fileIo.accessSync(p)) {
         return;
@@ -3921,9 +3931,7 @@ export class WebAbility extends WebBaseAbility {
       }
       // Numerator = what we actually PUSH (drawableRect based), not windowRect:
       // the caption strip is not part of the web viewport (§5.4).
-      const liveStatus: number = this.ohsidianWindowStatusType(win);
       const bound = this.ohsidianComputeViewportBound(win.getWindowProperties(), -1);
-      this.ohsidianClampFloatingViewport(bound, liveStatus);
       if (!(bound.width > 0) || !(bound.height > 0)) {
         return;
       }
@@ -4338,12 +4346,67 @@ export class WebAbility extends WebBaseAbility {
     }
   }
 
+  // 2026-12-31 FIX-F: a restored touch FLOATING window can come back partly
+  // outside the display (MatePad Air log: 1983,242 954x1696 on 2800x1840, i.e.
+  // 137px right + 98px bottom off-screen). Bottom overhang has a CSS channel
+  // (FIX-B), the right edge has none, so the window itself must be moved back.
+  // This runs ONLY when the placement enters FLOATING (or the first boot
+  // geometry callback that establishes FLOATING): geometry events never call
+  // it, so dragging stays untouched. 24px threshold ignores rounding/shadows;
+  // at most two moves per ability stage, failures only log.
+  private ohsidianMoveFloatingOnScreen(winObj: window.Window): void {
+    try {
+      const rect: window.Rect = winObj.getWindowProperties().windowRect;
+      const disp = display.getDefaultDisplaySync();
+      if (!(disp.width > 0) || !(disp.height > 0) || !(rect.width > 0) || !(rect.height > 0)) {
+        return;
+      }
+      const overL: number = Math.max(0, -rect.left);
+      const overT: number = Math.max(0, -rect.top);
+      const overR: number = Math.max(0, rect.left + rect.width - disp.width);
+      const overB: number = Math.max(0, rect.top + rect.height - disp.height);
+      const worst: number = Math.max(overL, overT, overR, overB);
+      if (worst <= 24 || this.ohsidianOverhangMoves >= 2) {
+        return;
+      }
+      const clampedLeft: number = Math.min(Math.max(rect.left, 0),
+        Math.max(0, disp.width - rect.width));
+      const clampedTop: number = Math.min(Math.max(rect.top, 0),
+        Math.max(0, disp.height - rect.height));
+      if (clampedLeft === rect.left && clampedTop === rect.top) {
+        // Larger than the display: moving cannot bring the far edge on-screen.
+        // Never resize the user's floating window from this entry path.
+        return;
+      }
+      this.ohsidianOverhangMoves++;
+      LogUtil.info(TAG, '[OHSidian] floating window moved on-screen: ' +
+        rect.left + ',' + rect.top + ' -> ' + clampedLeft + ',' + clampedTop +
+        ' (overhang ' + worst + 'px)');
+      winObj.moveWindowTo(clampedLeft, clampedTop)
+        .then(() => {
+          this.ohsidianPushWindowSize(winObj, true);
+        })
+        .catch((moveError: BusinessError) => {
+          LogUtil.warn(TAG, 'floating window on-screen move failed: ' + JSON.stringify(moveError));
+        });
+    } catch (moveException) {
+      LogUtil.warn(TAG, 'floating window on-screen move threw: ' + JSON.stringify(moveException));
+    }
+  }
+
   // main 2.3.0: converting a fullscreen window into a free window can push the
   // bottom/right edge beyond the display ("bottom of the window is not visible").
   // Only a FLOATING/SPLIT window on the PRIMARY display is corrected: a window on
   // an external monitor legitimately sits outside the primary display, and
   // clamping it there dragged it back to the tablet/PC screen on every event.
   private ohsidianClampWindowToWorkArea(winObj: window.Window, status: number = -1): void {
+    // 2026-12-31 FIX-F: touch FLOATING is owned by the entry-only mover above.
+    // Letting this general clamp also run there would fight a window the user
+    // deliberately parked partly off-screen while dragging. Window-form/free
+    // windows and touch SPLIT keep the original clamp behaviour.
+    if (this.ohsidianTouchWindowedPlacement(status) === window.WindowStatusType.FLOATING) {
+      return;
+    }
     // Ordinary-tablet FLOATING/SPLIT is still touch presentation
     // (inWindowForm=false) but is a real window placement. Admit either form so
     // the live placement branch in ohsidianApplyWindowMode reaches the status
@@ -4523,6 +4586,33 @@ export class WebAbility extends WebBaseAbility {
     this.ohsidianPublishTimer = setTimeout(() => {
       this.ohsidianPublishTimer = -1;
       this.ohsidianPublishSystemMode(frameWindow);
+      // 2026-12-31 FIX-C: a divider drag changes the window rectangle without
+      // changing the placement (SPLIT -> SPLIT), so the rev254 ladder armed
+      // only on placement change never runs again. The single debounced
+      // publish above may have read WMS transition values; re-arm the same
+      // bounded 300/800/1500ms ladder when the rect moved materially.
+      // Running inside the trailing callback makes repeated drag frames reset
+      // the debounce: the ladder starts after the drag goes quiet.
+      const placement: number =
+        this.ohsidianTouchWindowedPlacement(this.ohsidianWindowStatusType(frameWindow));
+      if (placement !== -1 && placement === this.ohsidianWindowedPlacementLast) {
+        const sig: string = this.ohsidianWindowedRectSignature(frameWindow);
+        if (sig !== '' && sig !== this.ohsidianWindowedSettleRectSig) {
+          this.ohsidianWindowedSettleRectSig = sig;
+          this.ohsidianCancelWindowedSettle();
+          // FIX-D: the good-value caches were learned from the previous
+          // geometry; carrying them across a material rect change is exactly
+          // how a ghost top inset (or a stale bottom) becomes permanent.
+          this.ohsidianWindowedGoodInsetTop = 0;
+          this.ohsidianWindowedGoodInsetBottom = 0;
+          this.ohsidianWindowedSettleTries = 0;
+          this.ohsidianWindowedSettlePrev = this.ohsidianPublishedInsetsSnapshot();
+          LogUtil.info(TAG, '[OHSidian] windowed geometry changed, settle re-armed: ' +
+            'placement=' + placement + ' rect=' + sig);
+          this.ohsidianArmWindowedSettle(frameWindow,
+            WebAbility.OHSIDIAN_WINDOWED_SETTLE_FIRST_MS);
+        }
+      }
     }, delay);
   }
 
@@ -4663,7 +4753,8 @@ export class WebAbility extends WebBaseAbility {
       if (frameWindow) {
         try {
           const prop = frameWindow.getWindowProperties();
-          const density: number = display.getDefaultDisplaySync().densityPixels;
+          const disp = display.getDefaultDisplaySync();
+          const density: number = disp.densityPixels;
           const fullscreenLike: boolean = this.ohsidianCoversDisplay(prop.windowRect);
           if (density > 0) {
             // Insets = the system-bar strips the CONTENT must avoid:
@@ -4682,19 +4773,54 @@ export class WebAbility extends WebBaseAbility {
             // window frame while the web content may ALREADY be pushed down by
             // drawableRect.top - publishing the full bar height double-pads the
             // top. Subtract the drawable offset and clamp at 0.
-            const bottomPx: number = this.ohsidianBottomBarPx(frameWindow, prop);
             if (fullscreenLike || touchWindowed) {
+              // 2026-12-31 FIX-A: the top avoid value is screen-anchored (a
+              // floating window at screen y=242 still reads the whole 87px
+              // status bar). Only the part that reaches down to the viewport's
+              // SCREEN top edge is real avoidance: top = barBottom - windowTop
+              // - drawableTop. SPLIT may merge its handle into TYPE_SYSTEM, so
+              // cap the reference with the sampled pure status-bar height.
+              const avoidTopPx: number = this.ohsidianTopBarPx(frameWindow, prop);
+              if (publishedStatus !== window.WindowStatusType.SPLIT_SCREEN && avoidTopPx > 0) {
+                this.ohsidianStatusBarPx = avoidTopPx;
+              }
+              const barRefPx: number = this.ohsidianStatusBarPx > 0
+                ? Math.min(avoidTopPx, this.ohsidianStatusBarPx) : avoidTopPx;
+              const topPx: number = Math.max(0,
+                barRefPx - prop.windowRect.top - prop.drawableRect.top);
+              // 2026-12-31 FIX-B: bottom avoidance is the max of the three
+              // system bars, the drawable bottom carve, and the part of the
+              // viewport that lies BELOW the display. A missing indicator
+              // cannot erase the off-screen strip (the 43.6dip overhang in the
+              // MatePad Air log is larger than the 32px CSS floor).
+              const bars: OhsidianBottomBars = this.ohsidianBottomBarPx(frameWindow, prop);
+              const bottomCarvePx: number = Math.max(0,
+                prop.windowRect.height - prop.drawableRect.top - prop.drawableRect.height);
+              const vpBottomPx: number = prop.windowRect.top + prop.windowRect.height - bottomCarvePx;
+              const overhangPx: number = Math.max(0, vpBottomPx - disp.height);
+              const bottomPx: number = Math.max(bars.systemPx, bars.indicatorPx, bars.cutoutPx,
+                bottomCarvePx, overhangPx);
               if (fullscreenLike && this.ohsidianBarsHidden) {
                 bottomInset = bottomPx / density;
               } else {
-                // rev255: publish the real safe area in BOTH touch windowed
-                // forms. The rev253 SPLIT top=0 was a BKY-W10-only calibration;
-                // on a full-width system bar it let the bar cover the tab row.
-                // topBarPx combines the AvoidArea rect position with
-                // drawableRect's existing top carve, so the total avoidance is
-                // the real safe-area edge on either device (no double padding).
-                topInset = this.ohsidianTopBarPx(frameWindow, prop) / density;
+                // Publish the real safe area in BOTH touch windowed forms. The
+                // rev253 SPLIT top=0 calibration stays retired.
+                topInset = topPx / density;
                 bottomInset = bottomPx / density;
+              }
+              // FIX-H: one throttled line makes the next drag log answer which
+              // input was dirty (drawableTop, drawableHeight, avoid, bars).
+              const avoidLogNow: number = Date.now();
+              if (avoidLogNow - this.ohsidianAvoidInputsLogAt >= 500) {
+                this.ohsidianAvoidInputsLogAt = avoidLogNow;
+                LogUtil.info(TAG, '[OHSidian] avoid inputs: win=' + prop.windowRect.left + ',' +
+                  prop.windowRect.top + ',' + prop.windowRect.width + ',' + prop.windowRect.height +
+                  ' draw=' + prop.drawableRect.left + ',' + prop.drawableRect.top + ',' +
+                  prop.drawableRect.width + ',' + prop.drawableRect.height +
+                  ' avoidTop=' + avoidTopPx + ' barsB=' + bars.systemPx + '/' + bars.indicatorPx +
+                  '/' + bars.cutoutPx + ' carve=' + bottomCarvePx + ' overhang=' + overhangPx +
+                  ' status=' + publishedStatus + ' touchWin=' + touchWindowed + ' full=' + fullscreenLike +
+                  ' -> insets ' + topInset.toFixed(1) + ',' + bottomInset.toFixed(1));
               }
               if (touchWindowed) {
                 // rev255 P4: a windowed status can still report a

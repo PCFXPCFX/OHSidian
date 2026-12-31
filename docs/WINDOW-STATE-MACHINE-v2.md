@@ -806,8 +806,28 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走显示区钳制（按�
 - **过渡期零值保护**：底部好值缓存跨 FLOATING↔SPLIT 保留；顶部随摆放切换清空。
   守卫扩大到 `touchWindowed`，覆盖仍然是窗口摆放但 `fullscreenLike` 的过渡帧；
   系统栏主动隐藏时不回填顶部。进入/离开窗口族与舞台销毁仍清空全部缓存。
-- **浮窗视口 H-A 候选**：仅触摸 FLOATING，在视口校准后与主屏求交并收缩越界 bound；
-  SPLIT、桌面/自由窗与 2in1 不受影响。失败保留原值并记日志。
+- **浮窗视口 H-A 候选（已于 2026-12-31 撤除）**：MatePad Air 日志证明窗口化摆放的
+  引擎不采纳视口推送，且钳制值污染闭环校准锁存 `0.854/0.941`；代码已删除该钳制，
+  出屏改由底部 overhang inset 与 FLOATING 入场归位表达，并为触摸窗口化摆放加校准
+  学习门。详见 `docs/WINDOW-BEHAVIOR.md` §12.5–§12.7 与最新 CHANGELOG 条目。
 - **探针与证据边界**：rev255 的视口探针新增 `insetBottom` / `vcBottom`。当前只有
   静态推导、门禁与构建证据；P1/P2/P3 的分屏/浮窗实测值未在本轮取得，不能据此
-  标记 `DEVICE_VERIFIED`，也不把 H-A 候选当作已唯一确诊的根因。
+  标记 `DEVICE_VERIFIED`。
+
+### 落地记录：2026-12-31 避让几何按屏幕交集、拖动后重武装与浮窗入场归位
+
+- **顶部 FIX-A / 底部 FIX-B**：顶 inset = `max(0, 状态栏参考高 - windowRect.top -
+  drawableRect.top)`；底 inset = `max(三系统条, drawable carve, 视口底边出屏量)`。
+  由 MatePad Air 日志的 87px 状态栏 / 窗口 y=242 → top=0、底部 98px 出屏 → 43.6dip。
+- **拖动后自愈 FIX-C / FIX-D**：同摆放内 8px 粒度窗口矩形变化时，清空顶部/底部好值
+  缓存并以 300/800/1500ms 阶梯重新发布；去抖回调内武装，不逐帧触发。
+- **撤除 FIX-E / 校准门 FIX-G**：删除 rev255 的浮窗视口钳制；触摸窗口化摆放禁止
+  闭环校准学习；自由多窗/窗口形态的密度校准保留。
+- **入场归位 FIX-F**：仅进入 FLOATING 时，将出屏 >24px 的恢复态窗口平移回屏内
+  （保留尺寸，每舞台 ≤2 次）；触摸 FLOATING 不再经过通用工作区钳制。
+- **诊断 FIX-H**：发布段 500ms 节流输出 `avoid inputs` 一行（win/draw/avoidTop/
+  barsB/carve/overhang/status/touchWin/full → insets）。
+- **证据状态**：`STATIC_CONFIRMED`（代码与手册所引日志算术）+ `UNIT_TESTED`（窗口
+  决策、release 源码断言、版本/文档门禁）+ `BUILD_VERIFIED`（最终 HAP 见 CHANGELOG）；
+  未连接真机，无 `DEVICE_VERIFIED` / `USER_ACCEPTED`。渲染补丁 `touch-mode.js` 零改动，
+  `OHSIDIAN_PATCH_REV` 保持 255。

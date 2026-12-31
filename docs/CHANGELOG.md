@@ -9,6 +9,50 @@
 
 ---
 
+### 2026-12-31 窗口避让日志实证修正：屏幕交集、底部出屏量、拖动后重武装与浮窗入场归位
+
+- **悬浮/分屏顶部按屏幕坐标求交（FIX-A）**：`TYPE_SYSTEM.topRect` 在本机按屏幕锚定上报
+  完整状态栏（悬浮窗位于屏幕 y=242 仍读 87px）。顶部 inset 改为
+  `max(0, 状态栏参考高 − windowRect.top − drawableRect.top)`，SPLIT 的参考高用
+  `min(当次 avoidTop, 已采样状态栏高)` 防止把手条并入。浮窗低于状态栏时正确发布 0，
+  消除 38.67dip 的幽灵空带；分屏/全屏保持真实安全区。
+- **底部并入屏幕外溢出量（FIX-B）**：`TYPE_SYSTEM` / `NAVIGATION_INDICATOR` / `CUTOUT`
+  三个系统条仍分别与 drawable 视口求交，但不再互相替代，也不再用"三源都缺失"才回退
+  carve。最终底部 inset 取 `max(三个系统条, drawable 底部雕刻, 视口底边超出屏幕的高度)`；
+  本机浮窗底部出屏 98px → 43.6dip，超过 32px CSS 地板，内容不再落入不可见条带。
+- **拖动 divider 后自愈（FIX-C/D）**：同一 FLOATING/SPLIT 摆放内 `windowRect` 变化达到
+  8px 粒度时，去抖发布后清空顶部/底部好值缓存并复用 300/800/1500ms 短梯重新发布；
+  拖动中的连续事件只重置 180ms 去抖，安静后才武装。过渡期脏读不再永久停留。
+- **撤除浮窗视口钳制并禁止窗口化校准（FIX-E/G）**：MatePad Air 日志证明触摸窗口化摆放
+  的引擎不采纳视口推送（回显 seq 但仍是整窗 956×1699 布局），rev255 的
+  `ohsidianClampFloatingViewport` 反而让闭环校准锁存无物理根据的 0.854/0.941。
+  该钳制整体删除；`ohsidianCalibrateViewport` 对触摸 FLOATING/SPLIT 直接跳过学习，
+  自由多窗/窗口形态的密度校准不变。
+- **恢复态浮窗入场归位（FIX-F）**：仅在摆放进入 FLOATING（含启动即浮窗）时检查窗口
+  四边出屏量；大于 24px 才用 `moveWindowTo` 平移回屏内，保留窗口尺寸，每舞台最多 2 次，
+  失败只记日志；几何监听不调用它，用户拖动不受干扰。触摸 FLOATING 不再走通用
+  `ohsidianClampWindowToWorkArea`，避免两个 mover 同时抢窗口。
+- **诊断（FIX-H）**：发布段 500ms 节流输出
+  `[OHSidian] avoid inputs: win=… draw=… avoidTop=… barsB=… carve=… overhang=… status=… touchWin=… full=… -> insets …`，
+  下一次拖动 hilog 可直接定位是哪一个读数处于过渡态。
+- **门禁与文档**：`verify-release.cjs` 删除视口 clamp 与旧 Rect 裁剪断言，新增顶/底
+  几何公式、后置短梯与缓存失效、校准学习门、入场归位、`avoid inputs` 诊断断言；
+  `docs/WINDOW-BEHAVIOR.md` §12.5–§12.8 与 `WINDOW-STATE-MACHINE-v2.md` 落地记录同步，
+  rev255 的 H-A 候选标注为已证伪并撤除。
+- **证据状态**：`STATIC_CONFIRMED`（代码路径 + 手册引用的外部 HiLog 算术闭环；原始日志
+  文件未入库）、`UNIT_TESTED`（`check-docs`、`check-version-drift` 44 项、`verify-safety`
+  35 项、`verify-window-machine` 72 项、`verify-mode-file` 19 项、`verify-workflows`、
+  `verify-native-libs`、`verify-engine-license` 24 项、`verify-release`、`verify-asar`
+  全部通过）、`BUILD_VERIFIED`（release 无签名 HAP
+  `OHSidian-v2.5.0-windowed-avoidance-20261231-unsigned.hap`，146,265,175 B，
+  SHA-256 `326e8124c0ee43a6dee056e54618297cf892b17dcae61b0d48a5f7ed2d3ba4da`；
+  `BUILD SUCCESSFUL in 25 s 599 ms`；开包 4 个许可条目、0 个 `.sig` 签名条目，包内
+  `obsidian.asar` SHA-256 `ec64363ee73ca009be215474cd60c29058dc8a4989ee7fc2a9589313338c9399`
+  与工作树一致，`ets/modules.abc` 含新的归位/重武装/`avoid inputs` 字符串而不含
+  `floating viewport clamped`、`skipSplitTop`）。未安装真机，无 `DEVICE_VERIFIED` /
+  `USER_ACCEPTED`；渲染补丁 `touch-mode.js` 零改动，`OHSIDIAN_PATCH_REV` 保持 255，
+  版本保持 2.5.0 / 2050099。
+
 ### 2026-12-31 分屏/悬浮避让：真实安全区、底部缓存与浮窗视口钳制（rev 255）
 
 - **分屏顶部不再设备校准**：删除 `skipSplitTop`，触摸 FLOATING 与 SPLIT 都发布真实顶部
@@ -34,6 +78,10 @@
   `BUILD SUCCESSFUL in 34 s 741 ms`，包内 `obsidian.asar` 与重锚后的工作树逐字节一致，
   4 个许可条目、0 个签名条目）；本机无 hdc，顶部可见柄、实际视口与 `bottom=0`
   过渡帧尚未真机取证，未取得 `DEVICE_VERIFIED` / `USER_ACCEPTED`。
+
+> 2026-12-31 后续更正：本条的"浮窗视口钳制（H-A 候选）"已被 MatePad Air 日志证伪并
+> 撤除，底部/顶部公式与拖动后重武装以 2.5.0 节最新条目和 `WINDOW-BEHAVIOR.md`
+> §12.5–§12.8 为准。
 
 ### 2026-12-31 更正 CPF-Electron/Electron v40.0.1 入库许可与署名
 
