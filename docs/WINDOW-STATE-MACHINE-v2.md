@@ -825,6 +825,9 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走显示区钳制（按�
   闭环校准学习；自由多窗/窗口形态的密度校准保留。
 - **入场归位 FIX-F**：仅进入 FLOATING 时，将出屏 >24px 的恢复态窗口平移回屏内
   （保留尺寸，每舞台 ≤2 次）；触摸 FLOATING 不再经过通用工作区钳制。
+- **多屏边界（2026-12-31 审计 F-2）**：FIX-B 的 overhang 只在窗口位于主显示区时
+  按主显示区高度计算；FIX-F 只对 `prop.displayId === primaryDisplay.id` 的窗口执行。
+  外接屏/扩展屏窗口不再被幻象 overhang 压缩或被拖回主屏。
 - **诊断 FIX-H**：发布段 500ms 节流输出 `avoid inputs` 一行（win/draw/avoidTop/
   barsB/carve/overhang/status/touchWin/full → insets）。
 - **证据状态**：`STATIC_CONFIRMED`（代码与手册所引日志算术）+ `UNIT_TESTED`（窗口

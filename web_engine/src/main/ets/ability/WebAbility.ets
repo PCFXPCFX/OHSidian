@@ -4356,8 +4356,16 @@ export class WebAbility extends WebBaseAbility {
   // at most two moves per ability stage, failures only log.
   private ohsidianMoveFloatingOnScreen(winObj: window.Window): void {
     try {
-      const rect: window.Rect = winObj.getWindowProperties().windowRect;
-      const disp = display.getDefaultDisplaySync();
+      const prop = winObj.getWindowProperties();
+      const rect: window.Rect = prop.windowRect;
+      const disp = display.getPrimaryDisplaySync();
+      // 2026-12-31 audit F-2: a window on an external display may legitimately
+      // sit outside the primary display. Moving it to the primary display's
+      // bounds would drag it back to the tablet/PC screen. Only primary-display
+      // windows are restored by this entry path.
+      if (prop.displayId !== disp.id) {
+        return;
+      }
       if (!(disp.width > 0) || !(disp.height > 0) || !(rect.width > 0) || !(rect.height > 0)) {
         return;
       }
@@ -4754,6 +4762,8 @@ export class WebAbility extends WebBaseAbility {
         try {
           const prop = frameWindow.getWindowProperties();
           const disp = display.getDefaultDisplaySync();
+          const primaryDisp = display.getPrimaryDisplaySync();
+          const onPrimaryDisplay: boolean = prop.displayId === primaryDisp.id;
           const density: number = disp.densityPixels;
           const fullscreenLike: boolean = this.ohsidianCoversDisplay(prop.windowRect);
           if (density > 0) {
@@ -4797,7 +4807,12 @@ export class WebAbility extends WebBaseAbility {
               const bottomCarvePx: number = Math.max(0,
                 prop.windowRect.height - prop.drawableRect.top - prop.drawableRect.height);
               const vpBottomPx: number = prop.windowRect.top + prop.windowRect.height - bottomCarvePx;
-              const overhangPx: number = Math.max(0, vpBottomPx - disp.height);
+              // 2026-12-31 audit F-2: only a window on the primary display is
+              // measured against the primary display height. A window on an
+              // external display is legitimately beyond it; counting that as
+              // overhang would shrink its content with a phantom bottom inset.
+              const overhangPx: number = onPrimaryDisplay && primaryDisp.height > 0
+                ? Math.max(0, vpBottomPx - primaryDisp.height) : 0;
               const bottomPx: number = Math.max(bars.systemPx, bars.indicatorPx, bars.cutoutPx,
                 bottomCarvePx, overhangPx);
               if (fullscreenLike && this.ohsidianBarsHidden) {

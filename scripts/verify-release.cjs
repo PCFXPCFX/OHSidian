@@ -451,7 +451,7 @@ try {
       abilitySrc.includes('const bottomCarvePx: number = Math.max(0,') &&
       abilitySrc.includes('prop.windowRect.height - prop.drawableRect.top - prop.drawableRect.height);') &&
       abilitySrc.includes('const vpBottomPx: number = prop.windowRect.top + prop.windowRect.height - bottomCarvePx;') &&
-      abilitySrc.includes('const overhangPx: number = Math.max(0, vpBottomPx - disp.height);') &&
+      abilitySrc.includes('? Math.max(0, vpBottomPx - primaryDisp.height) : 0;') &&
       abilitySrc.includes('const bottomPx: number = Math.max(bars.systemPx, bars.indicatorPx, bars.cutoutPx,') &&
       abilitySrc.includes('bottomCarvePx, overhangPx);') &&
       abilitySrc.includes('bottomInset = bottomPx / density;'),
@@ -488,6 +488,15 @@ try {
       abilitySrc.includes('if (this.ohsidianTouchWindowedPlacement(status) === window.WindowStatusType.FLOATING) {') &&
       abilitySrc.includes('windowedPlacement === window.WindowStatusType.FLOATING') &&
       abilitySrc.includes('this.ohsidianMoveFloatingOnScreen(frameWindow);'),
+    'off-screen overhang and floating on-screen restore stay on the primary display (audit F-2)':
+      abilitySrc.includes('const prop = winObj.getWindowProperties();') &&
+      abilitySrc.includes('const disp = display.getPrimaryDisplaySync();') &&
+      abilitySrc.includes('if (prop.displayId !== disp.id) {') &&
+      abilitySrc.includes('const primaryDisp = display.getPrimaryDisplaySync();') &&
+      abilitySrc.includes('const onPrimaryDisplay: boolean = prop.displayId === primaryDisp.id;') &&
+      abilitySrc.includes('const overhangPx: number = onPrimaryDisplay && primaryDisp.height > 0') &&
+      abilitySrc.includes('? Math.max(0, vpBottomPx - primaryDisp.height) : 0;') &&
+      !abilitySrc.includes('const overhangPx: number = Math.max(0, vpBottomPx - disp.height);'),
     'windowed avoid inputs diagnostic line is present (FIX-H)':
       abilitySrc.includes('[OHSidian] avoid inputs: win=') &&
       abilitySrc.includes('avoidTop=') &&

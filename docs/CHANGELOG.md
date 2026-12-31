@@ -3,11 +3,40 @@
 > 本文件只记录对外发布与用户可感知的变化，每条一行。
 > 版本号以 `AppScope/app.json5` 为准，渲染补丁版本以 `OHSIDIAN_PATCH_REV` 为准。
 
-## 2.5.0（正式版，待发布）
+## 2.5.1（开发版，未发布）
 
-`versionCode 2050099` · Obsidian 1.16.2 · 渲染补丁 `rev 255` · 内核 `ink rev 64` · pandoc rev 214
+`versionCode 2050199` · Obsidian 1.16.2 · 渲染补丁 `rev 255` · 内核 `ink rev 64` · pandoc rev 214
 
 ---
+
+### 2026-12-31 审计修正：2.5.1 版本线、外接屏主屏门与 ACL 安装试验告知
+
+- **版本线（审计 F-1）**：`AppScope/app.json5` 升到 `2.5.1 / 2050199`；`CHANGELOG` 新开
+  `2.5.1（开发版，未发布）` 节，收编 `v2.5.0` tag 之后的条目；`2.5.0` 节改回已发布事实
+  并标注 `rev 253`，不再把发布后的 rev254/rev255 记在已发布版本名下。
+  `docs/RELEASE.md` 适用版本同步为 v2.5.1（开发版，未发布）。
+- **外接屏/主屏参照（审计 F-2）**：底部 overhang 只在
+  `prop.displayId === primary.id` 时按 `getPrimaryDisplaySync().height` 计算；入场归位
+  `ohsidianMoveFloatingOnScreen` 对非主屏窗口直接返回。外接屏/扩展投屏窗口不再被
+  主屏高度算出幻象过屏或被拖回主屏；单屏平板行为不变。`verify-release` 增加对应
+  源码断言。
+- **ACL 安装试验用户告知（审计 F-3）**：本版 unsigned HAP 仍携带
+  `KEEP_BACKGROUND_RUNNING_SYSTEM` 受限 ACL 的安装试验请求（仅清单声明、无运行时
+  消费者，不代表后台常驻可用）。若你的签名 Profile 未包含该 ACL，安装可能被拒——请
+  记录精确错误码与安装工具并回报；`v2.5.0` 不含该请求，本地安装 APP 渠道会在一次性
+  工作区剥离它。
+- **审计核验说明**：F-7 所称“`requestPermissions` 内重复”不成立——`LOCK_WINDOW_CURSOR`
+  分别位于 `requestPermissions` 与 `definePermissions`（两套不同契约），
+  `check-permissions-drift.cjs` 已有同一申请列表内的重复检测；未删除 `definePermissions`
+  条目。F-4/F-8 为已记录观察项，本轮未改。
+- **证据状态**：`STATIC_CONFIRMED` + `UNIT_TESTED`（全部门禁）+ `BUILD_VERIFIED`
+  （release 无签名 HAP `OHSidian-v2.5.1-windowed-avoidance-20261231-unsigned.hap`，
+  146,265,323 B，SHA-256
+  `6884ab145528c5ad036a0105f865de323cc30e1feea09ccb378f8eb7fcdc0c59`；
+  `BUILD SUCCESSFUL in 34 s 443 ms`；开包 `module.json` 为
+  `versionName 2.5.1 / versionCode 2050199`，0 个 `.sig`、4 个许可条目，包内
+  `obsidian.asar` 与工作树一致）。未安装真机，无 `DEVICE_VERIFIED` / `USER_ACCEPTED`；
+  渲染补丁 `touch-mode.js` 零改动，`OHSIDIAN_PATCH_REV` 保持 255。
 
 ### 2026-12-31 窗口避让日志实证修正：屏幕交集、底部出屏量、拖动后重武装与浮窗入场归位
 
@@ -289,6 +318,12 @@
 - **证据状态**：`STATIC_CONFIRMED`、`UNIT_TESTED`、`BUILD_VERIFIED`（本地 release HAP
   146,327,818 B，sha256 `8e885bb1…143de`，`BUILD SUCCESSFUL`）；真机过渡期顶部/底部、
   快速切换、退出后幽灵 padding 与手势条显隐回归待执行，未取得 `DEVICE_VERIFIED`。
+
+## 2.5.0（正式版，已发布 2026-12-28）
+
+`versionCode 2050099` · Obsidian 1.16.2 · 渲染补丁 `rev 253` · 内核 `ink rev 64` · pandoc rev 214
+
+---
 
 ### 2026-12-28 发版审计：分离 2.4.0 版本线并修正 clamp
 

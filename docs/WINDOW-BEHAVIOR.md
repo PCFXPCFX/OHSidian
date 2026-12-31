@@ -412,7 +412,9 @@ carve 也为 0，但窗口底边在屏幕外 98px，发布 `bottom=0`。现改�
   雕刻重复计入）。发布段再计算
   `bottomCarvePx = max(0, windowRect.height - drawableRect.top - drawableRect.height)`，
   `vpBottomPx = windowRect.top + windowRect.height - bottomCarvePx`，
-  `overhangPx = max(0, vpBottomPx - display.height)`，最终
+  `overhangPx` 只在窗口位于主显示区（`prop.displayId === getPrimaryDisplaySync().id`）时
+  按 `max(0, vpBottomPx - primaryDisplay.height)` 计算；外接屏/扩展屏上的窗口合法地位于
+  主屏之外，不产生幻象 overhang（审计 F-2）。最终
   `bottomPx = max(systemPx, indicatorPx, cutoutPx, bottomCarvePx, overhangPx)`，
   `insetsBottom = bottomPx / densityPixels`。日志场景：
   `242 + 1696 - 0 - 1840 = 98px = 43.6dip`，大于 32px CSS 地板，因此必须进入 inset。
@@ -454,6 +456,9 @@ FIX-B 的 insets 与 FIX-F 的入场归位表达，不再借用无效的视口�
 - 出屏量 `worst = max(-left, -top, left+width-display.width, top+height-display.height)`；
   `worst <= 24px` 不处理；每个 ability 舞台最多移动 2 次
   （`ohsidianOverhangMoves`，`ohsidianResetWindowedSettleState` 复位）。
+- 参照系是主显示区：`display.getPrimaryDisplaySync()`。`prop.displayId` 不是主屏时直接
+  返回（审计 F-2），否则外接屏窗口会被误拖回主屏。参照系不再用
+  `getDefaultDisplaySync()`（多屏 PC 上二者可能不同）。
 - 目标 `left/top` 分别钳在 `[0, display - size]`，保留窗口尺寸；窗口本身大于显示区时
   无法靠移动完全归位，本路径不缩放它，直接返回。`moveWindowTo` 成功后强制重推视口，
   失败只记录日志。日志前缀 `[OHSidian] floating window moved on-screen:`。
