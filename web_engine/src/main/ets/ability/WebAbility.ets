@@ -4833,13 +4833,25 @@ export class WebAbility extends WebBaseAbility {
                 ? Math.max(0, vpBottomPx - primaryDisp.height) : 0;
               const bottomPx: number = Math.max(bars.systemPx, bars.indicatorPx, bars.cutoutPx,
                 bottomCarvePx, overhangPx);
+              // 2026-12-31 split bottom device evidence: the renderer still
+              // measures innerHeight as the full window (818 CSS for a
+              // 1855x1840 SPLIT), while the actual Web XComponent is
+              // 1828x1705: the 72px split title strip is above it and the
+              // 63px gesture area is below it. skipSplitTop publishes top=0
+              // so the tab row starts below that strip; without moving the
+              // lost 72px to the bottom, the renderer's content box is 32 CSS
+              // px taller than the visible surface and the sidebar bottom bar
+              // is clipped at y=1777. Reserve the same top strip from the
+              // bottom for stable split: 72 + 63 = 135px / 2.25 = 60 CSS px.
+              const splitTopReservePx: number = skipSplitTop ? barRefPx : 0;
+              const bottomPublishPx: number = bottomPx + splitTopReservePx;
               if (fullscreenLike && this.ohsidianBarsHidden) {
-                bottomInset = bottomPx / density;
+                bottomInset = bottomPublishPx / density;
               } else {
                 // Publish the real safe area in BOTH touch windowed forms. The
                 // rev253 SPLIT top=0 calibration stays retired.
                 topInset = topPx / density;
-                bottomInset = bottomPx / density;
+                bottomInset = bottomPublishPx / density;
               }
               // FIX-H: one throttled line makes the next drag log answer which
               // input was dirty (drawableTop, drawableHeight, avoid, bars).
@@ -4852,7 +4864,7 @@ export class WebAbility extends WebBaseAbility {
                   prop.drawableRect.width + ',' + prop.drawableRect.height +
                   ' avoidTop=' + avoidTopPx + ' barsB=' + bars.systemPx + '/' + bars.indicatorPx +
                   '/' + bars.cutoutPx + ' carve=' + bottomCarvePx + ' overhang=' + overhangPx +
-                  ' skipSplitTop=' + skipSplitTop +
+                  ' skipSplitTop=' + skipSplitTop + ' splitTopReserve=' + splitTopReservePx +
                   ' status=' + publishedStatus + ' touchWin=' + touchWindowed + ' full=' + fullscreenLike +
                   ' -> insets ' + topInset.toFixed(1) + ',' + bottomInset.toFixed(1));
               }

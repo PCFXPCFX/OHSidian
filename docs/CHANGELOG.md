@@ -9,6 +9,41 @@
 
 ---
 
+### 2026-12-31 分屏底部截断：底部 inset 补含 72px 分屏顶条占用的可视高度
+
+- **真机复现（文件列表侧栏）**：分屏左窗宽 1855、文件列表打开时，
+  `ohsidian-viewport.json` 回显渲染层为 `w=825,h=818,dpr=2.25,insetTop=0,
+  insetBottom=28`（825×2.25≈1856、818×2.25=1840）；同一时刻 UI 树中的
+  `XComponent[browser1]` 实际为 `[0,72][1828,1777]`，即可见 Web 表面只有
+  1828×1705。两者高度差 135px = 72px 分屏顶条 + 63px 系统手势区，而当前底部只让出
+  63px，所以按 818 CSS 高排版的页面底部仍有 32 CSS px 在可视区之外；侧栏底部的
+  搜索输入、齿轮、图钉和“14 个文件，1 个文件夹”状态行在 y≈1777 处被裁掉。
+- **修正**：稳态触摸 SPLIT（`skipSplitTop=true`）继续保持 `insetsTop=0`，同时令
+  `splitTopReservePx = barRefPx`（本机 72px）并令
+  `bottomPublishPx = bottomPx + splitTopReservePx`，即
+  `insetsBottom=(63+72)/2.25=60 CSS px`。这样渲染层的可视内容区正好结束在
+  XComponent 底边 y=1777；顶部标签行不再多空白，底部不再少避让。FLOATING、全屏、
+  窗口形态及过渡帧的 `skipSplitTop=false`，`splitTopReservePx=0`，发布值不变。
+- **真机复测**：1391px 与通过系统分隔条拖到 1855px 两种宽度均得到
+  `avoid inputs: ... avoidTop=72 barsB=0/63/0 carve=0 overhang=0 skipSplitTop=true
+  splitTopReserve=72 ... -> insets 0.0,60.0`，视口报告同步为 `insetBottom=60`。
+  文件列表打开后，底部搜索框、齿轮、图钉与文件计数全部位于窗内；顶部标签行仍正常，
+  没有被 32px 空白带顶下去。
+- **门禁与文档**：`verify-release.cjs` 增加 `splitTopReservePx / bottomPublishPx`
+  断言；`docs/WINDOW-BEHAVIOR.md` §12.5/§12.8 与
+  `docs/WINDOW-STATE-MACHINE-v2.md` 落地记录同步。渲染补丁零改动，
+  `OHSIDIAN_PATCH_REV` 仍为 255，版本仍为 `2.5.1 / 2050199`。
+- **构建**：release 签名 HAP `OHSidian-v2.5.1-split-bottom-20261231-signed.hap`
+  （`electron-default-signed.hap`），146,328,274 B，SHA-256
+  `f583bf12e955d46f73c1654f9a47c3e476bfa32363d10b305a2331dfd0139348`；
+  `BUILD SUCCESSFUL in 25 s 591 ms`；无签名副本
+  `OHSidian-v2.5.1-split-bottom-20261231-unsigned.hap`，146,265,473 B，SHA-256
+  `393a6fa909bbde273a1433cec763ca64fc5df2d022758c1786867e7f1264459b`。
+- **证据状态**：`STATIC_CONFIRMED` + `UNIT_TESTED`（14 项门禁全通过）+
+  `BUILD_VERIFIED`（HAP 摘要见上条） + `DEVICE_VERIFIED`（MatePad Air /
+  BKY-W10，API 26，密度 2.25；1391 与 1855 两宽度、文件列表侧栏打开）。
+  未取得 `USER_ACCEPTED`，未做 PC/自由多窗真机回归。
+
 ### 2026-12-31 分屏回退修复：顶部 32 CSS px 幽灵避让与系统分屏动画被抢
 
 - **分屏顶部过避让**：rev255 删除 `skipSplitTop` 后，稳定触摸 SPLIT 仍把
@@ -26,9 +61,8 @@
   接受请求，但应用侧 `windowRect` 仍为 -1265，4 秒后截图仍是左侧窄条；该帧属于
   one-step 等待第二应用的过渡态，不应由应用改动几何。本轮去掉这次主动移动，分屏
   配对完成后 WMS 自行完成 `[0,0,1391,1840]`；窗口形态/自由多窗的工作区钳制不变。
-- **底部复核**：底部公式未改。配对稳态 `barsB=0/63/0, carve=0, overhang=0`，63px /
-  2.25 = 28 CSS px；滚到“欢迎”笔记底部时末行与控件均在窗内，下方留有空白，未重现
-  独立底部截断（不据此宣称另有一个已修的底部根因；若该状态仍复现需按新日志再查）。
+- **底部复核（已随后更正）**：这一轮当时只滚了“欢迎”笔记主区域，没有覆盖文件列表
+  侧栏打开时的底部工具条；底部 28 CSS px 对侧栏不够，真实复现与修正见顶部最新条目。
 - **旧日志说明**：用户提供的 1,607 行 HiLog 全部是 11:03:01–11:03:09 的 2.5.0
   (`2050099`) 冷启动，`status=4 / mode=102` 始终是 954×1696 的 FLOATING，并无
   SPLIT 事件；其中的 `floating viewport clamped` 也是已撤除的旧逻辑，不能用于判断
@@ -50,7 +84,8 @@
   `69346e34cc1731018f9e062cb6ae3b2b8296d349f7f66c799ce7fc2c0b4b586a`）+
   `DEVICE_VERIFIED`
   （MatePad Air / BKY-W10，API 26，2.25 密度：经系统“分屏”入口进入、右侧配对
-  浏览器后及重启恢复后，顶部 0 / 底部 28 的日志与截图一致；滚到底部未重现截断）。
+  浏览器后及重启恢复后，顶部 0 / 底部 28 的日志与截图一致；底部结论以顶部最新条目
+  为准）。
   未取得
   `USER_ACCEPTED`，未做 PC/自由多窗真机回归。
 

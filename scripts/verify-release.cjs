@@ -410,7 +410,7 @@ try {
       abilitySrc.includes('const topPx: number = skipSplitTop ? 0 : Math.max(0,') &&
       abilitySrc.includes('if (skipSplitTop) {') &&
       abilitySrc.includes('this.ohsidianWindowedGoodInsetTop = 0;') &&
-      abilitySrc.includes("' skipSplitTop=' + skipSplitTop +"),
+      abilitySrc.includes("' skipSplitTop=' + skipSplitTop + ' splitTopReserve=' + splitTopReservePx +"),
     'rev254 P1 avoidAreaChange accepts SYSTEM/NAV/CUTOUT; status-bar side effects stay SYSTEM-only':
       abilitySrc.includes('const avoidType: window.AvoidAreaType = data.type;') &&
       abilitySrc.includes('avoidType !== window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR') &&
@@ -459,7 +459,9 @@ try {
       abilitySrc.includes('? Math.max(0, vpBottomPx - primaryDisp.height) : 0;') &&
       abilitySrc.includes('const bottomPx: number = Math.max(bars.systemPx, bars.indicatorPx, bars.cutoutPx,') &&
       abilitySrc.includes('bottomCarvePx, overhangPx);') &&
-      abilitySrc.includes('bottomInset = bottomPx / density;'),
+      abilitySrc.includes('const splitTopReservePx: number = skipSplitTop ? barRefPx : 0;') &&
+      abilitySrc.includes('const bottomPublishPx: number = bottomPx + splitTopReservePx;') &&
+      abilitySrc.includes('bottomInset = bottomPublishPx / density;'),
     'rev255 bottom good-value cache survives FLOATING <-> SPLIT but top is re-learned':
       abilitySrc.includes('const enteredOrLeftFamily: boolean = previous === -1 || placement === -1;') &&
       abilitySrc.includes('if (enteredOrLeftFamily) {') &&
