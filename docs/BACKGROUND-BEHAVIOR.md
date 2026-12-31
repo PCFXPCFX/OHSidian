@@ -6,9 +6,10 @@
 >
 > **结论先行：L1（引擎对齐）已落地。平板后台常驻的 L2（长时任务 taskKeeping）**
 > **需要受限 ACL，当前未获批、运行时也未实现，不能宣称“后台留存已修复”。**
-> 2026-12-30 追加：仅为安装试验，在 HAP 清单声明了受限 ACL 请求
-> `KEEP_BACKGROUND_RUNNING_SYSTEM`；本地安装 APP 流水线剥离该请求。**清单声明不是
-> 权限授予，也不等于 taskKeeping 已接线。**
+> 2026-12-30 曾仅为安装试验在 HAP 清单声明受限 ACL 请求
+> `KEEP_BACKGROUND_RUNNING_SYSTEM`；**2026-12-31 已按用户要求撤回**，当前
+> `web_engine` 清单、权限基线与重建的 HAP 均不再包含该请求。撤回不影响 L2 结论：
+> 运行时仍未实现，也没有 ACL 获批，不能宣称“后台留存已修复”。
 
 ## 1. 结论
 
@@ -141,29 +142,25 @@ warn 日志，不吞异常后的返回值，不把失败当成功。
 平板上按 §5 真机矩阵验证 → 取得 `DEVICE_VERIFIED` 才可写“已修复”。报告提到的
 用户侧“启动管理 → 允许后台活动”与“电脑模式”只能作为说明，本轮没有真机确认。
 
-### 4.1 当前 ACL 试验边界（2026-12-30 追加）
+### 4.1 ACL 安装试验：已撤回（2026-12-30 试行，2026-12-31 撤回）
 
-- 按用户要求，[web_engine/src/main/module.json5](../web_engine/src/main/module.json5)
-  的 `requestPermissions` 增加 `ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM`，
-  随 HAP 构建分发，用于验证 unsigned HAP 的安装/授权表现。
-- 本地安装 APP 的 Developer ID Profile 不含该 ACL，故
-  [prepare-local-install.js](../scripts/ci/prepare-local-install.js) 在一次性 APP
-  工作区中移除它（与 `SYSTEM_FLOAT_WINDOW` 一并），APP 包不声明。
-- **ACL 授予是签名 Profile 的属性，不是 manifest 文本。** unsigned HAP 没有签名，
-  清单声明只是向系统请求；安装是否成功、权限是否授予，必须由用户真机尝试后才知道。
-  不得写成“ACL 已获批/已授予”，也不得据此写“taskKeeping 可用”。
-- 当前仍未声明 normal `KEEP_BACKGROUND_RUNNING`、未添加
-  `backgroundModes: ["taskKeeping"]`、未调用 `startBackgroundRunning`；只做装包试验。
-  若安装被拒或权限未授予，仍需走 AGC ACL 申请。
-- 若 CI 配置了 `SIGNING_*`，同一默认 HAP 清单也会带该请求，但其签名 Profile 若没有
-  该 ACL 同样不满足授权条件；ACL 获批前不要将 signed HAP 作为可安装产物，试验只用
-  unsigned HAP。
-
-**用户提示（2.5.1 发布说明，2026-12-31 审计 F-3）**：本版 unsigned HAP 携带
-`KEEP_BACKGROUND_RUNNING_SYSTEM` 受限 ACL 的安装试验请求，仅用于安装/授权验证，
-**不代表后台常驻功能可用**。若你的签名 Profile 未包含该 ACL，安装可能被拒（例如
-Profile ACL 缺失类错误码）；请记录精确错误码与所用安装工具并回报。`v2.5.0` 不含该
-请求；本地安装 APP 渠道也会在一次性工作区剥离它。
+- 2026-12-30 曾按用户要求为验证 unsigned HAP 的安装/授权表现，在
+  [web_engine/src/main/module.json5](../web_engine/src/main/module.json5) 的
+  `requestPermissions` 临时增加 `ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM`。
+  **2026-12-31 已按用户要求从清单和
+  [permissions-baseline.json](../scripts/permissions-baseline.json) 移除**；此后重建的
+  HAP 与本地安装 APP 均不再请求该受限 ACL。旧的安装试验包只保留为历史产物，不再
+  作为当前发布候选。
+- [prepare-local-install.js](../scripts/ci/prepare-local-install.js) 仍在
+  `RESTRICTED_PERMISSIONS` 中保留该名称作防御性剥离（当前清单无此项时匹配 0 次、
+  不报错），并继续移除 `SYSTEM_FLOAT_WINDOW`。
+- `verify-release.cjs` 的断言已改为：`web_engine` 清单和权限基线都不得出现
+  `KEEP_BACKGROUND_RUNNING_SYSTEM`，本地安装脚本仍保留防御性剥离。
+- **ACL 授予是签名 Profile 的属性，不是 manifest 文本。** 当前没有申请或获得该 ACL，
+  运行时也未实现：未声明 normal `KEEP_BACKGROUND_RUNNING`、未添加
+  `backgroundModes: ["taskKeeping"]`、未调用 `startBackgroundRunning`。不得写成
+  “ACL 已获批/已授予”或“taskKeeping 可用”；若以后重新立项，仍须走 AGC ACL 申请与
+  真机验证。
 
 ## 5. 仍需真机验证（未执行）
 
@@ -176,7 +173,7 @@ Profile ACL 缺失类错误码）；请记录精确错误码与所用安装工�
 | 引擎 `prevent-app-suspension` 请求后 hilog 无 201，`holdRunningLock` 成功 | L1 权限回补有效 | **未做** |
 | 退后台/退出窗口后亮屏标志清除；旧 ability 销毁后不再泄漏集合项 | 电池护栏有效 | **未做** |
 | L2 常驻 30 分钟、纯闲置 30 分钟、锁屏 30 分钟、通知消失与任务取消 | ACL 获批并实现后验证 | **本轮未实现，不可测** |
-| 安装带 `KEEP_BACKGROUND_RUNNING_SYSTEM` 请求的 unsigned HAP | 安装是否成功、权限是否授予；失败的精确错误 | **未做**（产物已构建，待用户尝试） |
+| 安装带 `KEEP_BACKGROUND_RUNNING_SYSTEM` 请求的 unsigned HAP | 安装是否成功、权限是否授予；失败的精确错误 | **已撤回**（2026-12-31 移除请求，不再作为当前用例；旧试验产物仅历史留档） |
 
 ## 6. 门禁与证据状态
 
@@ -210,7 +207,9 @@ Profile ACL 缺失类错误码）；请记录精确错误码与所用安装工�
 - 该产物只证明 debug 构建链通过（`BUILD_VERIFIED`），不证明权限在设备上已被
   授予、锁创建成功、或后台留存恢复；这些仍属 §5 的未执行真机用例。
 
-**ACL 安装试验（2026-12-30 追加，unsigned release HAP）**
+**ACL 安装试验（2026-12-30 追加，2026-12-31 已撤回）**
+
+> 以下为当时的历史构建记录；当前清单与重建 HAP 已不含该权限，条目仅用于追溯。
 
 - 先用 `node scripts/ci/gen-build-profile.js`（清空 `SIGNING_JSON` / `LOCAL_INSTALL`）
   从 example 生成无签名配置，再以同一条 hvigor 命令、`-p buildMode=release`

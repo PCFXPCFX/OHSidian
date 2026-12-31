@@ -8,9 +8,10 @@
  * It also drops restricted ACL requests from the disposable manifests because
  * the local-install APP's Developer ID profile does not carry them:
  *   - SYSTEM_FLOAT_WINDOW is only approved for video calls / screen sharing;
- *   - KEEP_BACKGROUND_RUNNING_SYSTEM is the tablet taskKeeping ACL that the
- *     unsigned HAP release declares for install testing.
- * The HAP release workflow is untouched and still declares both permissions.
+ *   - KEEP_BACKGROUND_RUNNING_SYSTEM (tablet taskKeeping ACL) was withdrawn
+ *     from the HAP manifest on 2026-12-31. It stays in the strip list as
+ *     defence in depth; the remover is a no-op when the entry is absent.
+ * The HAP release workflow is untouched and still declares SYSTEM_FLOAT_WINDOW.
  */
 import fs from 'node:fs';
 

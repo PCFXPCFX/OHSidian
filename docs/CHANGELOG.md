@@ -9,6 +9,27 @@
 
 ---
 
+### 2026-12-31 撤回 taskKeeping ACL 安装试验请求
+
+- **移除权限请求**：从 [web_engine/src/main/module.json5](../web_engine/src/main/module.json5)
+  的 `requestPermissions` 与 [scripts/permissions-baseline.json](../scripts/permissions-baseline.json)
+  移除 `ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM`。工作区权限基线由 26 项降为
+  25 项；重建 HAP 的 `module.json` 请求数由 25 降为 24，`RUNNING_LOCK` 保留。
+  L2 taskKeeping 运行时仍未实现，仍无可宣称的后台常驻能力。
+- **防御性剥离保留**：[prepare-local-install.js](../scripts/ci/prepare-local-install.js)
+  的 `RESTRICTED_PERMISSIONS` 仍保留该名称（清单已无此项时为空操作），并继续移除
+  `SYSTEM_FLOAT_WINDOW`；仅作为未来误加的防线，不代表当前仍在申请 ACL。
+- **门禁与文档**：`verify-release.cjs` 改为断言 `web_engine` 清单与权限基线均不含该
+  权限、本地安装脚本仍保留防御性剥离；`docs/BACKGROUND-BEHAVIOR.md`、
+  `docs/RELEASE.md` 同步为"安装试验已撤回"，旧的试验构建记录标注为历史留档。
+- **证据状态**：`STATIC_CONFIRMED` + `UNIT_TESTED`（14 项门禁，
+  `check-permissions-drift` 25 requests） + `BUILD_VERIFIED`（release 无签名 HAP
+  `OHSidian-v2.5.1-aclremoved-20261231-unsigned.hap`，146,265,217 B，SHA-256
+  `ec2221bcfb9082ea722a15d05b4abbe7f30a8981567ee1976df75423239e94b9`；
+  `BUILD SUCCESSFUL in 39 s 799 ms`；开包 `module.json` 为 `2.5.1 / 2050199`、
+  请求 24 项、不含 `KEEP_BACKGROUND_RUNNING_SYSTEM`、保留 `RUNNING_LOCK`、0 个 `.sig`）。
+  未安装真机，无 `DEVICE_VERIFIED` / `USER_ACCEPTED`。
+
 ### 2026-12-31 LICENSE 纯文本化与 SECURITY 现状校正
 
 - **根 LICENSE 去除 Markdown 语法**：删除 `LICENSE` 中的粗体、反引号行内代码和
@@ -47,6 +68,8 @@
   消费者，不代表后台常驻可用）。若你的签名 Profile 未包含该 ACL，安装可能被拒——请
   记录精确错误码与安装工具并回报；`v2.5.0` 不含该请求，本地安装 APP 渠道会在一次性
   工作区剥离它。
+  **更正（2026-12-31 稍后）**：该安装试验已按用户要求撤回，见本文件顶部最新条目；
+  此后重建的 HAP 不再携带该请求，上面这段只适用于撤回前构建的旧试验包。
 - **审计核验说明**：F-7 所称“`requestPermissions` 内重复”不成立——`LOCK_WINDOW_CURSOR`
   分别位于 `requestPermissions` 与 `definePermissions`（两套不同契约），
   `check-permissions-drift.cjs` 已有同一申请列表内的重复检测；未删除 `definePermissions`

@@ -16,12 +16,6 @@
       {
         "name": "ohos.permission.RUNNING_LOCK"
       },
-      // Tablet taskKeeping ACL request, carried by the HAP artifact only.
-      // The local-install APP build strips it: its Developer ID profile does
-      // not carry this ACL (scripts/ci/prepare-local-install.js).
-      {
-        "name": "ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM"
-      },
       // 2026-12-31 v40 permission parity: keep only permissions with a current
       // use path. Both are normal/system_grant, not ACL.
       {

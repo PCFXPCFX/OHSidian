@@ -539,12 +539,15 @@ try {
       runningLockSrc.includes('if (this.ohsidianForegroundWindows.size > 0) {') &&
       runningLockSrc.includes('private ohsidianReleaseAppLocks(): void') &&
       !runningLockSrc.includes('ohsidianAppForeground'),
-    // 2026-12-30: the tablet taskKeeping ACL request ships in the HAP manifest
-    // for install testing, but the local-install APP's Developer ID profile
-    // has no such ACL and the disposable APP workspace must strip it.
-    'BG ACL request stays HAP-only (APP manifest prep removes it)':
-      /"name"\s*:\s*"ohos\.permission\.KEEP_BACKGROUND_RUNNING_SYSTEM"/.test(
+    // 2026-12-31: the tablet taskKeeping ACL install trial was withdrawn by
+    // the user. Neither the HAP manifest nor the permission baseline may
+    // request it; the local-install prep keeps a defensive strip entry in
+    // case it is ever reintroduced.
+    'BG taskKeeping ACL request withdrawn from manifest and baseline':
+      !/"name"\s*:\s*"ohos\.permission\.KEEP_BACKGROUND_RUNNING_SYSTEM"/.test(
         readSrc('web_engine/src/main/module.json5')) &&
+      !readSrc('scripts/permissions-baseline.json')
+        .includes('"ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM"') &&
       readSrc('scripts/ci/prepare-local-install.js')
         .includes("'ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM'") &&
       readSrc('scripts/ci/prepare-local-install.js')

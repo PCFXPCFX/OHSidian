@@ -252,13 +252,13 @@ APP ID / Profile，生成 release 证书与 release Profile（关联包名
 `.app` 容器，最后用同一 Developer ID 证书/Profile 对 `.app` 容器本身签名
 （`hap-sign-tool sign-app -inForm zip`）；系统同时验证容器签名和包内 HAP 签名。
 
-HAP 与 APP 的受限权限差异（2026-12-30）：`web_engine` 清单为 HAP 构建声明
-`ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM`（平板 taskKeeping 的受限 ACL
-请求），unsigned HAP 用于该权限的安装试验。本地安装 APP 流水线在一次性工作区中
-移除它和 `SYSTEM_FLOAT_WINDOW`（见 `scripts/ci/prepare-local-install.js`），因为
-Developer ID Profile 不含这些 ACL。**manifest 声明不是 ACL 授予**；安装结果待
-真机验证。若配置 `SIGNING_*`，signed HAP 也会继承该请求，ACL 获批前不要将其作为
-可安装产物，试验只用 unsigned HAP。
+HAP 与 APP 的受限权限差异（2026-12-31 更新）：`web_engine` 清单已撤回平板
+taskKeeping 的受限 ACL 安装试验请求 `ohos.permission.KEEP_BACKGROUND_RUNNING_SYSTEM`，
+当前 HAP 与本地安装 APP 均不声明该权限（运行时 L2 仍未实现）。本地安装 APP 流水线
+仍在一次性工作区移除 `SYSTEM_FLOAT_WINDOW`，并防御性保留 `KEEP_BACKGROUND_RUNNING_SYSTEM`
+的剥离条目（清单已无此项时为空操作，见 `scripts/ci/prepare-local-install.js`），因为
+Developer ID Profile 不含这些 ACL。**manifest 声明不是 ACL 授予**；后续若重新申请
+任何 ACL，安装结果仍须真机验证，且签名 HAP 不得在 ACL 获批前作为可安装产物。
 
 内层 HAP 的 `-compatibleVersion` 必须传 **API 级别**（`6.0.2(22)` → `22`），不能传
 HarmonyOS 大版本 `6`；< 8 会让 `hap-sign-tool` 写出旧版 V2 签名块，设备端只认 V3，
