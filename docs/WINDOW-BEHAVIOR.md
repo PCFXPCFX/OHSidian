@@ -47,7 +47,9 @@ FULL_SCREEN 驱逐事件立即调用 `ohsidianForceFullscreenWindow`；若驱逐
 不会启动桌面布局、系统标题栏或桌面侧栏。FLOATING/SPLIT 使用分屏/浮窗的实际
 `drawableRect` 作触摸视口（本机与 `windowRect` 等大），`layoutFullscreen=false`，几何走
 钳制而不是强制整屏。顶部系统条由 `getWindowAvoidArea(...).topRect` 单独报告，不能靠
-`drawableRect` 扣除。rev255 起触摸 FLOATING/SPLIT 都发布真实顶部与底部安全区；
+`drawableRect` 扣除。触摸 FLOATING 继续按屏幕交集发布真实顶部安全区；稳定触摸 SPLIT
+的顶部发布 0（分屏标签行自行避开系统居中拖动点，叠加整块顶部 inset 会出现额外空白），
+底部仍发布真实安全区；
 2026-12-31 的日志实证修正：顶部避让 = 屏幕锚定状态栏与视口**屏幕顶边**的交集（浮窗在
 状态栏下方时正确值为 0），底部再并入 `drawableRect` 雕刻量与视口底边出屏量；rev255 的
 浮窗视口钳制已撤除（窗口化摆放的引擎不采纳推送，且会污染闭环校准），改由 insets +
@@ -104,7 +106,8 @@ FLOATING 入场归位处理。BKY-W10 类拖拽点式横条设备在分屏 tab �
 3. 布局全屏（`setWindowLayoutFullScreen`）。
 4. 标题栏策略（`ohsidianApplyCaption`）。
 5. 状态栏配色与显隐（`ohsidianApplySystemBarProperties`、`ohsidianApplySystemBars`）。
-6. 矩形纠正：窗口形态与普通平板的实时 FLOATING/SPLIT 走钳制，其余触摸形态强制整屏。
+6. 矩形纠正：窗口形态走工作区钳制；普通平板触摸 FLOATING 仅由入场归位处理，SPLIT
+   由 WMS 管理、不调用工作区移动，其余触摸形态强制整屏。
 7. 发布模式文件。
 8. 推送视口。
 
@@ -125,7 +128,7 @@ FLOATING 入场归位处理。BKY-W10 类拖拽点式横条设备在分屏 tab �
 
 | 形态 | 函数 | 行为 |
 |---|---|---|
-| 窗口形态，及普通平板实时 SPLIT（触摸呈现） | `ohsidianClampWindowToWorkArea` | 只处理 FLOATING/SPLIT、主显示器（尺寸取主显示区）；越界时平移回显示区并保留用户尺寸；任何窗口大于显示区时缩到显示区（含 browser2+）。8 像素内偏差不纠正；只在窗口状态/模式应用时触发（拖动中不抢窗口） |
+| 窗口形态（PC、自由多窗、2in1） | `ohsidianClampWindowToWorkArea` | 只处理窗口形态的 FLOATING/SPLIT、主显示器（尺寸取主显示区）；越界时平移回显示区并保留用户尺寸；任何窗口大于显示区时缩到显示区（含 browser2+）。8 像素内偏差不纠正；只在窗口状态/模式应用时触发（拖动中不抢窗口）。普通平板触摸 FLOATING/SPLIT 不走这里（见 §12.7） |
 | 普通平板触摸 FLOATING（仅摆放进入时） | `ohsidianMoveFloatingOnScreen` | 恢复态窗口超出屏幕 >24px 时平移回显示区（保留尺寸，不缩放）；只由摆放进入 FLOATING 触发，每舞台最多 2 次，失败只记日志。拖动期间的几何事件不调用它，用户可主动把窗口停在屏边 |
 | 其余触摸形态 | `ohsidianForceFullscreenWindow` | 矩形与显示区近似相等且位于原点时跳过；否则缩放为显示区并移到原点 |
 
@@ -405,8 +408,13 @@ carve 也为 0，但窗口底边在屏幕外 98px，发布 `bottom=0`。现改�
   `ohsidianStatusBarPx`；SPLIT 的 `topRect` 可能并入拖拽把手，因此参考值取
   `min(avoidTopPx, ohsidianStatusBarPx)`（尚未采样时回落当次 `avoidTopPx`）。
   `topPx = max(0, barRefPx - windowRect.top - drawableRect.top)`，
-  `insetsTop = topPx / densityPixels`。日志场景：`87 - 242 - 0 = 0`；分屏顶边在屏幕
-  0 处时为 38.67dip；全屏保持同一数值。浮窗低于状态栏时不再产生幽灵空带。
+  `insetsTop = topPx / densityPixels`。日志场景：`87 - 242 - 0 = 0`；全屏保持同一
+  数值。浮窗低于状态栏时不再产生幽灵空带。
+- **稳态分屏顶部为 0**：当 `touchWindowed && !fullscreenLike` 且状态为
+  `SPLIT_SCREEN` 时，`skipSplitTop=true`，`topPx=0`，并清空顶部好值缓存，避免过渡期
+  的 32 CSS px 正读数被后续零值守卫复活。分屏标签行自身避开系统居中拖动点；真机
+  配对后发布 `insetsTop=0, insetsBottom=28`。尚未离开展开态的 fullscreen-like 过渡帧、
+  FLOATING 与全屏仍按上面的屏幕交集公式处理。
 - **底部（FIX-B）**：`ohsidianBottomBarPx` 返回 `OhsidianBottomBars`，分别保留
   `systemPx` / `indicatorPx` / `cutoutPx`（每个仍与 `drawableRect` 视口求交，避免与
   雕刻重复计入）。发布段再计算
@@ -420,7 +428,8 @@ carve 也为 0，但窗口底边在屏幕外 98px，发布 `bottom=0`。现改�
   `242 + 1696 - 0 - 1840 = 98px = 43.6dip`，大于 32px CSS 地板，因此必须进入 inset。
   出屏量不再只是"三源都读不到"时的回退，而是始终参与 `max`；三源缺失不能抹掉它。
   系统栏主动隐藏的 `fullscreenLike && ohsidianBarsHidden` 分支仍只发布底部。
-- 旧版 `skipSplitTop` 设备校准保持删除；`fullscreenLike || touchWindowed` 外层门不动
+- 旧版 `skipSplitTop` 的稳态 SPLIT 顶部 0 在 rev255 被删除，2026-12-31 真机复核恢复；
+  `fullscreenLike || touchWindowed` 外层门不动
   （PC 自由窗仍由自身标题栏/窗口形态处理，不进入这条移动安全区路径）。
 
 **诊断（FIX-H）**：发布段在守卫前以 500ms 节流输出
@@ -462,17 +471,23 @@ FIX-B 的 insets 与 FIX-F 的入场归位表达，不再借用无效的视口�
 - 目标 `left/top` 分别钳在 `[0, display - size]`，保留窗口尺寸；窗口本身大于显示区时
   无法靠移动完全归位，本路径不缩放它，直接返回。`moveWindowTo` 成功后强制重推视口，
   失败只记录日志。日志前缀 `[OHSidian] floating window moved on-screen:`。
-- 触摸 `FLOATING` 不再走 `ohsidianClampWindowToWorkArea`（该函数开头直接返回）；该
-  通用钳制继续服务窗口形态、自由窗与触摸 SPLIT，避免两处 mover 同时下发移动指令。
+- 触摸 `FLOATING` 与 `SPLIT_SCREEN` 都不走 `ohsidianClampWindowToWorkArea`（函数开头
+  直接返回）；该通用钳制只服务窗口形态与自由窗。真机从全屏进入分屏时 WMS 的 one-step
+  过渡先报 `win=-1265,0,1391,1840`；旧代码对这个动画帧 `moveWindowTo(0,0)`，WMS 虽
+  接受请求，但应用侧 `windowRect` 仍为 -1265、4 秒后截图仍停在左侧约 126px 的窄条。
+  该帧是等待第二应用的 one-step 过渡；分屏几何归 WMS，配对后它自己回到
+  `[0,0,1391,1840]`，应用不再主动修改动画帧。
 
 ### 12.8 证据边界与复测
 
-当前实现状态为 `STATIC_CONFIRMED`（代码路径 + 手册引用的外部 HiLog 算术闭环；原始
-日志文件不在仓库内）+ `UNIT_TESTED`（窗口决策、release/asar 源码断言、文档/版本门禁）
-+ `BUILD_VERIFIED`（最终 HAP 摘要见 [CHANGELOG](CHANGELOG.md) 本轮条目）。本机未连接
-设备，未安装真机：拖 divider 的具体脏读、BKY-W10 分屏空带、FLOATING 入场归位是否被
-WMS 采纳、以及悬浮窗底部 inset 的视觉效果均待真机取证，不标记 `DEVICE_VERIFIED` /
-`USER_ACCEPTED`，也不把"已修复"写成已验收结论。
+当前实现状态为 `STATIC_CONFIRMED`（代码路径 + 真机 HiLog 算术闭环；原始日志与截图
+不入库）+ `UNIT_TESTED`（窗口决策、release/asar 源码断言、文档/版本门禁）+
+`BUILD_VERIFIED`（最终 HAP 摘要见 [CHANGELOG](CHANGELOG.md) 本轮条目）+
+`DEVICE_VERIFIED`（2026-12-31 MatePad Air / BKY-W10，API 26，密度 2.25）：系统
+“分屏”入口配对浏览器后 `win=0,0,1391,1840`、`avoidTop=72`、`barsB=0/63/0`、
+`carve=0`、`overhang=0`、`skipSplitTop=true`，稳定发布 `insets=0,28`；截图确认标签行
+完整且无额外顶部空白，滚到笔记底部时内容在窗内结束。未取得 `USER_ACCEPTED`，未做
+PC/自由多窗真机回归。
 
 复测时抓取 `[OHSidian] avoid inputs`、`viewport pushed`、`windowed settle`、
 `stale-zero guard kept insets`、`windowed geometry changed, settle re-armed`、

@@ -4408,11 +4408,18 @@ export class WebAbility extends WebBaseAbility {
   // an external monitor legitimately sits outside the primary display, and
   // clamping it there dragged it back to the tablet/PC screen on every event.
   private ohsidianClampWindowToWorkArea(winObj: window.Window, status: number = -1): void {
-    // 2026-12-31 FIX-F: touch FLOATING is owned by the entry-only mover above.
-    // Letting this general clamp also run there would fight a window the user
-    // deliberately parked partly off-screen while dragging. Window-form/free
-    // windows and touch SPLIT keep the original clamp behaviour.
-    if (this.ohsidianTouchWindowedPlacement(status) === window.WindowStatusType.FLOATING) {
+    // 2026-12-31 FIX-F + split entry evidence: touch FLOATING is owned by the
+    // entry-only mover above, and touch SPLIT is owned by WMS's split
+    // animation/layout. The MatePad Air WMS reports its one-step entry at
+    // (-1265,0,1391,1840) before the second app is paired; the old clamp
+    // called moveWindowTo(0,0) on that transient frame. WMS accepted the
+    // request, but app-side windowRect stayed at -1265 and the pane was still
+    // a ~126px visible sliver four seconds later. Once the second app paired,
+    // WMS itself moved the split window to 0. Never move either touch placement.
+    // Window-form/free windows keep this general clamp.
+    const touchPlacement: number = this.ohsidianTouchWindowedPlacement(status);
+    if (touchPlacement === window.WindowStatusType.FLOATING ||
+      touchPlacement === window.WindowStatusType.SPLIT_SCREEN) {
       return;
     }
     // Ordinary-tablet FLOATING/SPLIT is still touch presentation
@@ -4766,6 +4773,17 @@ export class WebAbility extends WebBaseAbility {
           const onPrimaryDisplay: boolean = prop.displayId === primaryDisp.id;
           const density: number = disp.densityPixels;
           const fullscreenLike: boolean = this.ohsidianCoversDisplay(prop.windowRect);
+          // The stable split pane already has its own system tab row, which
+          // sits below the centered drag handle. Adding the whole pre-split
+          // top inset on top of that row is the over-avoidance reported on
+          // BKY-W10: after entering SPLIT the 72px topRect produced a 32 CSS px
+          // blank band before the tab row even though the pane no longer owns
+          // the status-bar strip. Keep the measured top while a windowed
+          // transition is still fullscreen-like; a stable touch SPLIT publishes
+          // top=0. Floating still uses the screen-intersection formula and
+          // fullscreen is unchanged.
+          const skipSplitTop: boolean = touchWindowed && !fullscreenLike &&
+            publishedStatus === window.WindowStatusType.SPLIT_SCREEN;
           if (density > 0) {
             // Insets = the system-bar strips the CONTENT must avoid:
             //   bars hidden  -> only the gesture pill still floats (main round 90
@@ -4796,7 +4814,7 @@ export class WebAbility extends WebBaseAbility {
               }
               const barRefPx: number = this.ohsidianStatusBarPx > 0
                 ? Math.min(avoidTopPx, this.ohsidianStatusBarPx) : avoidTopPx;
-              const topPx: number = Math.max(0,
+              const topPx: number = skipSplitTop ? 0 : Math.max(0,
                 barRefPx - prop.windowRect.top - prop.drawableRect.top);
               // 2026-12-31 FIX-B: bottom avoidance is the max of the three
               // system bars, the drawable bottom carve, and the part of the
@@ -4834,6 +4852,7 @@ export class WebAbility extends WebBaseAbility {
                   prop.drawableRect.width + ',' + prop.drawableRect.height +
                   ' avoidTop=' + avoidTopPx + ' barsB=' + bars.systemPx + '/' + bars.indicatorPx +
                   '/' + bars.cutoutPx + ' carve=' + bottomCarvePx + ' overhang=' + overhangPx +
+                  ' skipSplitTop=' + skipSplitTop +
                   ' status=' + publishedStatus + ' touchWin=' + touchWindowed + ' full=' + fullscreenLike +
                   ' -> insets ' + topInset.toFixed(1) + ',' + bottomInset.toFixed(1));
               }
@@ -4847,7 +4866,11 @@ export class WebAbility extends WebBaseAbility {
                 let keptTop: boolean = false;
                 let keptBottom: boolean = false;
                 if (!(fullscreenLike && this.ohsidianBarsHidden)) {
-                  if (topInset === 0 && this.ohsidianWindowedGoodInsetTop > 0) {
+                  if (skipSplitTop) {
+                    // Never let a pre-split/stale fullscreen-like frame restore
+                    // the top inset after the stable split rect is published.
+                    this.ohsidianWindowedGoodInsetTop = 0;
+                  } else if (topInset === 0 && this.ohsidianWindowedGoodInsetTop > 0) {
                     topInset = this.ohsidianWindowedGoodInsetTop;
                     keptTop = true;
                   } else if (topInset > 0) {

@@ -9,6 +9,51 @@
 
 ---
 
+### 2026-12-31 分屏回退修复：顶部 32 CSS px 幽灵避让与系统分屏动画被抢
+
+- **分屏顶部过避让**：rev255 删除 `skipSplitTop` 后，稳定触摸 SPLIT 仍把
+  `TYPE_SYSTEM.topRect=72px` 换算成 32 CSS px 顶部 inset；该设备分屏标签行本身已避开
+  系统居中拖动点，这 32 px 只是标签行上方的空白带。恢复稳态 SPLIT 的专用
+  `skipSplitTop`（仅 `touchWindowed && !fullscreenLike && status=SPLIT_SCREEN`）：顶部
+  固定发布 0，并清掉顶部好值缓存，避免从过渡期正值得回退；FLOATING、全屏以及尚未
+  离开展开态的过渡帧仍走屏幕交集公式。当前真机配对后日志为
+  `win=0,0,1391,1840 draw=0,0,1391,1840 avoidTop=72 barsB=0/63/0 carve=0 overhang=0
+  skipSplitTop=true status=5 -> insets 0.0,28.0`（修正前为 `32.0,28.0`），标签行与
+  顶部导航恢复完整且不再多出空白带。
+- **不抢系统分屏动画**：`ohsidianClampWindowToWorkArea` 对普通平板触摸态的 FLOATING
+  与 SPLIT 都不再移动窗口。真机从全屏点“分屏”时，WMS 的 one-step 过渡会先报
+  `win=-1265,0,1391,1840`；旧代码读到这一动画帧便 `moveWindowTo(0,0)`，WMS 虽
+  接受请求，但应用侧 `windowRect` 仍为 -1265，4 秒后截图仍是左侧窄条；该帧属于
+  one-step 等待第二应用的过渡态，不应由应用改动几何。本轮去掉这次主动移动，分屏
+  配对完成后 WMS 自行完成 `[0,0,1391,1840]`；窗口形态/自由多窗的工作区钳制不变。
+- **底部复核**：底部公式未改。配对稳态 `barsB=0/63/0, carve=0, overhang=0`，63px /
+  2.25 = 28 CSS px；滚到“欢迎”笔记底部时末行与控件均在窗内，下方留有空白，未重现
+  独立底部截断（不据此宣称另有一个已修的底部根因；若该状态仍复现需按新日志再查）。
+- **旧日志说明**：用户提供的 1,607 行 HiLog 全部是 11:03:01–11:03:09 的 2.5.0
+  (`2050099`) 冷启动，`status=4 / mode=102` 始终是 954×1696 的 FLOATING，并无
+  SPLIT 事件；其中的 `floating viewport clamped` 也是已撤除的旧逻辑，不能用于判断
+  当前分屏。真机证据来自本次新拉的 hilog 与截图（不入库）。
+- **门禁与文档**：`verify-release.cjs` 改为断言两种触摸摆放不进入通用钳制、稳态 SPLIT
+  顶部固定 0 且清缓存；`docs/WINDOW-BEHAVIOR.md`、`docs/WINDOW-STATE-MACHINE-v2.md`
+  同步。渲染补丁零改动，`OHSIDIAN_PATCH_REV` 保持 255，版本保持
+  `2.5.1 / 2050199`。
+- **证据状态**：`STATIC_CONFIRMED` + `UNIT_TESTED`（check-docs 119 links、
+  check-version-drift 44、check-permissions-drift 25、verify-window-machine 72、
+  verify-window-shape-machine 25、verify-mode-file 19、verify-engine-license 25、
+  verify-safety 35、verify-native-libs、verify-workflows、verify-release、verify-asar、
+  verify-plugin-install、verify-pandoc-wasm 全部通过）+ `BUILD_VERIFIED`
+  （release 签名 HAP `electron-default-signed.hap` / 存档
+  `OHSidian-v2.5.1-split-avoidance-20261231-signed.hap`，146,328,332 B，SHA-256
+  `93438fb55a250c0678d775904343f3a37b7a3b2a9bd0bff4f7a863ce3efde383`；
+  `BUILD SUCCESSFUL in 25 s 875 ms`；无签名副本
+  `OHSidian-v2.5.1-split-avoidance-20261231-unsigned.hap`，146,265,417 B，SHA-256
+  `69346e34cc1731018f9e062cb6ae3b2b8296d349f7f66c799ce7fc2c0b4b586a`）+
+  `DEVICE_VERIFIED`
+  （MatePad Air / BKY-W10，API 26，2.25 密度：经系统“分屏”入口进入、右侧配对
+  浏览器后及重启恢复后，顶部 0 / 底部 28 的日志与截图一致；滚到底部未重现截断）。
+  未取得
+  `USER_ACCEPTED`，未做 PC/自由多窗真机回归。
+
 ### 2026-12-31 撤回 taskKeeping ACL 安装试验请求
 
 - **移除权限请求**：从 [web_engine/src/main/module.json5](../web_engine/src/main/module.json5)

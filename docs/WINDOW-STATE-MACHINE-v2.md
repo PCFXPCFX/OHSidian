@@ -816,6 +816,13 @@ SetBounds：TOUCH_FULL 拒（1300010）；窗口形态走显示区钳制（按�
 
 ### 落地记录：2026-12-31 避让几何按屏幕交集、拖动后重武装与浮窗入场归位
 
+> 2026-12-31 稍后真机复核更正：稳态触摸 SPLIT 的顶部重新固定为 0（`skipSplitTop`），
+> 仅 FLOATING/全屏/过渡帧按屏幕交集发布；通用工作区钳制也不再移动普通平板触摸
+> FLOATING/SPLIT。MatePad Air 配对后实测 `win=0,0,1391,1840`、
+> `avoidTop=72 barsB=0/63/0 carve=0 overhang=0 -> insets 0,28`，顶部空带不再存在；
+> 分屏 one-step 动画帧 `win=-1265,0,...` 不再触发 `moveWindowTo`。详见顶部最新
+> CHANGELOG 条目与 `WINDOW-BEHAVIOR.md` §12.5/§12.7。
+
 - **顶部 FIX-A / 底部 FIX-B**：顶 inset = `max(0, 状态栏参考高 - windowRect.top -
   drawableRect.top)`；底 inset = `max(三系统条, drawable carve, 视口底边出屏量)`。
   由 MatePad Air 日志的 87px 状态栏 / 窗口 y=242 → top=0、底部 98px 出屏 → 43.6dip。

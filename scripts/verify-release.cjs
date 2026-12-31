@@ -398,14 +398,19 @@ try {
       abilitySrc.includes('if (fullscreenLike && this.ohsidianBarsHidden) {') &&
       abilitySrc.includes('private ohsidianTopBarPx(win: window.Window, prop: window.WindowProperties): number'),
     'screen-intersection top inset: status bar minus window screen top and drawable offset':
-      !abilitySrc.includes('skipSplitTop') &&
-      !abilitySrc.includes('SPLIT\'s calibrated top=0') &&
       abilitySrc.includes('private ohsidianStatusBarPx: number = 0;') &&
       abilitySrc.includes('if (publishedStatus !== window.WindowStatusType.SPLIT_SCREEN && avoidTopPx > 0) {') &&
       abilitySrc.includes('this.ohsidianStatusBarPx = avoidTopPx;') &&
       abilitySrc.includes('? Math.min(avoidTopPx, this.ohsidianStatusBarPx) : avoidTopPx;') &&
       abilitySrc.includes('barRefPx - prop.windowRect.top - prop.drawableRect.top') &&
       abilitySrc.includes('topInset = topPx / density;'),
+    'stable touch SPLIT does not add the pre-split top inset above its own tab row':
+      abilitySrc.includes('const skipSplitTop: boolean = touchWindowed && !fullscreenLike &&') &&
+      abilitySrc.includes('publishedStatus === window.WindowStatusType.SPLIT_SCREEN;') &&
+      abilitySrc.includes('const topPx: number = skipSplitTop ? 0 : Math.max(0,') &&
+      abilitySrc.includes('if (skipSplitTop) {') &&
+      abilitySrc.includes('this.ohsidianWindowedGoodInsetTop = 0;') &&
+      abilitySrc.includes("' skipSplitTop=' + skipSplitTop +"),
     'rev254 P1 avoidAreaChange accepts SYSTEM/NAV/CUTOUT; status-bar side effects stay SYSTEM-only':
       abilitySrc.includes('const avoidType: window.AvoidAreaType = data.type;') &&
       abilitySrc.includes('avoidType !== window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR') &&
@@ -485,7 +490,7 @@ try {
       abilitySrc.includes('const overB: number = Math.max(0, rect.top + rect.height - disp.height);') &&
       abilitySrc.includes('if (worst <= 24 || this.ohsidianOverhangMoves >= 2) {') &&
       abilitySrc.includes('winObj.moveWindowTo(clampedLeft, clampedTop)') &&
-      abilitySrc.includes('if (this.ohsidianTouchWindowedPlacement(status) === window.WindowStatusType.FLOATING) {') &&
+      abilitySrc.includes('touchPlacement === window.WindowStatusType.FLOATING ||') &&
       abilitySrc.includes('windowedPlacement === window.WindowStatusType.FLOATING') &&
       abilitySrc.includes('this.ohsidianMoveFloatingOnScreen(frameWindow);'),
     'off-screen overhang and floating on-screen restore stay on the primary display (audit F-2)':
@@ -503,9 +508,12 @@ try {
       abilitySrc.includes('barsB=') &&
       abilitySrc.includes('overhang=') &&
       abilitySrc.includes('avoidLogNow - this.ohsidianAvoidInputsLogAt >= 500'),
-    'Issue #3 clamp allows ordinary-tablet FLOATING/SPLIT into the clamp':
-      abilitySrc.includes('if (!this.ohsidianInWindowForm(status) && !this.ohsidianHasLiveWindowPlacement(status)) {') &&
-      abilitySrc.includes('if (inWindowForm || liveWindowPlacement) {'),
+    'clamp never moves ordinary-tablet FLOATING/SPLIT during WMS transitions':
+      abilitySrc.includes('const touchPlacement: number = this.ohsidianTouchWindowedPlacement(status);') &&
+      abilitySrc.includes('touchPlacement === window.WindowStatusType.FLOATING ||') &&
+      abilitySrc.includes('touchPlacement === window.WindowStatusType.SPLIT_SCREEN) {') &&
+      abilitySrc.includes('if (inWindowForm || liveWindowPlacement) {') &&
+      abilitySrc.includes('if (!this.ohsidianInWindowForm(status) && !this.ohsidianHasLiveWindowPlacement(status)) {'),
     'first-run Documents permission request is wired':
       readSrc('web_engine/src/main/ets/adapter/PermissionManagerAdapter.ets')
         .includes('requestDirectoryDocumentOnce') &&
