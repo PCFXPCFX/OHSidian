@@ -588,6 +588,37 @@ try {
         .includes('"name": "screen_capture"') &&
       !readSrc('web_engine/src/main/resources/zh_CN/element/string.json')
         .includes('"name": "screen_capture"'),
+    // 2027-01-02 vault-switch regression (audit report H2, device logs
+    // 11:14:11.872 and 11:45:51.098): the primary browser1 is the OLD vault
+    // window, in the BACKGROUND while the chooser is focused; startAbility
+    // answered 16000067 then 201 from it. The vault-open patch only schedules
+    // flush+destroy, so browser1 is not yet marked closing at createWindow
+    // time. The launch context must therefore prefer the ACTIVE (focused)
+    // window, still skip windows already closing (marked BEFORE terminateSelf,
+    // since their proxy survives until onWindowStageDestroy), and LaunchHelper
+    // must keep windowMode in the 16000067 retry and report an exhausted
+    // ladder instead of swallowing the rejection.
+    'vault switch: launch context skips closing windows; launch failure is reported':
+      readSrc('web_engine/src/main/ets/adapter/AppWindowAdapter.ets')
+        .includes('private closingWindows: Set<string> = new Set<string>();') &&
+      readSrc('web_engine/src/main/ets/adapter/AppWindowAdapter.ets')
+        .includes('const activeWindowId: string = this.ctxAdapter.getActiveWindow();') &&
+      readSrc('web_engine/src/main/ets/adapter/AppWindowAdapter.ets')
+        .includes("launch from active window context: '") &&
+      readSrc('web_engine/src/main/ets/adapter/AppWindowAdapter.ets')
+        .includes('this.isClosing(list[i].getWindowId())') &&
+      readSrc('web_engine/src/main/ets/adapter/AppWindowAdapter.ets')
+        .includes('this.closingWindows.add(closingId);') &&
+      readSrc('web_engine/src/main/ets/adapter/AppWindowAdapter.ets')
+        .indexOf('this.closingWindows.add(closingId);') <
+        readSrc('web_engine/src/main/ets/adapter/AppWindowAdapter.ets')
+          .indexOf('context.terminateSelf()') &&
+      readSrc('web_engine/src/main/ets/adapter/AppWindowAdapter.ets')
+        .includes('createWindow: every launch attempt failed for window ') &&
+      readSrc('web_engine/src/main/ets/utils/LaunchHelper.ets')
+        .includes('onAllFailed?: () => void): boolean {') &&
+      readSrc('web_engine/src/main/ets/utils/LaunchHelper.ets')
+        .includes('reduced.windowMode = options.windowMode;'),
   };
   const auditFail = Object.entries(auditChecks).filter(([, v]) => !v).map(([k]) => k);
   if (auditFail.length) {

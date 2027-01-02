@@ -9,6 +9,48 @@
 
 ---
 
+### 2027-01-02 切换仓库：从当前焦点窗口发起新仓库窗口（后台主窗被 201 拒绝）
+
+- **真机根因（两轮 HiLog：11:14:11 与 11:45:51）**：触摸模式切库时，`vault-open`
+  的 OHSidian 补丁先为旧仓库窗口（primary `browser1`）调度 flush + destroy。
+  `ohsidianLaunchContext()` 仍按 Round 99 的“优先 primary”逻辑，选中了 `browser1`
+  的 Context；但此时焦点已在仓库选择器 `browser4` 上（`set current active
+  window:browser4`，此后无焦点变化），旧仓库 UIAbility 在**后台**。HarmonyOS 按
+  调用方 UIAbility 判定前后台，后台 Ability 的 `startAbility` 返回 201
+  （`START_ABILITIES_FROM_BACKGROUND`）。日志链：`launch from primary window
+  context` → `status-bar launch rejected (16000067)` → `regular-window retry
+  failed: {"code":201} - launching bare` → `bare launch failed. Cause:
+  {"code":201}` → `createWindow: every launch attempt failed for window browser6`，
+  没有新实例 `onCreate` / `onWindowStageCreate`，只剩选择器。同一进程在
+  11:45:47.515（primary 仍在前台）从 primary 启动选择器成功，11:45:51.099 起失败；
+  `vault-open` 到 `createWindow` 仅 8 ms，flush 尚未完成，没有 `closeWindow:
+  window browser1 marked closing`——只恢复“跳过正在关闭窗口”的守卫不够。两轮日志
+  两窗均为 `mode:1`、`isInFreeWindowMod 0`，不是分屏专属。
+- **修正**：`ohsidianLaunchContext()` 优先当前 active/focused 且未在关闭中的窗口
+  Context（`ctxAdapter.getActiveWindow()`）；不可用时回退仍存活的 primary → 最老的
+  存活窗口 → active Context。同时恢复 v40 rebase 丢失的 Round 106 守卫：
+  `AppWindowAdapter.closeWindow()` 在 `terminateSelf()` 之前把窗口 id 记入
+  `closingWindows`（缺 Context 或 terminate 被拒绝时回滚），代理消失后清理标记。
+- **启动失败不再吞**：`LaunchHelper.LaunchWithOptions` 恢复 `onAllFailed` 回调与
+  “几何重试 → bare”梯子；`AppWindowAdapter.createWindow` 在梯子耗尽时记录
+  `createWindow: every launch attempt failed for window <id>`。`16000067` 的降级选项
+  保留 `windowMode`（以及窗口上下限、背景色与 displayId），不再退化成系统默认浮窗。
+  `verify-release.cjs` 增加 active 上下文与关闭守卫的源码断言。
+- **审计对照**：《分屏后无法切换仓库》审计报告的 H2（启动上下文错误、LaunchHelper
+  吞失败、16000067 重试丢 windowMode）属实，但根因要改成“primary 旧仓库窗口在
+  后台”而不只是“正在关闭”；H1（新窗已创建、只是被分屏里的另一个应用挡住）与两轮
+  日志矛盾（无新实例，启动明确报 201），未按 H1 改前台逻辑。F3 同条修复；F1/F2/F4
+  未实施（无日志证据或非根因）。
+- **证据状态**：`STATIC_CONFIRMED`（代码 + 两轮 HiLog 链）+ `UNIT_TESTED`
+  （verify-release / check-version-drift 等门禁）+ `BUILD_VERIFIED`（2027-01-02
+  本地 debug 构建：`hvigorw assembleHap --mode module -p product=default -p
+  buildMode=debug --no-daemon`，`BUILD SUCCESSFUL in 39 s 844 ms`；未签名 HAP
+  148,230,918 B，SHA-256 `fcc0d829…1904ee`；签名 HAP 148,293,902 B，SHA-256
+  `bff168dc…fcfaf4`）。第二轮真机日志来自第一版修复版（含失败回传）；安装第二版
+  （active 上下文优先）HAP 后，用户于 2027-01-02 复测报告“现在正常了”，记为
+  `DEVICE_VERIFIED`（用户真机复测）+ `USER_ACCEPTED`。渲染补丁零改动，
+  `OHSIDIAN_PATCH_REV` 仍为 255，版本仍为 `2.5.1 / 2050199`。
+
 ### 2026-12-31 分屏避让改为官方安全区语义：视口取实际安全区，不再补魔法 inset
 
 - **官方依据**：华为《应用布局适配智慧多窗》要求用 `windowSizeChange` / `windowRect` 按窗口尺寸调整布局；《开发应用沉浸式效果》说明 `setWindowLayoutFullScreen(false)` 时组件布局避让状态栏/导航条，`true` 时布局延伸到整个窗口，需用 `getWindowAvoidArea()` / `avoidAreaChange` 获取避让区并自行 padding；`Window.getWindowAvoidArea()` 明确用于获取当前窗口避让区，`WindowProperties.drawableRect` 是“窗口内的可绘制区域”。

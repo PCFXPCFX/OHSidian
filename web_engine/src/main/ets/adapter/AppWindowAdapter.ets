@@ -18,6 +18,7 @@ import LogMethod from '../common/LogDecorator';
 import { contextConstant, StartOptions } from '@kit.AbilityKit';
 import { ILogin, ILoginInfo, NewWindowParam, PointCoordinate, WindowBound, WindowPreferences, kAbilityMap,
   AbilityType, NotificationAdapterImage } from '../interface/CommonInterface';
+import { WebProxy } from '../interface/WebProxy';
 import LaunchHelper from '../utils/LaunchHelper';
 import { ContextAdapter } from './ContextAdapter';
 import { DeviceInfoAdapter } from "../adapter/DeviceInfoAdapter";
@@ -43,6 +44,16 @@ export class AppWindowAdapter extends BaseAdapter {
   private nodeHandleManager: NodeHandleManager;
   private windowButtonVisibility: Map<number, boolean> = new Map<number, boolean>();
   private hiddenByElectron: Set<number> = new Set<number>();
+  // Round 106, restored after the v40 rebase dropped it: window.close() /
+  // terminateSelf() is asynchronous, so the proxy of a window already asked
+  // to close stays in abilityManager.getProxyList() with a non-null
+  // getWindowContext() until onWindowStageDestroy. createWindow must never
+  // launch a new window FROM such a window: its context is already
+  // terminating and startAbility is rejected. (2027-01-02: the vault-open
+  // patch only schedules flush+destroy, so at createWindow time the old vault
+  // window is usually not marked closing yet - see ohsidianLaunchContext for
+  // the background-caller rule that also has to be handled.)
+  private closingWindows: Set<string> = new Set<string>();
   private loginWindow: window.Window | null = null;
   private loginWindowOwnerId: number | null = null;
   private loginWindowCleanup: (() => void) | null = null;
@@ -87,31 +98,83 @@ export class AppWindowAdapter extends BaseAdapter {
     }
   }
 
-  // main Round 99: launching from the vault chooser while it destroys itself
-  // made the fresh window lose focus a few seconds later (the "window bounces
-  // on open"). Prefer the primary window (the only stable context), else the
-  // oldest live one.
+  private isClosing(proxyId: string): boolean {
+    return this.closingWindows.has(proxyId);
+  }
+
+  private pruneClosingWindows(list: WebProxy[]): void {
+    if (this.closingWindows.size === 0) {
+      return;
+    }
+    const live: Set<string> = new Set<string>();
+    for (let i = 0; i < list.length; i++) {
+      live.add(list[i].getWindowId());
+    }
+    const stale: Array<string> = [];
+    this.closingWindows.forEach((id: string) => {
+      if (!live.has(id)) {
+        stale.push(id);
+      }
+    });
+    for (let i = 0; i < stale.length; i++) {
+      this.closingWindows.delete(stale[i]);
+    }
+  }
+
+  // Round 99 preferred the primary window because launching from the vault
+  // chooser while it destroyed itself made the new window lose focus.
+  // Round 106 added: never use a window already asked to close.
+  // 2027-01-02 device log corrected both:
+  //  - the primary browser1 is the OLD vault window and is in the BACKGROUND
+  //    while the vault chooser (browser4) is focused;
+  //  - the OHSidian vault-open patch only *schedules* flush+destroy, so at
+  //    createWindow time browser1 is not closing yet (no "marked closing"
+  //    log), and the closingWindows guard cannot see it;
+  //  - startAbility from that backgrounded UIAbility is rejected with 201
+  //    (11:45:51.098 "launch from primary window context" -> 16000067 -> 201).
+  // HarmonyOS checks the CALLER UIAbility, not just the process: the focused
+  // window is the only safe caller, so prefer it when it is alive and fall
+  // back to the live primary, then the oldest live window, when it is not.
   private ohsidianLaunchContext(): Context | undefined {
     try {
       const list = this.abilityManager.getProxyList();
+      this.pruneClosingWindows(list);
+      const activeWindowId: string = this.ctxAdapter.getActiveWindow();
       let fallback: Context | undefined = undefined;
+      let fallbackId: string = '';
       for (let i = 0; i < list.length; i++) {
+        if (this.isClosing(list[i].getWindowId())) {
+          LogUtil.warn(TAG, 'launch context: window ' + list[i].getWindowId() +
+            ' is closing, skipping');
+          continue;
+        }
         const ctx = list[i].getWindowContext() as Context | undefined;
         if (ctx === undefined) {
           continue;
         }
-        if (list[i].getWindowId() === ConfigData.DEFAULT_WINDOW_ID) {
-          LogUtil.info(TAG, 'launch from primary window context');
+        if (list[i].getWindowId() === activeWindowId) {
+          LogUtil.info(TAG, 'launch from active window context: ' + activeWindowId);
           return ctx;
         }
-        if (fallback === undefined) {
+        if (list[i].getWindowId() === ConfigData.DEFAULT_WINDOW_ID) {
+          // The primary stays the fallback when the active window has no
+          // usable context (e.g. the first window of the process).
           fallback = ctx;
+          fallbackId = list[i].getWindowId();
+        } else if (fallback === undefined) {
+          fallback = ctx;
+          fallbackId = list[i].getWindowId();
         }
       }
       if (fallback !== undefined) {
-        LogUtil.info(TAG, 'launch from oldest live window context');
+        LogUtil.info(TAG, 'launch from fallback window context: ' + fallbackId +
+          ' (active ' + activeWindowId + ' unavailable)');
         return fallback;
       }
+      // Every window is closing: there is no stable context left. Fall back to
+      // the active context - it may already be terminating, in which case the
+      // failure callback reports it.
+      LogUtil.warn(TAG, 'launch context: no live window, falling back to active context');
     } catch (launchContextException) {
       LogUtil.warn(TAG, 'launch context resolve failed: ' + JSON.stringify(launchContextException));
     }
@@ -266,7 +329,13 @@ export class AppWindowAdapter extends BaseAdapter {
     if (param.display_id !== 0) {
       options.displayId = param.display_id;
     }
-    LaunchHelper.LaunchWithOptions(this.ohsidianLaunchContext(), want, options, true);
+    LaunchHelper.LaunchWithOptions(this.ohsidianLaunchContext(), want, options, () => {
+      // Round 106: the whole retry ladder is exhausted - this window id will
+      // never get an XComponent. Without this line the only trace was the
+      // engine's own "getProxy failed, proxyId: browserN" loop for ~20 s.
+      LogUtil.error(TAG, 'createWindow: every launch attempt failed for window ' +
+        param.window_id + ' - no XComponent will be created for it');
+    });
   }
 
   @LogMethod
@@ -274,7 +343,39 @@ export class AppWindowAdapter extends BaseAdapter {
     this.hiddenByElectron.delete(id);
     this.windowButtonVisibility.delete(id);
     let proxy = this.abilityManager.getProxy(id);
-    proxy?.closeWindow();
+    // Round 106: record the close BEFORE terminateSelf (async). createWindow
+    // may run in the same task and must not choose this window as its launch
+    // context (see closingWindows).
+    let closingId: string = '';
+    if (proxy !== undefined) {
+      closingId = proxy.getWindowId();
+      this.closingWindows.add(closingId);
+      LogUtil.info(TAG, 'closeWindow: window ' + closingId + ' marked closing');
+    }
+    let context = proxy?.getWindowContext() as common.UIAbilityContext;
+    if (!context) {
+      // Without a context the terminate call is a silent no-op and the engine
+      // believes the window closed while it is still on screen.
+      LogUtil.error(TAG, 'closeWindow: no context for window ' + id +
+        ', proxy=' + JSON.stringify(proxy !== undefined));
+      // The close did not happen - do not blacklist a live window.
+      if (closingId !== '') {
+        this.closingWindows.delete(closingId);
+      }
+      return;
+    }
+    context.terminateSelf()
+      .then(() => {
+        LogUtil.info(TAG, 'closeWindow success: ' + id);
+      })
+      .catch((err: BusinessError) => {
+        LogUtil.error(TAG, 'Failed to close window. Cause: ' + JSON.stringify(err));
+        // A rejected terminate means the window may still be alive; keep it
+        // eligible as a launch context.
+        if (closingId !== '') {
+          this.closingWindows.delete(closingId);
+        }
+      });
   }
 
   @LogMethod

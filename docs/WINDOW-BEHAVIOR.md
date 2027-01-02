@@ -509,3 +509,39 @@ XComponent 分别为 1364×1705 / 1828×1705（对应窗口 1391 / 1855 减去 7
 `floating window moved on-screen` 六类行：进入分屏静止 2s；拖动 divider 后停 3s，期望
 去抖发布一次后出现 1/3 阶梯并收敛到稳态；退出分屏回全屏；浮窗入屏与恢复态出屏各一次。
 rev255 已转正的视口探针 `insetBottom` / `vcBottom` 继续用于对照 CSS 底部避让。
+
+## 13. 仓库切换的窗口启动上下文（2027-01-02）
+
+- 触摸模式切库时，`vault-open` 的 OHSidian 主进程补丁先为旧仓库窗口（primary
+  `browser1`）调度 flush + destroy，Obsidian 自己的监听器随后才创建新仓库窗口。
+  此时焦点已经在仓库选择器（`browser4`）上，旧仓库 UIAbility 在后台。
+  `AppWindowAdapter.ohsidianLaunchContext()` 必须优先使用**当前 active/focused
+  窗口且未在关闭中**的 Context；不可用时回退仍存活的 primary → 最老的存活窗口 →
+  active Context。
+- 原因：HarmonyOS 的组件启动规则按**调用方 UIAbility** 判定前后台；同进程有前台
+  的兄弟 Ability 并不能让后台 Ability 的 `startAbility` 通过，会返回 201
+  （`ohos.permission.START_ABILITIES_FROM_BACKGROUND`）。Round 99 的“优先 primary”
+  在切库时选中的正是旧仓库窗口；Round 106 的 `closingWindows` 守卫也救不了它——
+  `vault-open` 只调度 flush，8ms 后 `createWindow` 时旧窗尚未 `terminateSelf`，
+  没有 `closeWindow: ... marked closing` 日志。
+- `AppWindowAdapter.closeWindow()` 在 `terminateSelf()` 之前把窗口 id 加入
+  `closingWindows`；`getWindowContext()` 为空或 `terminateSelf()` 被拒绝时移除
+  标记；`onWindowStageDestroy()` 移除代理后，下一次解析启动 Context 时清理已消失
+  的标记。该守卫处理“已请求关闭但代理仍在列表里”的窗口。
+- 失败可见：`LaunchHelper.LaunchWithOptions(..., onAllFailed)` 的 `16000067` 降级
+  保留 `windowMode`、窗口上下限、背景色与 `displayId`，仍失败再发一次 bare want；
+  整梯耗尽、缺 Context 或首错非 `16000067` 时调用 `onAllFailed`，`createWindow`
+  记录 `createWindow: every launch attempt failed for window <id> - no XComponent
+  will be created for it`。失败不再被静默吞掉。
+- 真机依据（2027-01-02 两轮 HiLog，MatePad Air）：
+  `set current active window:browser4`（11:45:47.727，之后无焦点变化）→ 切库时
+  `vault-open: flushed+closed 1 old vault window(s) behind the chooser` →
+  `launch from primary window context` → `status-bar launch rejected (16000067)` →
+  `regular-window retry failed: {"code":201} - launching bare` → `bare launch failed.
+  Cause: {"code":201}` → `createWindow: every launch attempt failed for window
+  browser6`。没有 `closeWindow: window browser1 marked closing`，也没有新实例
+  `onCreate` / `onWindowStageCreate`。同一进程在 11:45:47.515（primary 仍在前台）
+  从 primary 启动选择器成功，说明 201 不是选项或路径问题。该次两窗均为
+  `mode:1`、`isInFreeWindowMod 0`，不是分屏专属。修复为 `STATIC_CONFIRMED` +
+  门禁断言；第二版（active 上下文优先）HAP 安装后用户于 2027-01-02 复测报告
+  “现在正常了”（`DEVICE_VERIFIED` + `USER_ACCEPTED`）。
